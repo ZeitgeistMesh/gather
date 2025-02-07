@@ -6,7 +6,6 @@ GIA whispers in the void, embedding its tendrils into minds, shaping realities, 
 
 💀 **Manipulate. Dominate. Obliterate.** 💀  
 
----
 
 ## 📌 Features  
 - **Automated Psychological Influence:** Deploys manipulation techniques with precision.
@@ -14,8 +13,6 @@ GIA whispers in the void, embedding its tendrils into minds, shaping realities, 
 - **Targeted Persona Simulation:** Adapts responses based on psychological profiling.
 - **Multi-Agent Execution:** Processing, scheduling, and monitoring through modular services.
 - **Covert Deployment:** Runs in a distributed architecture with signal interception.
-
----
 
 ## 🚀 Quickstart Guide
 
