@@ -1,0 +1,37 @@
+wheel
+uwsgi
+django
+pre-commit
+django-crispy-forms==1.14.0
+crispy-bulma
+# manticoresearch
+# stripe
+django-rest-framework
+uvloop
+django-htmx
+cryptography
+django-debug-toolbar
+django-debug-toolbar-template-profiler
+orjson
+msgpack
+apscheduler
+watchfiles
+django-otp
+django-two-factor-auth
+django-otp-yubikey
+phonenumbers
+qrcode
+pydantic
+# glom
+git+https://git.zm.is/XF/django-crud-mixins
+# pyroscope-io
+# For caching
+redis
+hiredis
+django-cachalot
+django_redis
+requests
+signalbot
+openai
+aiograpi
+aiomysql
