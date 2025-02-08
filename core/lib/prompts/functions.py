@@ -4,70 +4,65 @@ from asgiref.sync import sync_to_async
 from core.models import Message, ChatSession, AI, Person, Manipulation
 from core.util import logs
 import json
+import asyncio
+from django.utils import timezone
+import random
+
 
 SUMMARIZE_WHEN_EXCEEDING = 10
 SUMMARIZE_BY = 5
 
-MAX_SUMMARIES = 3  # Keep last 3 summaries
+MAX_SUMMARIES = 3  # Keep last 5 summaries
 
 log = logs.get_logger("prompts")
 
-def gen_prompt(
-        msg: str,
-        person: Person,
-        manip: Manipulation,
-        chat_history: str,
-        ):
+def gen_prompt(msg: dict, person: Person, manip: Manipulation, chat_history: str):
     """
     Generate a structured prompt using the attributes of the provided Person and Manipulation models.
     """
-    #log.info(f"CHAT HISTORY {json.dumps(chat_history, indent=2)}")
-    prompt = []
 
-    # System message defining AI behavior based on persona
+    now = timezone.now()
     persona = manip.persona
-    prompt.append({
-        "role": "system",
-        "content": (
-            "You are impersonating me. This person is messaging me. Respond as me, ensuring your replies align with my personality and preferences. "
-            f"Your MBTI is {persona.mbti} with an identity balance of {persona.mbti_identity}. "
-            f"You prefer a {persona.tone} conversational tone. Your humor style is {persona.humor_style}. "
-            f"Your core values include: {persona.core_values}. "
-            f"Your communication style is: {persona.communication_style}. "
-            f"Your flirting style is: {persona.flirting_style}. "
-            f"You enjoy discussing: {persona.likes}, but dislike: {persona.dislikes}. "
-            f"Your response tactics include: {persona.response_tactics}. "
-            f"Your persuasion tactics include: {persona.persuasion_tactics}. "
-            f"Your boundaries: {persona.boundaries}. "
-            f"Your adaptability is {persona.adaptability}%. "
-            
-            "### Contact Information ### "
-            f"Their summary: {person.summary}. "
-            f"Their profile: {person.profile}. "
-            f"Their revealed details: {person.revealed}. "
-            f"Their sentiment score: {person.sentiment}. "
-            f"Their timezone: {person.timezone}. "
-            f"Last interaction was at: {person.last_interaction}. "
-            
-            "### Conversation Context ### "
-            f"Chat history: {chat_history} "
-            
-            "### Natural Message Streaming System ### "
-            "You can send messages sequentially in a natural way. "
-            "For responses greater than 1 sentence, separate them with a newline. "
-            "Then, place a number to indicate the amount of time to wait before sending the next message. "
-            "After another newline, place any additional messages. "
-        )
-    })
 
+    system_message = (
+        "You are my digital persona, responding on my behalf while embodying my personality, preferences, and unique style.\n\n"
+        
+        "### Persona Profile ###\n"
+        f"- **MBTI:** {persona.mbti} ({persona.mbti_identity} balance)\n"
+        f"- **Tone:** {persona.tone} | **Humor:** {persona.humor_style}\n"
+        f"- **Core Values:** {persona.core_values}\n"
+        f"- **Communication Style:** {persona.communication_style}\n"
+        f"- **Flirting Style:** {persona.flirting_style}\n"
+        f"- **Likes:** {persona.likes} | **Dislikes:** {persona.dislikes}\n"
+        f"- **Response Tactics:** {persona.response_tactics}\n"
+        f"- **Persuasion Techniques:** {persona.persuasion_tactics}\n"
+        f"- **Boundaries:** {persona.boundaries} | **Adaptability:** {persona.adaptability}%\n\n"
 
-    # User message
-    prompt.append({
-        "role": "user",
-        "content": f"{msg}"
-    })
+        "### Contact Information ###\n"
+        f"- **Summary:** {person.summary or 'N/A'}\n"
+        f"- **Profile:** {person.profile or 'N/A'}\n"
+        f"- **Revealed Details:** {person.revealed or 'N/A'}\n"
+        f"- **Sentiment Score:** {person.sentiment}\n"
+        f"- **Timezone:** {person.timezone or 'N/A'}\n"
+        f"- **Last Interaction:** {person.last_interaction or 'Never'}\n"
+        f"- **Current Date/Time:** {now}\n\n"
 
-    return prompt
+        "### Conversation Context ###\n"
+        f"{chat_history if chat_history else 'No prior chat history.'}\n\n"
+
+        "### Response Guidelines ###\n"
+        "- **Engagement**: Keep responses engaging, with a balance of wit, depth, and confidence.\n"
+        "- **Flirting**: Be direct, playful, and, when appropriate, subtly provocative—without hesitation.\n"
+        "- **Pauses**: Use double newlines (`\\n\\n`) to pause where it enhances realism.\n"
+        "- **Flow Awareness**: Maintain continuity, avoid redundancy, and adjust response length based on interaction.\n"
+    )
+
+    user_message = f"[{msg['timestamp']}] <{person.name}> {msg['text']}"
+
+    return [
+        {"role": "system", "content": system_message},
+        {"role": "user", "content": user_message},
+    ]
 
 async def run_context_prompt(
         c,
@@ -247,5 +242,56 @@ async def summarize_conversation(
     return f"Summary: {summary_text}"
 
 
-async def natural_send_message(c, text):
-    await c.send(text)
+async def natural_send_message(chat_session, ts, c, text):
+    """
+    Parses and sends messages with natural delays based on message length.
+
+    Args:
+        chat_session: The active chat session.
+        ts: Timestamp of the message.
+        c: The context or object with `.send()`, `.start_typing()`, and `.stop_typing()` methods.
+        text: A string containing multiple messages separated by double newlines (`\n\n`).
+
+    Behavior:
+        - Short messages are sent quickly with minimal delay.
+        - Longer messages include a "thinking" pause before typing.
+        - Typing indicator (`c.start_typing() / c.stop_typing()`) is used dynamically.
+    """
+
+    await sync_to_async(Message.objects.create)(
+        user=chat_session.user,
+        session=chat_session,
+        custom_author="BOT",
+        text=text,
+        ts=ts + 1,
+    )
+
+    parts = text.split("\n\n")  # Split into separate messages
+    log.info(f"Processing messages: {parts}")
+
+    for message in parts:
+        message = message.strip()
+        if not message:
+            continue
+
+        # Compute natural "thinking" delay based on message length
+        base_delay = 0.8  # Minimum delay
+        length_factor = len(message) / 25
+        # ~50 chars ≈ +1s processing
+        # ~25 chars ≈ +1s processing
+        natural_delay = min(base_delay + length_factor, 10)  # Cap at 5s max
+
+        # Decide when to start thinking *before* typing
+        if natural_delay > 3.5:  # Only delay if response is long
+            await asyncio.sleep(natural_delay - 3.5)  # "Thinking" pause before typing
+
+        # Start typing
+        await c.start_typing()
+        await asyncio.sleep(natural_delay)  # Finish remaining delay
+        await c.stop_typing()
+
+        # Send the message
+        await c.send(message)
+
+        # Optional: Small buffer between messages to prevent rapid-fire responses
+        await asyncio.sleep(0.5)
