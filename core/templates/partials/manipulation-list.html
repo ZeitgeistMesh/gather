@@ -17,7 +17,7 @@
       <th>ai</th>
       <th>persona</th>
       <th>enabled</th>
-      <th>send</th>
+      <th>mode</th>
       <th>actions</th>
     </thead>
     {% for item in object_list %}
@@ -46,17 +46,7 @@
             </span>
           {% endif %}
         </td>
-        <td>
-          {% if item.send_enabled %}
-            <span class="icon">
-              <i class="fa-solid fa-check"></i>
-            </span>
-          {% else %}
-            <span class="icon">
-              <i class="fa-solid fa-xmark"></i>
-            </span>
-          {% endif %}
-        </td>
+        <td>{{ item.mode }}</td>
         <td>
           <div class="buttons">
             <button
