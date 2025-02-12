@@ -30,6 +30,7 @@ services:
       STATIC_ROOT: "${STATIC_ROOT}"
       REGISTRATION_OPEN: "${REGISTRATION_OPEN}"
       OPERATION: "${OPERATION}"
+      SIGNAL_NUMBER: "${SIGNAL_NUMBER}"
     depends_on:
       redis:
         condition: service_healthy
@@ -44,7 +45,7 @@ services:
     #       memory: 0.25G
     #network_mode: host
 
-  db:
+  giadb:
     image: manticoresearch/manticore:dev
     container_name: giadb
     restart: always
@@ -96,6 +97,7 @@ services:
       STATIC_ROOT: "${STATIC_ROOT}"
       REGISTRATION_OPEN: "${REGISTRATION_OPEN}"
       OPERATION: "${OPERATION}"
+      SIGNAL_NUMBER: "${SIGNAL_NUMBER}"
     depends_on:
       redis:
         condition: service_healthy
@@ -140,6 +142,7 @@ services:
       STATIC_ROOT: "${STATIC_ROOT}"
       REGISTRATION_OPEN: "${REGISTRATION_OPEN}"
       OPERATION: "${OPERATION}"
+      SIGNAL_NUMBER: "${SIGNAL_NUMBER}"
     depends_on:
       redis:
         condition: service_healthy
@@ -183,6 +186,7 @@ services:
       STATIC_ROOT: "${STATIC_ROOT}"
       REGISTRATION_OPEN: "${REGISTRATION_OPEN}"
       OPERATION: "${OPERATION}"
+      SIGNAL_NUMBER: "${SIGNAL_NUMBER}"
     # deploy:
     #   resources:
     #     limits:
@@ -219,6 +223,7 @@ services:
       STATIC_ROOT: "${STATIC_ROOT}"
       REGISTRATION_OPEN: "${REGISTRATION_OPEN}"
       OPERATION: "${OPERATION}"
+      SIGNAL_NUMBER: "${SIGNAL_NUMBER}"
     # deploy:
     #   resources:
     #     limits:
