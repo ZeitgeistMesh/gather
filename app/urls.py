@@ -211,4 +211,24 @@ urlpatterns = [
     # Queues
     path("api/v1/queue/message/accept/<str:message_id>/", queues.AcceptMessageAPI.as_view(), name="message_accept_api"),
     path("api/v1/queue/message/reject/<str:message_id>/", queues.RejectMessageAPI.as_view(), name="message_reject_api"),
+    path(
+        "queue/<str:type>/",
+        queues.QueueList.as_view(),
+        name="queues",
+    ),
+    path(
+        "queue/<str:type>/create/",
+        queues.QueueCreate.as_view(),
+        name="queue_create",
+    ),
+    path(
+        "queue/<str:type>/update/<str:pk>/",
+        queues.QueueUpdate.as_view(),
+        name="queue_update",
+    ),
+    path(
+        "queue/<str:type>/delete/<str:pk>/",
+        queues.QueueDelete.as_view(),
+        name="queue_delete",
+    ),
 ] + static(settings.STATIC_URL, document_root=settings.STATIC_ROOT)

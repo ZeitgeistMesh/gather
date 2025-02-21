@@ -277,12 +277,15 @@
 
             <div class="navbar-item has-dropdown is-hoverable">
               <a class="navbar-link">
-                History
+                Storage
               </a>
 
               <div class="navbar-dropdown">
                 <a class="navbar-item" href="{% url 'sessions' type='page' %}">
                   Sessions
+                </a>
+                <a class="navbar-item" href="{% url 'queues' type='page' %}">
+                  Queued Messages
                 </a>
               </div>
             </div>

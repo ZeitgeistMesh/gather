@@ -33,7 +33,6 @@ class SignalAccounts(SuperUserRequiredMixin, ObjectList):
         url = f"http://signal:8080/v1/accounts"
         response = requests.get(url)
         accounts = orjson.loads(response.text)
-        print("ACCOUNTS", accounts)
 
         return accounts
 
@@ -49,8 +48,6 @@ class SignalContactsList(SuperUserRequiredMixin, ObjectList):
 
     def get_queryset(self, *args, **kwargs):
         # url = signal:8080/v1/accounts
-        print("GET", self.request.GET)
-        print("KWARGS", self.kwargs)
         # /v1/configuration/{number}/settings
         # /v1/identities/{number}
         # /v1/contacts/{number}
@@ -62,9 +59,6 @@ class SignalContactsList(SuperUserRequiredMixin, ObjectList):
 
         response = requests.get(f"http://signal:8080/v1/contacts/{self.kwargs['pk']}")
         contacts = orjson.loads(response.text)
-
-        print("identities", identities)
-        print("contacts", contacts)
 
         # add identities to contacts
         for contact in contacts:

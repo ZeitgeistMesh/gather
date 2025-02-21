@@ -35,3 +35,4 @@ signalbot
 openai
 aiograpi
 aiomysql
+slixmpp

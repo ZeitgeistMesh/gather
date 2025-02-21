@@ -5,11 +5,20 @@ from rest_framework import status
 
 from django.http import HttpResponse
 from core.models import QueuedMessage, Message
+from core.forms import QueueForm
+
 import requests
 import orjson
 from django.conf import settings
 import redis
 import msgpack
+
+from mixins.views import (
+    ObjectCreate,
+    ObjectDelete,
+    ObjectList,
+    ObjectUpdate,
+)
 
 # def start_typing(uuid):
 #     url = f"http://signal:8080/v1/typing_indicator/{settings.SIGNAL_NUMBER}"
@@ -55,3 +64,31 @@ class RejectMessageAPI(LoginRequiredMixin, APIView):
         message.delete()
 
         return HttpResponse(status=status.HTTP_200_OK)
+    
+class QueueList(LoginRequiredMixin, ObjectList):
+    list_template = "partials/queue-list.html"
+    model = QueuedMessage
+    page_title = "Queues"
+
+    list_url_name = "queues"
+    list_url_args = ["type"]
+
+    submit_url_name = "queue_create"
+
+
+class QueueCreate(LoginRequiredMixin, ObjectCreate):
+    model = QueuedMessage
+    form_class = QueueForm
+
+    submit_url_name = "queue_create"
+
+
+class QueueUpdate(LoginRequiredMixin, ObjectUpdate):
+    model = QueuedMessage
+    form_class = QueueForm
+
+    submit_url_name = "queue_update"
+
+
+class QueueDelete(LoginRequiredMixin, ObjectDelete):
+    model = QueuedMessage
