@@ -39,7 +39,6 @@ class HandleMessage(Command):
             "mentions": c.message.mentions,
             "raw_message": c.message.raw_message
         }
-        log.info("1")
         raw = json.loads(c.message.raw_message)
         print(json.dumps(c.message.raw_message, indent=2))
         #dest = c.message.raw_message.get("envelope", {}).get("syncMessage", {}).get("sentMessage", {}).get("destinationUuid")
@@ -47,10 +46,8 @@ class HandleMessage(Command):
 
         #account = c.message.raw_message.get("account", "")
         account = raw.get("account", "")
-        log.info("2")
         #source_name = msg["raw_message"].get("envelope", {}).get("sourceName", "")
         source_name = raw.get("envelope", {}).get("sourceName", "")
-        log.info("3")
 
         source_number = c.message.source_number
         source_uuid = c.message.source_uuid
@@ -158,7 +155,6 @@ class HandleMessage(Command):
                         text=result,
                         ts=ts + 1,
                     )
-                    # log.info("NOT SENDING CHECK CODE IS OK")
                     # await natural.natural_send_message(c, result)
                     tss = await natural.natural_send_message(
                         result,
@@ -236,12 +232,9 @@ async def stream():
         message = await pubsub.get_message(ignore_subscribe_messages=True)
         if message is not None:
             try:
-                log.info("GOT", message)
                 data = message["data"]
                 unpacked = msgpack.unpackb(data, raw=False)
-                log.info(f"Unpacked: {unpacked}")
             except TypeError:
-                log.info(f"FAILED {message}")
                 continue
             if "type" in unpacked.keys():
                 if unpacked["type"] == "def":
