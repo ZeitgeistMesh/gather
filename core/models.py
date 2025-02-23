@@ -119,14 +119,15 @@ class PersonIdentifier(models.Model):
     def __str__(self):
         return f"{self.person} ({self.service})"
 
-    def send(self, text):
+    def send(self, text, attachments=[]):
         """
         Send this contact a text.
         """
         if self.service == "signal":
             ts = signalapi.send_message_raw_sync(
                 self.identifier,
-                text
+                text,
+                attachments,
             )
             return ts
         else:
