@@ -13,6 +13,6 @@ class Command(BaseCommand):
 
         instance = UnifiedRouter(loop)
 
-        instance.start()
+        #instance.start()
 
         instance.run()

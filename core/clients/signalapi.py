@@ -1,4 +1,3 @@
-
 from rest_framework import status
 
 import requests
@@ -11,7 +10,8 @@ import asyncio
 
 
 async def start_typing(uuid):
-    url = f"http://signal:8080/v1/typing_indicator/{settings.SIGNAL_NUMBER}"
+    base = getattr(settings, "SIGNAL_HTTP_URL", "http://signal:8080").rstrip("/")
+    url = f"{base}/v1/typing_indicator/{settings.SIGNAL_NUMBER}"
     data = {"recipient": uuid}
 
     async with aiohttp.ClientSession() as session:
@@ -19,7 +19,8 @@ async def start_typing(uuid):
             return await response.text()  # Optional: Return response content
 
 async def stop_typing(uuid):
-    url = f"http://signal:8080/v1/typing_indicator/{settings.SIGNAL_NUMBER}"
+    base = getattr(settings, "SIGNAL_HTTP_URL", "http://signal:8080").rstrip("/")
+    url = f"{base}/v1/typing_indicator/{settings.SIGNAL_NUMBER}"
     data = {"recipient": uuid}
 
     async with aiohttp.ClientSession() as session:
@@ -68,7 +69,8 @@ async def send_message_raw(recipient_uuid, text=None, attachments=[]):
     Returns:
         int | bool: Timestamp if successful, False otherwise.
     """
-    url = "http://signal:8080/v2/send"
+    base = getattr(settings, "SIGNAL_HTTP_URL", "http://signal:8080").rstrip("/")
+    url = f"{base}/v2/send"
 
     data = {
         "recipients": [recipient_uuid],
@@ -117,7 +119,8 @@ async def fetch_signal_attachment(attachment_id):
             }
             or None if the request fails.
     """
-    url = f"http://signal:8080/v1/attachments/{attachment_id}"
+    base = getattr(settings, "SIGNAL_HTTP_URL", "http://signal:8080").rstrip("/")
+    url = f"{base}/v1/attachments/{attachment_id}"
 
     try:
         async with aiohttp.ClientSession() as session:
