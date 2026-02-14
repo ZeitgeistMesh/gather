@@ -36,3 +36,5 @@ openai
 aiograpi
 aiomysql
 slixmpp
+neonize
+watchdog
