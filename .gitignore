@@ -160,3 +160,5 @@ core/static/debug_toolbar
 signal-cli-config/
 docker/data/
 static/
+auth_debug.log
+genv
