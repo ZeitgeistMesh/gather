@@ -140,6 +140,11 @@ urlpatterns = [
         name="compose_summary",
     ),
     path(
+        "compose/quick-insights/",
+        compose.ComposeQuickInsights.as_view(),
+        name="compose_quick_insights",
+    ),
+    path(
         "compose/engage/preview/",
         compose.ComposeEngagePreview.as_view(),
         name="compose_engage_preview",
@@ -176,9 +181,19 @@ urlpatterns = [
         name="ai_workspace_person",
     ),
     path(
+        "ai/workspace/<str:type>/person/<uuid:person_id>/timeline/",
+        workspace.AIWorkspacePersonTimelineWidget.as_view(),
+        name="ai_workspace_person_timeline",
+    ),
+    path(
         "ai/workspace/<str:type>/person/<uuid:person_id>/insights/graphs/",
         workspace.AIWorkspaceInsightGraphs.as_view(),
         name="ai_workspace_insight_graphs",
+    ),
+    path(
+        "ai/workspace/<str:type>/person/<uuid:person_id>/information/",
+        workspace.AIWorkspaceInformation.as_view(),
+        name="ai_workspace_information",
     ),
     path(
         "ai/workspace/<str:type>/person/<uuid:person_id>/insights/help/",
