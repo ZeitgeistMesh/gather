@@ -4,13 +4,6 @@
     {% if object.warning %}
       <p class="is-size-7" style="margin-top: 0.6rem;">{{ object.warning }}</p>
     {% endif %}
-    {% if object.debug_lines %}
-      <article class="notification is-light" style="margin-top: 0.6rem; margin-bottom: 0;">
-        <p><strong>Runtime Debug</strong></p>
-        <pre class="is-size-7" style="white-space: pre-wrap; margin: 0.4rem 0 0;">{% for line in object.debug_lines %}{{ line }}
-{% endfor %}</pre>
-      </article>
-    {% endif %}
   {% else %}
     <article class="notification is-warning is-light" style="margin-bottom: 0;">
       <p><strong>WhatsApp QR Not Ready.</strong></p>
@@ -34,11 +27,13 @@
         </form>
       {% endif %}
       {% if object.debug_lines %}
-        <article class="notification is-light" style="margin-top: 0.6rem; margin-bottom: 0;">
-          <p><strong>Runtime Debug</strong></p>
-          <pre class="is-size-7" style="white-space: pre-wrap; margin: 0.4rem 0 0;">{% for line in object.debug_lines %}{{ line }}
+        <details style="margin-top: 0.6rem;">
+          <summary><strong>Runtime Debug</strong></summary>
+          <article class="notification is-light" style="margin-top: 0.5rem; margin-bottom: 0;">
+            <pre class="is-size-7" style="white-space: pre-wrap; margin: 0;">{% for line in object.debug_lines %}{{ line }}
 {% endfor %}</pre>
-        </article>
+          </article>
+        </details>
       {% endif %}
     </article>
   {% endif %}
