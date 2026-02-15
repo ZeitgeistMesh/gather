@@ -1,0 +1,5 @@
+{% if notice_message %}
+  <article class="notification is-{{ notice_level|default:'info' }} is-light" style="padding: 0.45rem 0.65rem; margin: 0;">
+    {{ notice_message }}
+  </article>
+{% endif %}

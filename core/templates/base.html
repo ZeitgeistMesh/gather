@@ -295,7 +295,10 @@
                 <a class="navbar-item" href="{% url 'signal' %}">
                   Signal
                 </a>
-                <a class="navbar-item" href="#">
+                <a class="navbar-item" href="{% url 'whatsapp' %}">
+                  WhatsApp
+                </a>
+                <a class="navbar-item" href="{% url 'instagram' %}">
                   Instagram
                 </a>
               </div>
@@ -308,6 +311,20 @@
 
         <div class="navbar-end">
           {% if user.is_authenticated %}
+            <div class="navbar-item has-dropdown is-hoverable">
+              <a
+                class="navbar-link"
+                hx-get="{% url 'compose_contacts_dropdown' %}"
+                hx-target="#nav-compose-contacts"
+                hx-trigger="click once"
+                hx-swap="innerHTML">
+                <span class="icon is-small"><i class="fa-solid fa-paper-plane"></i></span>
+                <span style="margin-left: 0.35rem;">Message</span>
+              </a>
+              <div class="navbar-dropdown" id="nav-compose-contacts">
+                <a class="navbar-item is-disabled">Load contacts</a>
+              </div>
+            </div>
             <a class="navbar-item" href="{% url 'ai_workspace' %}">
               AI
             </a>

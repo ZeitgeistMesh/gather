@@ -1,6 +1,6 @@
-from openai import AsyncOpenAI, OpenAI
+from openai import AsyncOpenAI
 
-from core.models import AI, ChatSession, Manipulation, Message, Person
+from core.models import AI
 
 
 async def run_prompt(

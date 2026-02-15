@@ -1,7 +1,6 @@
 import asyncio
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
-from asgiref.sync import sync_to_async
 from django.core.management.base import BaseCommand
 
 from core.util import logs

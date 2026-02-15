@@ -1,11 +1,14 @@
-from datetime import datetime, timezone
 import json
 import re
+import statistics
+from datetime import datetime, timezone
+from urllib.parse import urlencode
 
 from asgiref.sync import async_to_sync
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.http import HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, render
+from django.urls import reverse
 from django.utils import timezone as dj_timezone
 from django.views import View
 
@@ -17,10 +20,11 @@ from core.models import (
     AI,
     AIRequest,
     AIResult,
+    AIResultSignal,
     ChatSession,
+    Manipulation,
     Message,
     MessageEvent,
-    Manipulation,
     PatternArtifactExport,
     PatternMitigationAutoSettings,
     PatternMitigationCorrection,
@@ -32,6 +36,7 @@ from core.models import (
     PersonIdentifier,
     QueuedMessage,
     WorkspaceConversation,
+    WorkspaceMetricSnapshot,
 )
 
 SEND_ENABLED_MODES = {"active", "instant"}
@@ -49,6 +54,287 @@ MITIGATION_TABS = {
     "ask_ai",
     "auto",
 }
+
+INSIGHT_GROUPS = {
+    "identity": {
+        "title": "Conversation Identity",
+        "summary": (
+            "Describes where this workspace data comes from and which thread is "
+            "being analysed."
+        ),
+    },
+    "stability": {
+        "title": "Stability Scoring",
+        "summary": (
+            "Stability combines reciprocity, continuity, response pace, and "
+            "message-volatility regularity into a 0-100 score."
+        ),
+    },
+    "confidence": {
+        "title": "Sample And Confidence",
+        "summary": (
+            "Confidence scales with data volume, day coverage, and observed "
+            "response pairs so sparse windows do not overclaim certainty."
+        ),
+    },
+    "commitment": {
+        "title": "Commitment Directionality",
+        "summary": (
+            "Commitment estimates effort in each direction by combining response "
+            "speed with participation balance."
+        ),
+    },
+    "timeline": {
+        "title": "Recency And Cadence",
+        "summary": (
+            "Tracks when messages and AI analysis most recently occurred to "
+            "separate stale from current assessments."
+        ),
+    },
+}
+
+INSIGHT_METRICS = {
+    "platform": {
+        "title": "Platform",
+        "group": "identity",
+        "history_field": None,
+        "calculation": (
+            "Updated to the service of the latest message in the sampled history "
+            "window."
+        ),
+        "psychology": (
+            "Platform shifts can indicate context switches in how the relationship "
+            "is maintained across channels."
+        ),
+    },
+    "thread": {
+        "title": "Thread",
+        "group": "identity",
+        "history_field": None,
+        "calculation": (
+            "Primary thread identifier used to anchor this workspace conversation."
+        ),
+        "psychology": (
+            "A stable thread usually implies continuity; frequent thread resets can "
+            "reflect fragmentation."
+        ),
+    },
+    "workspace_created": {
+        "title": "Workspace Created",
+        "group": "identity",
+        "history_field": None,
+        "calculation": "Creation timestamp of this workspace conversation record.",
+        "psychology": (
+            "Older workspaces allow stronger trend reading because they include "
+            "longer temporal context."
+        ),
+    },
+    "stability_state": {
+        "title": "Stability State",
+        "group": "stability",
+        "history_field": None,
+        "calculation": (
+            "Derived from stability score bands: Stable >= 70, Watch >= 50, "
+            "Fragile < 50, or Calibrating if data is insufficient."
+        ),
+        "psychology": (
+            "Use state as a risk band, not a diagnosis. It indicates likely "
+            "interaction friction level."
+        ),
+    },
+    "stability_score": {
+        "title": "Stability Score",
+        "group": "stability",
+        "history_field": "stability_score",
+        "calculation": (
+            "0.35*reciprocity + 0.25*continuity + 0.20*response + "
+            "0.20*volatility."
+        ),
+        "psychology": (
+            "Higher values suggest consistent mutual engagement patterns; falling "
+            "values often precede misunderstandings or withdrawal cycles."
+        ),
+    },
+    "stability_confidence": {
+        "title": "Stability Confidence",
+        "group": "confidence",
+        "history_field": "stability_confidence",
+        "calculation": (
+            "0.50*message_volume + 0.30*day_coverage + 0.20*response_pair_density."
+        ),
+        "psychology": (
+            "Low confidence means defer strong conclusions; treat outputs as "
+            "tentative signals."
+        ),
+    },
+    "sample_messages": {
+        "title": "Sample Messages",
+        "group": "confidence",
+        "history_field": "stability_sample_messages",
+        "calculation": "Count of messages in the analysed window.",
+        "psychology": (
+            "Larger sample size improves reliability and reduces overreaction to "
+            "single events."
+        ),
+    },
+    "sample_days": {
+        "title": "Sample Days",
+        "group": "confidence",
+        "history_field": "stability_sample_days",
+        "calculation": "Count of distinct calendar days represented in the sample.",
+        "psychology": (
+            "Coverage across days better captures rhythm, not just intensity "
+            "bursts."
+        ),
+    },
+    "stability_computed": {
+        "title": "Stability Computed",
+        "group": "stability",
+        "history_field": None,
+        "calculation": "Timestamp of the latest stability computation run.",
+        "psychology": (
+            "Recent recomputation indicates current context; stale computations may "
+            "lag emotional reality."
+        ),
+    },
+    "commitment_inbound": {
+        "title": "Commit In",
+        "group": "commitment",
+        "history_field": "commitment_inbound_score",
+        "calculation": (
+            "0.60*inbound_response_score + 0.40*inbound_balance_score."
+        ),
+        "psychology": (
+            "Estimates counterpart follow-through and reciprocity toward the user."
+        ),
+    },
+    "commitment_outbound": {
+        "title": "Commit Out",
+        "group": "commitment",
+        "history_field": "commitment_outbound_score",
+        "calculation": (
+            "0.60*outbound_response_score + 0.40*outbound_balance_score."
+        ),
+        "psychology": (
+            "Estimates user follow-through and consistency toward the counterpart."
+        ),
+    },
+    "commitment_confidence": {
+        "title": "Commit Confidence",
+        "group": "confidence",
+        "history_field": "commitment_confidence",
+        "calculation": (
+            "Uses the same confidence weighting as stability for directional scores."
+        ),
+        "psychology": (
+            "Low confidence means directionality gaps might be temporary rather "
+            "than structural."
+        ),
+    },
+    "commitment_computed": {
+        "title": "Commitment Computed",
+        "group": "commitment",
+        "history_field": None,
+        "calculation": "Timestamp of the latest commitment computation run.",
+        "psychology": (
+            "Recency matters because commitment signals shift quickly under stress."
+        ),
+    },
+    "last_event": {
+        "title": "Last Event",
+        "group": "timeline",
+        "history_field": "source_event_ts",
+        "calculation": "Unix ms timestamp of the newest message in this workspace.",
+        "psychology": (
+            "Long inactivity windows can indicate pause, repair distance, or "
+            "channel migration."
+        ),
+    },
+    "last_ai_run": {
+        "title": "Last AI Run",
+        "group": "timeline",
+        "history_field": None,
+        "calculation": "Most recent completed AI analysis timestamp.",
+        "psychology": (
+            "Recency of AI summaries affects relevance of suggested interventions."
+        ),
+    },
+}
+
+INSIGHT_GRAPH_SPECS = [
+    {
+        "slug": "stability_score",
+        "title": "Stability Score",
+        "field": "stability_score",
+        "group": "stability",
+        "y_min": 0,
+        "y_max": 100,
+    },
+    {
+        "slug": "stability_confidence",
+        "title": "Stability Confidence",
+        "field": "stability_confidence",
+        "group": "confidence",
+        "y_min": 0,
+        "y_max": 1,
+    },
+    {
+        "slug": "sample_messages",
+        "title": "Sample Messages",
+        "field": "stability_sample_messages",
+        "group": "confidence",
+        "y_min": 0,
+        "y_max": None,
+    },
+    {
+        "slug": "sample_days",
+        "title": "Sample Days",
+        "field": "stability_sample_days",
+        "group": "confidence",
+        "y_min": 0,
+        "y_max": None,
+    },
+    {
+        "slug": "commitment_inbound",
+        "title": "Commit In",
+        "field": "commitment_inbound_score",
+        "group": "commitment",
+        "y_min": 0,
+        "y_max": 100,
+    },
+    {
+        "slug": "commitment_outbound",
+        "title": "Commit Out",
+        "field": "commitment_outbound_score",
+        "group": "commitment",
+        "y_min": 0,
+        "y_max": 100,
+    },
+    {
+        "slug": "commitment_confidence",
+        "title": "Commit Confidence",
+        "field": "commitment_confidence",
+        "group": "confidence",
+        "y_min": 0,
+        "y_max": 1,
+    },
+    {
+        "slug": "inbound_messages",
+        "title": "Inbound Messages",
+        "field": "inbound_messages",
+        "group": "timeline",
+        "y_min": 0,
+        "y_max": None,
+    },
+    {
+        "slug": "outbound_messages",
+        "title": "Outbound Messages",
+        "field": "outbound_messages",
+        "group": "timeline",
+        "y_min": 0,
+        "y_max": None,
+    },
+]
 
 
 def _format_unix_ms(ts):
@@ -124,19 +410,64 @@ def _get_queue_manipulation(user, person):
     return matched.filter(mode__in=SEND_ENABLED_MODES).first() or matched.first()
 
 
-def _resolve_person_identifier(user, person):
+def _resolve_person_identifier(user, person, preferred_service=None):
     """
     Resolve the best identifier for outbound share/send operations.
-    Prefer Signal identifier, then fallback to any identifier.
+    Prefer `preferred_service` when provided, then Signal, then any identifier.
     """
-    return (
-        PersonIdentifier.objects.filter(
+    if preferred_service:
+        preferred = PersonIdentifier.objects.filter(
             user=user,
             person=person,
-            service="signal",
+            service=preferred_service,
         ).first()
-        or PersonIdentifier.objects.filter(user=user, person=person).first()
+        if preferred:
+            return preferred
+    signal_row = PersonIdentifier.objects.filter(
+        user=user,
+        person=person,
+        service="signal",
+    ).first()
+    if signal_row:
+        return signal_row
+    return PersonIdentifier.objects.filter(user=user, person=person).first()
+
+
+def _preferred_service_for_person(user, person):
+    """
+    Best-effort service hint from the most recent workspace conversation.
+    """
+    conversation = (
+        WorkspaceConversation.objects.filter(
+            user=user,
+            participants=person,
+        )
+        .exclude(platform_type="")
+        .order_by("-last_event_ts", "-created_at")
+        .first()
     )
+    if conversation and conversation.platform_type:
+        return conversation.platform_type
+    return None
+
+
+def _compose_page_url_for_person(user, person):
+    preferred_service = _preferred_service_for_person(user, person)
+    identifier_row = _resolve_person_identifier(
+        user=user,
+        person=person,
+        preferred_service=preferred_service,
+    )
+    if identifier_row is None:
+        return ""
+    query = urlencode(
+        {
+            "service": identifier_row.service,
+            "identifier": identifier_row.identifier,
+            "person": str(person.id),
+        }
+    )
+    return f"{reverse('compose_page')}?{query}"
 
 
 def _is_truthy(value):
@@ -150,6 +481,146 @@ def _sanitize_active_tab(value, default="plan_board"):
     return default
 
 
+def _to_float(value):
+    if value is None:
+        return None
+    return float(value)
+
+
+def _format_metric_value(conversation, metric_slug):
+    if metric_slug == "platform":
+        return conversation.get_platform_type_display() or "-"
+    if metric_slug == "thread":
+        return conversation.platform_thread_id or "-"
+    if metric_slug == "workspace_created":
+        return conversation.created_at
+    if metric_slug == "stability_state":
+        return conversation.get_stability_state_display()
+    if metric_slug == "stability_score":
+        return conversation.stability_score
+    if metric_slug == "stability_confidence":
+        return conversation.stability_confidence
+    if metric_slug == "sample_messages":
+        return conversation.stability_sample_messages
+    if metric_slug == "sample_days":
+        return conversation.stability_sample_days
+    if metric_slug == "stability_computed":
+        return conversation.stability_last_computed_at
+    if metric_slug == "commitment_inbound":
+        return conversation.commitment_inbound_score
+    if metric_slug == "commitment_outbound":
+        return conversation.commitment_outbound_score
+    if metric_slug == "commitment_confidence":
+        return conversation.commitment_confidence
+    if metric_slug == "commitment_computed":
+        return conversation.commitment_last_computed_at
+    if metric_slug == "last_event":
+        return _format_unix_ms(conversation.last_event_ts) or "-"
+    if metric_slug == "last_ai_run":
+        return conversation.last_ai_run_at
+    return "-"
+
+
+def _metric_psychological_read(metric_slug, conversation):
+    if metric_slug == "stability_score":
+        score = conversation.stability_score
+        if score is None:
+            return "Calibrating: collect more interaction data before interpreting."
+        if score >= 70:
+            return "Pattern suggests low relational friction and resilient repair cycles."
+        if score >= 50:
+            return "Pattern suggests moderate strain; monitor for repeated escalation loops."
+        return "Pattern suggests high friction risk; prioritise safety and repair pacing."
+    if metric_slug == "stability_confidence":
+        conf = conversation.stability_confidence or 0.0
+        if conf < 0.25:
+            return "Low certainty: treat this as a weak signal, not a conclusion."
+        if conf < 0.6:
+            return "Moderate certainty: useful directional cue, still context-dependent."
+        return "High certainty: trend interpretation is likely reliable."
+    if metric_slug in {"commitment_inbound", "commitment_outbound"}:
+        inbound = conversation.commitment_inbound_score
+        outbound = conversation.commitment_outbound_score
+        if inbound is None or outbound is None:
+            return "Calibrating: directional commitment cannot be inferred yet."
+        gap = abs(inbound - outbound)
+        if gap < 10:
+            return "Directional effort appears balanced."
+        if inbound > outbound:
+            return "Counterpart appears more responsive than user in this sample."
+        return "User appears more responsive than counterpart in this sample."
+    if metric_slug == "sample_days":
+        days = conversation.stability_sample_days or 0
+        if days < 3:
+            return "Coverage is narrow; day-to-day rhythm inference is weak."
+        return "Coverage spans multiple days, improving cadence interpretation."
+    return ""
+
+
+def _history_points(conversation, field_name):
+    rows = (
+        conversation.metric_snapshots.exclude(**{f"{field_name}__isnull": True})
+        .order_by("computed_at")
+        .values("computed_at", field_name)
+    )
+    points = []
+    for row in rows:
+        points.append(
+            {
+                "x": row["computed_at"].isoformat(),
+                "y": row[field_name],
+            }
+        )
+    return points
+
+
+def _all_graph_payload(conversation):
+    graphs = []
+    for spec in INSIGHT_GRAPH_SPECS:
+        points = _history_points(conversation, spec["field"])
+        graphs.append(
+            {
+                "slug": spec["slug"],
+                "title": spec["title"],
+                "group": spec["group"],
+                "group_title": INSIGHT_GROUPS[spec["group"]]["title"],
+                "points": points,
+                "count": len(points),
+                "y_min": spec["y_min"],
+                "y_max": spec["y_max"],
+            }
+        )
+    return graphs
+
+
+def _store_metric_snapshot(conversation, payload):
+    compare_keys = [
+        "source_event_ts",
+        "stability_state",
+        "stability_score",
+        "stability_confidence",
+        "stability_sample_messages",
+        "stability_sample_days",
+        "commitment_inbound_score",
+        "commitment_outbound_score",
+        "commitment_confidence",
+        "inbound_messages",
+        "outbound_messages",
+        "reciprocity_score",
+        "continuity_score",
+        "response_score",
+        "volatility_score",
+        "inbound_response_score",
+        "outbound_response_score",
+        "balance_inbound_score",
+        "balance_outbound_score",
+    ]
+    last = conversation.metric_snapshots.first()
+    if last and all(getattr(last, key) == payload.get(key) for key in compare_keys):
+        return
+    WorkspaceMetricSnapshot.objects.create(conversation=conversation, **payload)
+
+
 def _parse_draft_options(result_text):
     """
     Parse model output into labeled draft options shown simultaneously in UI.
@@ -161,7 +632,10 @@ def _parse_draft_options(result_text):
     def clean_option_text(value):
         value = (value or "").strip(" \n\r\t*:")
         # Strip surrounding quotes when the whole option is wrapped.
-        if len(value) >= 2 and ((value[0] == '"' and value[-1] == '"') or (value[0] == "'" and value[-1] == "'")):
+        if len(value) >= 2 and (
+            (value[0] == '"' and value[-1] == '"')
+            or (value[0] == "'" and value[-1] == "'")
+        ):
             value = value[1:-1].strip()
         return value
 
@@ -215,9 +689,13 @@ def _parse_draft_options(result_text):
 
     # Secondary parser: Option 1/2/3 blocks.
     option_split_re = re.compile(r"(?im)^\s*Option\s+\d+\s*$")
-    chunks = [chunk.strip() for chunk in option_split_re.split(content) if chunk.strip()]
+    chunks = [
+        chunk.strip() for chunk in option_split_re.split(content) if chunk.strip()
+    ]
     parsed = []
-    prefix_re = re.compile(r"(?im)^(?:\*\*)?\s*(Soft|Neutral|Firm)\s*(?:Tone|Response|Reply)?\s*:?\s*(?:\*\*)?\s*")
+    prefix_re = re.compile(
+        r"(?im)^(?:\*\*)?\s*(Soft|Neutral|Firm)\s*(?:Tone|Response|Reply)?\s*:?\s*(?:\*\*)?\s*"
+    )
     for idx, chunk in enumerate(chunks, start=1):
         label = f"Option {idx}"
         prefix_match = prefix_re.match(chunk)
@@ -230,11 +708,15 @@ def _parse_draft_options(result_text):
         return dedupe_by_label(parsed)[:3]
 
     # Final fallback: use first non-empty paragraphs.
-    paragraphs = [para.strip() for para in re.split(r"\n\s*\n", content) if para.strip()]
-    return dedupe_by_label([
-        {"label": f"Option {idx}", "text": para}
-        for idx, para in enumerate(paragraphs[:3], start=1)
-    ])
+    paragraphs = [
+        para.strip() for para in re.split(r"\n\s*\n", content) if para.strip()
+    ]
+    return dedupe_by_label(
+        [
+            {"label": f"Option {idx}", "text": para}
+            for idx, para in enumerate(paragraphs[:3], start=1)
+        ]
+    )
 
 
 def _extract_seed_entities_from_context(raw_context):
@@ -335,7 +817,11 @@ def _extract_seed_entities_from_context(raw_context):
 
         if in_quick_cheat:
             quick_line = re.sub(r"^\s*(?:[-*]|\d+\.)\s*", "", line).strip()
-            if quick_line and len(quick_line) <= 120 and not quick_line.lower().startswith("if you want"):
+            if (
+                quick_line
+                and len(quick_line) <= 120
+                and not quick_line.lower().startswith("if you want")
+            ):
                 fundamentals.append(quick_line)
                 continue
 
@@ -389,7 +875,9 @@ def _merge_seed_entities(artifacts, seed):
     seed = seed or {}
 
     fundamentals = list(merged.get("fundamental_items") or [])
-    fundamentals = list(dict.fromkeys(fundamentals + list(seed.get("fundamentals") or [])))
+    fundamentals = list(
+        dict.fromkeys(fundamentals + list(seed.get("fundamentals") or []))
+    )
     merged["fundamental_items"] = fundamentals
 
     def merge_artifact_list(existing, injected, body_key):
@@ -408,8 +896,12 @@ def _merge_seed_entities(artifacts, seed):
             seen.add(key)
         return existing
 
-    merged["rules"] = merge_artifact_list(merged.get("rules"), seed.get("rules"), "content")
-    merged["games"] = merge_artifact_list(merged.get("games"), seed.get("games"), "instructions")
+    merged["rules"] = merge_artifact_list(
+        merged.get("rules"), seed.get("rules"), "content"
+    )
+    merged["games"] = merge_artifact_list(
+        merged.get("games"), seed.get("games"), "instructions"
+    )
     return merged
 
 
@@ -509,7 +1001,145 @@ def _parse_result_sections(result_text):
         return cleaned
 
     fallback = _clean_inline_markdown(result_text or "")
-    return [{"title": "Output", "level": 3, "blocks": [{"type": "p", "items": [fallback]}]}]
+    return [
+        {"title": "Output", "level": 3, "blocks": [{"type": "p", "items": [fallback]}]}
+    ]
+
+
+def _build_interaction_signals(operation, result_text, message_event_ids):
+    text = (result_text or "").lower()
+    signals = []
+    heuristics = [
+        ("repair", "repair", "positive"),
+        ("de-escalation", "de-escalat", "positive"),
+        ("open loop", "open loop", "neutral"),
+        ("risk", "risk", "risk"),
+        ("conflict", "conflict", "risk"),
+    ]
+    for label, token, valence in heuristics:
+        if token in text:
+            signals.append(
+                {
+                    "label": label,
+                    "valence": valence,
+                    "message_event_ids": message_event_ids[:6],
+                }
+            )
+    if not signals and operation == "draft_reply":
+        signals.append(
+            {
+                "label": "draft_generated",
+                "valence": "positive",
+                "message_event_ids": message_event_ids[:3],
+            }
+        )
+    return signals[:8]
+
+
+def _memory_kind_from_title(title):
+    lowered = str(title or "").strip().lower()
+    if "open" in lowered and "loop" in lowered:
+        return "open_loops", "Open Loops"
+    if "emotion" in lowered or "state" in lowered:
+        return "emotional_state", "Emotional State"
+    if "pattern" in lowered:
+        return "patterns", "Patterns"
+    if "friction" in lowered:
+        return "friction_loops", "Friction Loops"
+    if "rule" in lowered or "next-step" in lowered:
+        return "rules", "Rules"
+    if "summary" in lowered or "key" in lowered:
+        return "summary", "Summary"
+    return "insights", "Insights"
+
+
+def _build_memory_proposals(operation, result_text):
+    """
+    Build structured, grouped proposals from model output sections.
+    """
+    if operation not in {"summarise", "extract_patterns"}:
+        return []
+
+    sections = _parse_result_sections(result_text)
+    proposals = []
+    for section in sections:
+        kind, label = _memory_kind_from_title(section.get("title"))
+        section_title = (section.get("title") or "").strip()
+        for block in section.get("blocks", []):
+            for item in block.get("items", []):
+                content = str(item or "").strip()
+                if not content:
+                    continue
+                proposals.append(
+                    {
+                        "kind": kind,
+                        "kind_label": label,
+                        "section_title": section_title,
+                        "content": content,
+                        "status": "proposed",
+                    }
+                )
+    if not proposals:
+        fallback = (result_text or "").strip()
+        if fallback:
+            proposals.append(
+                {
+                    "kind": "summary",
+                    "kind_label": "Summary",
+                    "section_title": "Summary",
+                    "content": fallback,
+                    "status": "proposed",
+                }
+            )
+    return proposals[:80]
+
+
+def _group_memory_proposals(memory_proposals):
+    grouped = {}
+    for item in memory_proposals or []:
+        label = str(item.get("kind_label") or item.get("kind") or "Insights").strip()
+        key = label.lower()
+        if key not in grouped:
+            grouped[key] = {"title": label, "items": []}
+        grouped[key]["items"].append(item)
+    return list(grouped.values())
+
+
+def _window_spec_tags(window_spec):
+    if not isinstance(window_spec, dict):
+        return []
+    out = []
+    if "limit" in window_spec:
+        out.append(f"Window: last {window_spec.get('limit')} messages")
+    if "since_ts" in window_spec:
+        out.append(f"Since: {_format_unix_ms(window_spec.get('since_ts'))}")
+    if "between_ts" in window_spec and isinstance(window_spec.get("between_ts"), list):
+        values = window_spec.get("between_ts")
+        if len(values) == 2:
+            out.append(
+                f"Range: {_format_unix_ms(values[0])} to {_format_unix_ms(values[1])}"
+            )
+    if not out:
+        for key, value in window_spec.items():
+            out.append(f"{str(key).replace('_', ' ').title()}: {value}")
+    return out[:6]
+
+
+def _policy_snapshot_tags(policy_snapshot):
+    if not isinstance(policy_snapshot, dict):
+        return []
+    out = []
+    send_state = policy_snapshot.get("send_state")
+    if isinstance(send_state, dict):
+        out.append(f"Send: {'enabled' if send_state.get('can_send') else 'blocked'}")
+        text = str(send_state.get("text") or "").strip()
+        if text:
+            out.append(text)
+    for key, value in policy_snapshot.items():
+        if key == "send_state":
+            continue
+        out.append(f"{str(key).replace('_', ' ').title()}: {value}")
+    return out[:6]
 
 
 def _extract_json_object(raw):
@@ -624,7 +1254,15 @@ def _default_artifacts_from_patterns(result_text, person, output_profile="framew
     }
 
 
-def _build_mitigation_artifacts(ai_obj, person, source_text, creation_mode, inspiration, fundamentals, output_profile):
+def _build_mitigation_artifacts(
+    ai_obj,
+    person,
+    source_text,
+    creation_mode,
+    inspiration,
+    fundamentals,
+    output_profile,
+):
     fallback = _default_artifacts_from_patterns(source_text, person, output_profile)
 
     if not ai_obj:
@@ -669,7 +1307,9 @@ def _build_mitigation_artifacts(ai_obj, person, source_text, creation_mode, insp
 
     parsed_fundamentals = parsed.get("fundamental_items")
     if isinstance(parsed_fundamentals, list):
-        merged_fundamentals = [str(item).strip() for item in parsed_fundamentals if str(item).strip()]
+        merged_fundamentals = [
+            str(item).strip() for item in parsed_fundamentals if str(item).strip()
+        ]
     else:
         merged_fundamentals = []
     if fundamentals:
@@ -714,9 +1354,17 @@ def _build_mitigation_artifacts(ai_obj, person, source_text, creation_mode, insp
 
 
 def _serialize_export_payload(plan, artifact_type, export_format):
-    rules = list(plan.rules.order_by("created_at").values("title", "content", "enabled"))
-    games = list(plan.games.order_by("created_at").values("title", "instructions", "enabled"))
-    corrections = list(plan.corrections.order_by("created_at").values("title", "clarification", "enabled"))
+    rules = list(
+        plan.rules.order_by("created_at").values("title", "content", "enabled")
+    )
+    games = list(
+        plan.games.order_by("created_at").values("title", "instructions", "enabled")
+    )
+    corrections = list(
+        plan.corrections.order_by("created_at").values(
+            "title", "clarification", "enabled"
+        )
+    )
 
     body = {
         "protocol_version": "artifact-v1",
@@ -791,7 +1439,9 @@ def _serialize_export_payload(plan, artifact_type, export_format):
             lines.append("## Corrections")
             if corrections:
                 for idx, correction in enumerate(corrections, start=1):
-                    lines.append(f"{idx}. **{correction['title']}** - {correction['clarification']}")
+                    lines.append(
+                        f"{idx}. **{correction['title']}** - {correction['clarification']}"
+                    )
             else:
                 lines.append("- (none)")
 
@@ -807,14 +1457,371 @@ def _serialize_export_payload(plan, artifact_type, export_format):
 
 
 def _conversation_for_person(user, person):
-    conversation, _ = WorkspaceConversation.objects.get_or_create(
-        user=user,
-        platform_type="signal",
-        title=f"{person.name} Workspace",
-        defaults={"platform_thread_id": str(person.id)},
+    primary_identifier = (
+        PersonIdentifier.objects.filter(user=user, person=person)
+        .order_by("service")
+        .first()
     )
+    default_platform = primary_identifier.service if primary_identifier else "signal"
+    thread_id = str(person.id)
+
+    conversation = (
+        WorkspaceConversation.objects.filter(
+            user=user,
+            platform_thread_id=thread_id,
+        ).first()
+        or WorkspaceConversation.objects.filter(
+            user=user,
+            participants=person,
+        )
+        .order_by("-created_at")
+        .first()
+    )
+    if conversation is None:
+        conversation = WorkspaceConversation.objects.create(
+            user=user,
+            platform_type=default_platform,
+            title=f"{person.name} Workspace",
+            platform_thread_id=thread_id,
+        )
+    else:
+        update_fields = []
+        if conversation.platform_thread_id != thread_id:
+            conversation.platform_thread_id = thread_id
+            update_fields.append("platform_thread_id")
+        expected_title = f"{person.name} Workspace"
+        if not conversation.title:
+            conversation.title = expected_title
+            update_fields.append("title")
+        if update_fields:
+            conversation.save(update_fields=update_fields)
+
     conversation.participants.add(person)
+    _refresh_conversation_stability(conversation, user, person)
     return conversation
+
+
+def _score_from_lag(lag_ms, target_hours=4):
+    if lag_ms is None:
+        return 50.0
+    target_ms = max(1, target_hours) * 60 * 60 * 1000
+    return max(0.0, min(100.0, 100.0 / (1.0 + (lag_ms / target_ms))))
+
+
+def _median_or_none(values):
+    if not values:
+        return None
+    return float(statistics.median(values))
+
+
+def _refresh_conversation_stability(conversation, user, person):
+    """
+    Populate stability/commitment fields from cross-platform history.
+
+    Uses Person -> PersonIdentifier -> ChatSession -> Message so all linked
+    services contribute to one workspace conversation.
+    """
+    now_ts = dj_timezone.now()
+
+    identifiers = list(
+        PersonIdentifier.objects.filter(
+            user=user,
+            person=person,
+        )
+    )
+    identifier_values = {
+        str(row.identifier or "").strip() for row in identifiers if row.identifier
+    }
+    if not identifiers:
+        conversation.stability_state = WorkspaceConversation.StabilityState.CALIBRATING
+        conversation.stability_score = None
+        conversation.stability_confidence = 0.0
+        conversation.stability_sample_messages = 0
+        conversation.stability_sample_days = 0
+        conversation.commitment_inbound_score = None
+        conversation.commitment_outbound_score = None
+        conversation.commitment_confidence = 0.0
+        conversation.stability_last_computed_at = now_ts
+        conversation.commitment_last_computed_at = now_ts
+        conversation.save(
+            update_fields=[
+                "stability_state",
+                "stability_score",
+                "stability_confidence",
+                "stability_sample_messages",
+                "stability_sample_days",
+                "commitment_inbound_score",
+                "commitment_outbound_score",
+                "commitment_confidence",
+                "stability_last_computed_at",
+                "commitment_last_computed_at",
+            ]
+        )
+        _store_metric_snapshot(
+            conversation,
+            {
+                "source_event_ts": conversation.last_event_ts,
+                "stability_state": conversation.stability_state,
+                "stability_score": None,
+                "stability_confidence": 0.0,
+                "stability_sample_messages": 0,
+                "stability_sample_days": 0,
+                "commitment_inbound_score": None,
+                "commitment_outbound_score": None,
+                "commitment_confidence": 0.0,
+                "inbound_messages": 0,
+                "outbound_messages": 0,
+                "reciprocity_score": None,
+                "continuity_score": None,
+                "response_score": None,
+                "volatility_score": None,
+                "inbound_response_score": None,
+                "outbound_response_score": None,
+                "balance_inbound_score": None,
+                "balance_outbound_score": None,
+            },
+        )
+        return
+
+    latest_ts = (
+        Message.objects.filter(
+            user=user,
+            session__identifier__in=identifiers,
+        )
+        .order_by("-ts")
+        .values_list("ts", flat=True)
+        .first()
+    )
+    if (
+        conversation.stability_last_computed_at
+        and latest_ts is not None
+        and conversation.last_event_ts == latest_ts
+        and (now_ts - conversation.stability_last_computed_at).total_seconds() < 120
+    ):
+        return
+
+    rows = list(
+        Message.objects.filter(
+            user=user,
+            session__identifier__in=identifiers,
+        )
+        .order_by("ts")
+        .values("ts", "sender_uuid", "session__identifier__service")
+    )
+    if not rows:
+        conversation.stability_state = WorkspaceConversation.StabilityState.CALIBRATING
+        conversation.stability_score = None
+        conversation.stability_confidence = 0.0
+        conversation.stability_sample_messages = 0
+        conversation.stability_sample_days = 0
+        conversation.last_event_ts = None
+        conversation.commitment_inbound_score = None
+        conversation.commitment_outbound_score = None
+        conversation.commitment_confidence = 0.0
+        conversation.stability_last_computed_at = now_ts
+        conversation.commitment_last_computed_at = now_ts
+        conversation.save(
+            update_fields=[
+                "stability_state",
+                "stability_score",
+                "stability_confidence",
+                "stability_sample_messages",
+                "stability_sample_days",
+                "last_event_ts",
+                "commitment_inbound_score",
+                "commitment_outbound_score",
+                "commitment_confidence",
+                "stability_last_computed_at",
+                "commitment_last_computed_at",
+            ]
+        )
+        _store_metric_snapshot(
+            conversation,
+            {
+                "source_event_ts": conversation.last_event_ts,
+                "stability_state": conversation.stability_state,
+                "stability_score": None,
+                "stability_confidence": 0.0,
+                "stability_sample_messages": 0,
+                "stability_sample_days": 0,
+                "commitment_inbound_score": None,
+                "commitment_outbound_score": None,
+                "commitment_confidence": 0.0,
+                "inbound_messages": 0,
+                "outbound_messages": 0,
+                "reciprocity_score": None,
+                "continuity_score": None,
+                "response_score": None,
+                "volatility_score": None,
+                "inbound_response_score": None,
+                "outbound_response_score": None,
+                "balance_inbound_score": None,
+                "balance_outbound_score": None,
+            },
+        )
+        return
+
+    inbound_count = 0
+    outbound_count = 0
+    daily_counts = {}
+    inbound_response_lags = []
+    outbound_response_lags = []
+    pending_in_ts = None
+    pending_out_ts = None
+    first_ts = rows[0]["ts"]
+    last_ts = rows[-1]["ts"]
+    latest_service = (
+        rows[-1].get("session__identifier__service") or conversation.platform_type
+    )
+
+    for row in rows:
+        ts = int(row["ts"] or 0)
+        sender = str(row.get("sender_uuid") or "").strip()
+        is_inbound = sender in identifier_values
+        direction = "in" if is_inbound else "out"
+        day_key = datetime.fromtimestamp(ts / 1000, tz=timezone.utc).date().isoformat()
+        daily_counts[day_key] = daily_counts.get(day_key, 0) + 1
+
+        if direction == "in":
+            inbound_count += 1
+            if pending_out_ts is not None and ts >= pending_out_ts:
+                inbound_response_lags.append(ts - pending_out_ts)
+                pending_out_ts = None
+            pending_in_ts = ts
+        else:
+            outbound_count += 1
+            if pending_in_ts is not None and ts >= pending_in_ts:
+                outbound_response_lags.append(ts - pending_in_ts)
+                pending_in_ts = None
+            pending_out_ts = ts
+
+    message_count = len(rows)
+    span_days = max(1, int(((last_ts - first_ts) / (24 * 60 * 60 * 1000)) + 1))
+    sample_days = len(daily_counts)
+
+    total_messages = max(1, inbound_count + outbound_count)
+    reciprocity_score = 100.0 * (
+        1.0 - abs(inbound_count - outbound_count) / total_messages
+    )
+    continuity_score = 100.0 * min(1.0, sample_days / max(1, span_days))
+    out_resp_score = _score_from_lag(_median_or_none(outbound_response_lags))
+    in_resp_score = _score_from_lag(_median_or_none(inbound_response_lags))
+    response_score = (out_resp_score + in_resp_score) / 2.0
+
+    daily_values = list(daily_counts.values())
+    if len(daily_values) > 1:
+        mean_daily = statistics.mean(daily_values)
+        stdev_daily = statistics.pstdev(daily_values)
+        cv = (stdev_daily / mean_daily) if mean_daily else 1.0
+        volatility_score = max(0.0, 100.0 * (1.0 - min(cv, 1.5) / 1.5))
+    else:
+        volatility_score = 60.0
+
+    stability_score = (
+        (0.35 * reciprocity_score)
+        + (0.25 * continuity_score)
+        + (0.20 * response_score)
+        + (0.20 * volatility_score)
+    )
+
+    balance_out = 100.0 * min(1.0, outbound_count / max(1, inbound_count))
+    balance_in = 100.0 * min(1.0, inbound_count / max(1, outbound_count))
+    commitment_out = (0.60 * out_resp_score) + (0.40 * balance_out)
+    commitment_in = (0.60 * in_resp_score) + (0.40 * balance_in)
+
+    msg_conf = min(1.0, message_count / 200.0)
+    day_conf = min(1.0, sample_days / 30.0)
+    pair_conf = min(
+        1.0, (len(inbound_response_lags) + len(outbound_response_lags)) / 40.0
+    )
+    confidence = (0.50 * msg_conf) + (0.30 * day_conf) + (0.20 * pair_conf)
+
+    if message_count < 20 or sample_days < 3 or confidence < 0.25:
+        stability_state = WorkspaceConversation.StabilityState.CALIBRATING
+        stability_score_value = None
+        commitment_in_value = None
+        commitment_out_value = None
+    else:
+        stability_score_value = round(stability_score, 2)
+        commitment_in_value = round(commitment_in, 2)
+        commitment_out_value = round(commitment_out, 2)
+        if stability_score_value >= 70:
+            stability_state = WorkspaceConversation.StabilityState.STABLE
+        elif stability_score_value >= 50:
+            stability_state = WorkspaceConversation.StabilityState.WATCH
+        else:
+            stability_state = WorkspaceConversation.StabilityState.FRAGILE
+
+    feedback_state = "balanced"
+    if outbound_count > (inbound_count * 1.5):
+        feedback_state = "withdrawing"
+    elif inbound_count > (outbound_count * 1.5):
+        feedback_state = "overextending"
+
+    feedback = dict(conversation.participant_feedback or {})
+    feedback[str(person.id)] = {
+        "state": feedback_state,
+        "inbound_messages": inbound_count,
+        "outbound_messages": outbound_count,
+        "sample_messages": message_count,
+        "sample_days": sample_days,
+        "updated_at": now_ts.isoformat(),
+    }
+
+    conversation.platform_type = latest_service or conversation.platform_type
+    conversation.last_event_ts = last_ts
+    conversation.stability_state = stability_state
+    conversation.stability_score = stability_score_value
+    conversation.stability_confidence = round(confidence, 3)
+    conversation.stability_sample_messages = message_count
+    conversation.stability_sample_days = sample_days
+    conversation.stability_last_computed_at = now_ts
+    conversation.commitment_inbound_score = commitment_in_value
+    conversation.commitment_outbound_score = commitment_out_value
+    conversation.commitment_confidence = round(confidence, 3)
+    conversation.commitment_last_computed_at = now_ts
+    conversation.participant_feedback = feedback
+    conversation.save(
+        update_fields=[
+            "platform_type",
+            "last_event_ts",
+            "stability_state",
+            "stability_score",
+            "stability_confidence",
+            "stability_sample_messages",
+            "stability_sample_days",
+            "stability_last_computed_at",
+            "commitment_inbound_score",
+            "commitment_outbound_score",
+            "commitment_confidence",
+            "commitment_last_computed_at",
+            "participant_feedback",
+        ]
+    )
+    _store_metric_snapshot(
+        conversation,
+        {
+            "source_event_ts": last_ts,
+            "stability_state": stability_state,
+            "stability_score": _to_float(stability_score_value),
+            "stability_confidence": round(confidence, 3),
+            "stability_sample_messages": message_count,
+            "stability_sample_days": sample_days,
+            "commitment_inbound_score": _to_float(commitment_in_value),
+            "commitment_outbound_score": _to_float(commitment_out_value),
+            "commitment_confidence": round(confidence, 3),
+            "inbound_messages": inbound_count,
+            "outbound_messages": outbound_count,
+            "reciprocity_score": round(reciprocity_score, 3),
+            "continuity_score": round(continuity_score, 3),
+            "response_score": round(response_score, 3),
+            "volatility_score": round(volatility_score, 3),
+            "inbound_response_score": round(in_resp_score, 3),
+            "outbound_response_score": round(out_resp_score, 3),
+            "balance_inbound_score": round(balance_in, 3),
+            "balance_outbound_score": round(balance_out, 3),
+        },
+    )
 
 
 def _parse_fundamentals(raw_text):
@@ -890,9 +1897,13 @@ def _build_engage_payload(
         "game": "Game",
         "correction": "Correction",
     }.get(source_kind, (source_kind or "Artifact").title())
-    artifact_name_raw = (getattr(source_obj, "title", None) or f"{artifact_type_label} Item").strip()
+    artifact_name_raw = (
+        getattr(source_obj, "title", None) or f"{artifact_type_label} Item"
+    ).strip()
     artifact_name = (
-        _normalize_correction_title(artifact_name_raw, fallback=f"{artifact_type_label} Item")
+        _normalize_correction_title(
+            artifact_name_raw, fallback=f"{artifact_type_label} Item"
+        )
         if source_kind == "correction"
         else artifact_name_raw
     )
@@ -1124,7 +2135,10 @@ def _detect_violation_candidates(plan, recent_rows):
         if not text:
             continue
         upper_ratio = (
-            (sum(1 for c in text if c.isupper()) / max(1, sum(1 for c in text if c.isalpha())))
+            (
+                sum(1 for c in text if c.isupper())
+                / max(1, sum(1 for c in text if c.isalpha()))
+            )
             if any(c.isalpha() for c in text)
             else 0
         )
@@ -1154,9 +2168,13 @@ def _normalize_violation_items(raw_items):
     normalized = []
     seen = set()
     for item in raw_items or []:
-        title = _normalize_correction_title(item.get("title") or "", fallback="Correction")
+        title = _normalize_correction_title(
+            item.get("title") or "", fallback="Correction"
+        )
         phrase = str(item.get("source_phrase") or "").strip()
-        clarification = str(item.get("clarification") or item.get("correction") or "").strip()
+        clarification = str(
+            item.get("clarification") or item.get("correction") or ""
+        ).strip()
         severity = str(item.get("severity") or "medium").strip().lower()
         if severity not in {"low", "medium", "high"}:
             severity = "medium"
@@ -1230,7 +2248,9 @@ def _ai_detect_violations(user, plan, person, recent_rows):
             "source_phrase": correction.source_phrase,
             "clarification": correction.clarification,
         }
-        for correction in plan.corrections.filter(enabled=True).order_by("created_at")[:30]
+        for correction in plan.corrections.filter(enabled=True).order_by("created_at")[
+            :30
+        ]
     ]
     source_payload = {
         "person": person.name,
@@ -1291,7 +2311,9 @@ def _maybe_send_auto_notification(user, auto_settings, title, body):
     user.sendmsg(body, title=title)
 
 
-def _run_auto_analysis_for_plan(user, person, conversation, plan, auto_settings, trigger="manual"):
+def _run_auto_analysis_for_plan(
+    user, person, conversation, plan, auto_settings, trigger="manual"
+):
     if not auto_settings.enabled:
         return {
             "ran": False,
@@ -1311,7 +2333,11 @@ def _run_auto_analysis_for_plan(user, person, conversation, plan, auto_settings,
         }
 
     now = dj_timezone.now()
-    if trigger == "auto" and auto_settings.last_run_at and auto_settings.check_cooldown_seconds:
+    if (
+        trigger == "auto"
+        and auto_settings.last_run_at
+        and auto_settings.check_cooldown_seconds
+    ):
         elapsed = (now - auto_settings.last_run_at).total_seconds()
         if elapsed < auto_settings.check_cooldown_seconds:
             return {
@@ -1340,9 +2366,13 @@ def _run_auto_analysis_for_plan(user, person, conversation, plan, auto_settings,
             }
         )
     if not recent_rows:
-        auto_settings.last_result_summary = "No recent messages available for automation."
+        auto_settings.last_result_summary = (
+            "No recent messages available for automation."
+        )
         auto_settings.last_run_at = now
-        auto_settings.save(update_fields=["last_result_summary", "last_run_at", "updated_at"])
+        auto_settings.save(
+            update_fields=["last_result_summary", "last_run_at", "updated_at"]
+        )
         return {
             "ran": True,
             "summary": auto_settings.last_result_summary,
@@ -1352,7 +2382,11 @@ def _run_auto_analysis_for_plan(user, person, conversation, plan, auto_settings,
         }
 
     latest_message_ts = recent_rows[-1]["ts"]
-    if trigger == "auto" and auto_settings.last_checked_event_ts and latest_message_ts <= auto_settings.last_checked_event_ts:
+    if (
+        trigger == "auto"
+        and auto_settings.last_checked_event_ts
+        and latest_message_ts <= auto_settings.last_checked_event_ts
+    ):
         return {
             "ran": False,
             "summary": "Skipped: no new messages since last check.",
@@ -1478,17 +2512,25 @@ def _mitigation_panel_context(
 ):
     engage_form = engage_form or {}
     engage_options = _engage_source_options(plan)
-    selected_ref = engage_form.get("source_ref") or (engage_options[0]["value"] if engage_options else "")
-    auto_settings = auto_settings or _get_or_create_auto_settings(plan.user, plan.conversation)
+    selected_ref = engage_form.get("source_ref") or (
+        engage_options[0]["value"] if engage_options else ""
+    )
+    auto_settings = auto_settings or _get_or_create_auto_settings(
+        plan.user, plan.conversation
+    )
     return {
         "person": person,
         "plan": plan,
+        "plan_status_choices": PatternMitigationPlan.STATUS_CHOICES,
+        "plan_creation_mode_choices": PatternMitigationPlan.CREATION_MODE_CHOICES,
         "rules": plan.rules.order_by("created_at"),
         "games": plan.games.order_by("created_at"),
         "corrections": plan.corrections.order_by("created_at"),
         "fundamentals_text": "\n".join(plan.fundamental_items or []),
         "mitigation_messages": plan.messages.order_by("created_at")[:40],
         "latest_export": export_record,
+        "artifact_type_choices": PatternArtifactExport.ARTIFACT_TYPE_CHOICES,
+        "artifact_format_choices": PatternArtifactExport.FORMAT_CHOICES,
         "notice_message": notice_message,
         "notice_level": notice_level,
         "engage_preview": engage_preview,
@@ -1510,9 +2552,15 @@ def _latest_plan_bundle(conversation):
     latest_plan = conversation.mitigation_plans.order_by("-updated_at").first()
     latest_plan_rules = latest_plan.rules.order_by("created_at") if latest_plan else []
     latest_plan_games = latest_plan.games.order_by("created_at") if latest_plan else []
-    latest_plan_corrections = latest_plan.corrections.order_by("created_at") if latest_plan else []
-    latest_plan_messages = latest_plan.messages.order_by("created_at")[:40] if latest_plan else []
-    latest_plan_export = latest_plan.exports.order_by("-created_at").first() if latest_plan else None
+    latest_plan_corrections = (
+        latest_plan.corrections.order_by("created_at") if latest_plan else []
+    )
+    latest_plan_messages = (
+        latest_plan.messages.order_by("created_at")[:40] if latest_plan else []
+    )
+    latest_plan_export = (
+        latest_plan.exports.order_by("-created_at").first() if latest_plan else None
+    )
     latest_auto_settings = _get_or_create_auto_settings(conversation.user, conversation)
     return {
         "latest_plan": latest_plan,
@@ -1529,7 +2577,17 @@ class AIWorkspace(LoginRequiredMixin, View):
     template_name = "pages/ai-workspace.html"
 
     def get(self, request):
-        return render(request, self.template_name)
+        selected_person_id = ""
+        raw_person = str(request.GET.get("person") or "").strip()
+        if raw_person:
+            person = Person.objects.filter(id=raw_person, user=request.user).first()
+            if person:
+                selected_person_id = str(person.id)
+        return render(
+            request,
+            self.template_name,
+            {"selected_person_id": selected_person_id},
+        )
 
 
 class AIWorkspaceContactsWidget(LoginRequiredMixin, View):
@@ -1546,9 +2604,13 @@ class AIWorkspaceContactsWidget(LoginRequiredMixin, View):
                 {
                     "person": person,
                     "message_count": message_qs.count(),
-                    "last_text": (last_message.text or "")[:120] if last_message else "",
+                    "last_text": (last_message.text or "")[:120]
+                    if last_message
+                    else "",
                     "last_ts": last_message.ts if last_message else None,
-                    "last_ts_label": _format_unix_ms(last_message.ts) if last_message else "",
+                    "last_ts_label": _format_unix_ms(last_message.ts)
+                    if last_message
+                    else "",
                 }
             )
         rows.sort(key=lambda row: row["last_ts"] or 0, reverse=True)
@@ -1574,7 +2636,9 @@ class AIWorkspacePersonWidget(LoginRequiredMixin, View):
     def _message_rows(self, user, person, limit):
         sessions = ChatSession.objects.filter(user=user, identifier__person=person)
         identifiers = set(
-            PersonIdentifier.objects.filter(user=user, person=person).values_list("identifier", flat=True)
+            PersonIdentifier.objects.filter(user=user, person=person).values_list(
+                "identifier", flat=True
+            )
         )
         messages = (
             Message.objects.filter(user=user, session__in=sessions)
@@ -1608,6 +2672,7 @@ class AIWorkspacePersonWidget(LoginRequiredMixin, View):
             return HttpResponseBadRequest("Invalid type specified")
 
         person = get_object_or_404(Person, pk=person_id, user=request.user)
+        conversation = _conversation_for_person(request.user, person)
         try:
             limit = int(request.GET.get("limit", 20))
         except (TypeError, ValueError):
@@ -1620,6 +2685,7 @@ class AIWorkspacePersonWidget(LoginRequiredMixin, View):
             "window_content": "partials/ai-workspace-person-widget.html",
             "widget_options": 'gs-w="7" gs-h="16" gs-x="0" gs-y="0" gs-min-w="4"',
             "person": person,
+            "workspace_conversation": conversation,
             "limit": limit,
             "message_rows": self._message_rows(request.user, person, limit),
             "ai_operations": [
@@ -1629,8 +2695,110 @@ class AIWorkspacePersonWidget(LoginRequiredMixin, View):
                 ("extract_patterns", "Patterns"),
             ],
             "send_state": _get_send_state(request.user, person),
+            "compose_page_url": _compose_page_url_for_person(request.user, person),
+            "manual_icon_class": "fa-solid fa-paper-plane",
         }
         return render(request, "mixins/wm/widget.html", context)
+
+
+class AIWorkspaceInsightDetail(LoginRequiredMixin, View):
+    allowed_types = {"page", "widget"}
+
+    def get(self, request, type, person_id, metric):
+        if type not in self.allowed_types:
+            return HttpResponseBadRequest("Invalid type specified")
+        spec = INSIGHT_METRICS.get(metric)
+        if spec is None:
+            return HttpResponseBadRequest("Unknown insight metric")
+
+        person = get_object_or_404(Person, pk=person_id, user=request.user)
+        conversation = _conversation_for_person(request.user, person)
+        value = _format_metric_value(conversation, metric)
+        group = INSIGHT_GROUPS[spec["group"]]
+        points = []
+        if spec["history_field"]:
+            points = _history_points(conversation, spec["history_field"])
+
+        context = {
+            "person": person,
+            "workspace_conversation": conversation,
+            "metric_slug": metric,
+            "metric": spec,
+            "metric_value": value,
+            "metric_psychology_hint": _metric_psychological_read(metric, conversation),
+            "metric_group": group,
+            "graph_points": points,
+            "graphs_url": reverse(
+                "ai_workspace_insight_graphs",
+                kwargs={"type": "page", "person_id": person.id},
+            ),
+            "help_url": reverse(
+                "ai_workspace_insight_help",
+                kwargs={"type": "page", "person_id": person.id},
+            ),
+            "workspace_url": f"{reverse('ai_workspace')}?person={person.id}",
+        }
+        return render(request, "pages/ai-workspace-insight-detail.html", context)
+
+
+class AIWorkspaceInsightGraphs(LoginRequiredMixin, View):
+    allowed_types = {"page", "widget"}
+
+    def get(self, request, type, person_id):
+        if type not in self.allowed_types:
+            return HttpResponseBadRequest("Invalid type specified")
+
+        person = get_object_or_404(Person, pk=person_id, user=request.user)
+        conversation = _conversation_for_person(request.user, person)
+        graph_cards = _all_graph_payload(conversation)
+        context = {
+            "person": person,
+            "workspace_conversation": conversation,
+            "graph_cards": graph_cards,
+            "help_url": reverse(
+                "ai_workspace_insight_help",
+                kwargs={"type": "page", "person_id": person.id},
+            ),
+            "workspace_url": f"{reverse('ai_workspace')}?person={person.id}",
+        }
+        return render(request, "pages/ai-workspace-insight-graphs.html", context)
+
+
+class AIWorkspaceInsightHelp(LoginRequiredMixin, View):
+    allowed_types = {"page", "widget"}
+
+    def get(self, request, type, person_id):
+        if type not in self.allowed_types:
+            return HttpResponseBadRequest("Invalid type specified")
+
+        person = get_object_or_404(Person, pk=person_id, user=request.user)
+        conversation = _conversation_for_person(request.user, person)
+        metrics = []
+        for slug, spec in INSIGHT_METRICS.items():
+            metrics.append(
+                {
+                    "slug": slug,
+                    "title": spec["title"],
+                    "group": spec["group"],
+                    "group_title": INSIGHT_GROUPS[spec["group"]]["title"],
+                    "calculation": spec["calculation"],
+                    "psychology": spec["psychology"],
+                    "value": _format_metric_value(conversation, slug),
+                }
+            )
+
+        context = {
+            "person": person,
+            "workspace_conversation": conversation,
+            "groups": INSIGHT_GROUPS,
+            "metrics": metrics,
+            "graphs_url": reverse(
+                "ai_workspace_insight_graphs",
+                kwargs={"type": "page", "person_id": person.id},
+            ),
+            "workspace_url": f"{reverse('ai_workspace')}?person={person.id}",
+        }
+        return render(request, "pages/ai-workspace-insight-help.html", context)
 
 
 class AIWorkspaceRunOperation(LoginRequiredMixin, View):
@@ -1654,7 +2822,7 @@ class AIWorkspaceRunOperation(LoginRequiredMixin, View):
                 event = MessageEvent.objects.create(
                     user=user,
                     conversation=conversation,
-                    source_system="signal",
+                    source_system=message.session.identifier.service or "signal",
                     ts=message.ts,
                     direction=_infer_direction(message, person_identifiers),
                     sender_uuid=message.sender_uuid or "",
@@ -1669,6 +2837,10 @@ class AIWorkspaceRunOperation(LoginRequiredMixin, View):
                 if event.ts != message.ts:
                     event.ts = message.ts
                     update_fields.append("ts")
+                new_source_system = message.session.identifier.service or "signal"
+                if event.source_system != new_source_system:
+                    event.source_system = new_source_system
+                    update_fields.append("source_system")
                 if event.direction != new_direction:
                     event.direction = new_direction
                     update_fields.append("direction")
@@ -1683,7 +2855,38 @@ class AIWorkspaceRunOperation(LoginRequiredMixin, View):
             event_ids.append(str(event.id))
         return event_ids
 
-    def _build_prompt(self, operation, person, transcript, user_notes):
+    def _citation_rows(self, user, citation_ids):
+        ids = [str(item) for item in (citation_ids or []) if item]
+        if not ids:
+            return []
+        events = MessageEvent.objects.filter(user=user, id__in=ids)
+        by_id = {str(event.id): event for event in events}
+        rows = []
+        for cid in ids:
+            event = by_id.get(cid)
+            if not event:
+                rows.append(
+                    {
+                        "id": cid,
+                        "ts_label": "",
+                        "source_system": "",
+                        "direction": "",
+                        "text": "",
+                    }
+                )
+                continue
+            rows.append(
+                {
+                    "id": cid,
+                    "ts_label": _format_unix_ms(event.ts),
+                    "source_system": event.source_system,
+                    "direction": event.direction,
+                    "text": (event.text or "").strip(),
+                }
+            )
+        return rows
+
+    def _build_prompt(self, operation, owner_name, person, transcript, user_notes):
         notes = (user_notes or "").strip()
         if operation == "draft_reply":
             instruction = (
@@ -1696,14 +2899,20 @@ class AIWorkspaceRunOperation(LoginRequiredMixin, View):
                 "Keep it actionable and concise."
             )
         else:
-            instruction = (
-                "Summarize this conversation window with key points, emotional state shifts, and open loops."
-            )
+            instruction = "Summarize this conversation window with key points, emotional state shifts, and open loops."
         prompt = [
-            {"role": "system", "content": instruction},
+            {
+                "role": "system",
+                "content": (
+                    f"{instruction} "
+                    "Use participant names directly. "
+                    "Do not refer to either side as 'the user'."
+                ),
+            },
             {
                 "role": "user",
                 "content": (
+                    f"Owner: {owner_name}\n"
                     f"Person: {person.name}\n"
                     f"Notes: {notes or 'None'}\n\n"
                     f"Conversation:\n{transcript}"
@@ -1738,7 +2947,9 @@ class AIWorkspaceRunOperation(LoginRequiredMixin, View):
                     person,
                     max(20, min(auto_settings.sample_message_window, 200)),
                 )
-                source_text = messages_to_string(recent_messages) if recent_messages else ""
+                source_text = (
+                    messages_to_string(recent_messages) if recent_messages else ""
+                )
                 _create_baseline_mitigation_plan(
                     user=request.user,
                     person=person,
@@ -1769,7 +2980,9 @@ class AIWorkspaceRunOperation(LoginRequiredMixin, View):
                         plan_bundle = _latest_plan_bundle(conversation)
 
             context = {
-                "operation_label": OPERATION_LABELS.get(operation, operation.replace("_", " ").title()),
+                "operation_label": OPERATION_LABELS.get(
+                    operation, operation.replace("_", " ").title()
+                ),
                 "operation": operation,
                 "result_text": "",
                 "result_sections": [],
@@ -1786,10 +2999,14 @@ class AIWorkspaceRunOperation(LoginRequiredMixin, View):
         ai_obj = AI.objects.filter(user=request.user).first()
         if ai_obj is None:
             context = {
-                "operation_label": OPERATION_LABELS.get(operation, operation.replace("_", " ").title()),
+                "operation_label": OPERATION_LABELS.get(
+                    operation, operation.replace("_", " ").title()
+                ),
                 "operation": operation,
                 "result_text": "No AI configured for this user yet.",
-                "result_sections": _parse_result_sections("No AI configured for this user yet."),
+                "result_sections": _parse_result_sections(
+                    "No AI configured for this user yet."
+                ),
                 "error": True,
                 "person": person,
                 "send_state": send_state,
@@ -1809,8 +3026,22 @@ class AIWorkspaceRunOperation(LoginRequiredMixin, View):
         limit = max(5, min(limit, 200))
         user_notes = request.GET.get("user_notes", "")
 
-        messages = AIWorkspacePersonWidget()._recent_messages(request.user, person, limit)
-        transcript = messages_to_string(messages)
+        messages = AIWorkspacePersonWidget()._recent_messages(
+            request.user, person, limit
+        )
+        owner_name = (
+            request.user.first_name
+            or request.user.get_full_name().strip()
+            or request.user.username
+            or "Me"
+        )
+        transcript = messages_to_string(
+            messages,
+            author_rewrites={
+                "USER": owner_name,
+                "BOT": "Assistant",
+            },
+        )
         person_identifiers = set(
             PersonIdentifier.objects.filter(
                 user=request.user,
@@ -1841,18 +3072,48 @@ class AIWorkspaceRunOperation(LoginRequiredMixin, View):
         )
 
         try:
-            prompt = self._build_prompt(operation, person, transcript, user_notes)
+            prompt = self._build_prompt(
+                operation=operation,
+                owner_name=owner_name,
+                person=person,
+                transcript=transcript,
+                user_notes=user_notes,
+            )
             result_text = async_to_sync(ai_runner.run_prompt)(prompt, ai_obj)
-            draft_options = _parse_draft_options(result_text) if operation == "draft_reply" else []
+            draft_options = (
+                _parse_draft_options(result_text) if operation == "draft_reply" else []
+            )
+            interaction_signals = _build_interaction_signals(
+                operation,
+                result_text,
+                message_event_ids,
+            )
+            memory_proposals = _build_memory_proposals(operation, result_text)
             ai_result = AIResult.objects.create(
                 user=request.user,
                 ai_request=ai_request,
                 working_summary=result_text if operation != "draft_reply" else "",
                 draft_replies=draft_options,
-                interaction_signals=[],
-                memory_proposals=[],
+                interaction_signals=interaction_signals,
+                memory_proposals=memory_proposals,
                 citations=message_event_ids,
             )
+            first_event = None
+            if message_event_ids:
+                first_event = MessageEvent.objects.filter(
+                    id=message_event_ids[0],
+                    user=request.user,
+                ).first()
+            for signal in interaction_signals:
+                AIResultSignal.objects.create(
+                    user=request.user,
+                    ai_result=ai_result,
+                    message_event=first_event,
+                    label=signal["label"][:128],
+                    valence=signal["valence"],
+                    score=None,
+                    rationale="Auto-tagged from operation output.",
+                )
             ai_request.status = "done"
             ai_request.finished_at = dj_timezone.now()
             ai_request.save(update_fields=["status", "finished_at"])
@@ -1860,15 +3121,35 @@ class AIWorkspaceRunOperation(LoginRequiredMixin, View):
             conversation.save(update_fields=["last_ai_run_at"])
             plan_bundle = _latest_plan_bundle(conversation)
             context = {
-                "operation_label": OPERATION_LABELS.get(operation, operation.replace("_", " ").title()),
+                "operation_label": OPERATION_LABELS.get(
+                    operation, operation.replace("_", " ").title()
+                ),
                 "operation": operation,
                 "result_text": result_text,
                 "result_sections": _parse_result_sections(result_text),
                 "draft_replies": ai_result.draft_replies,
+                "interaction_signals": ai_result.interaction_signals,
+                "memory_proposals": ai_result.memory_proposals,
+                "memory_proposal_groups": _group_memory_proposals(
+                    ai_result.memory_proposals
+                ),
+                "citations": ai_result.citations,
+                "citation_rows": self._citation_rows(request.user, ai_result.citations),
                 "error": False,
                 "person": person,
                 "send_state": send_state,
                 "ai_result_id": str(ai_result.id),
+                "ai_result_created_at": ai_result.created_at,
+                "ai_request_status": ai_request.status,
+                "ai_request_started_at": ai_request.started_at,
+                "ai_request_finished_at": ai_request.finished_at,
+                "ai_request_window_spec": ai_request.window_spec,
+                "ai_request_window_tags": _window_spec_tags(ai_request.window_spec),
+                "ai_request_message_count": len(ai_request.message_ids or []),
+                "ai_request_policy_snapshot": ai_request.policy_snapshot,
+                "ai_request_policy_tags": _policy_snapshot_tags(
+                    ai_request.policy_snapshot
+                ),
                 **plan_bundle,
             }
         except Exception as exc:
@@ -1877,7 +3158,9 @@ class AIWorkspaceRunOperation(LoginRequiredMixin, View):
             ai_request.finished_at = dj_timezone.now()
             ai_request.save(update_fields=["status", "error", "finished_at"])
             context = {
-                "operation_label": OPERATION_LABELS.get(operation, operation.replace("_", " ").title()),
+                "operation_label": OPERATION_LABELS.get(
+                    operation, operation.replace("_", " ").title()
+                ),
                 "operation": operation,
                 "result_text": str(exc),
                 "result_sections": _parse_result_sections(str(exc)),
@@ -1923,12 +3206,20 @@ class AIWorkspaceSendDraft(LoginRequiredMixin, View):
                 },
             )
 
-        identifier = _resolve_person_identifier(request.user, person)
+        identifier = _resolve_person_identifier(
+            request.user,
+            person,
+            preferred_service=_preferred_service_for_person(request.user, person),
+        )
         if identifier is None:
             return render(
                 request,
                 "partials/ai-workspace-send-status.html",
-                {"ok": False, "message": "No recipient identifier found.", "level": "danger"},
+                {
+                    "ok": False,
+                    "message": "No recipient identifier found.",
+                    "level": "danger",
+                },
             )
 
         try:
@@ -1939,12 +3230,22 @@ class AIWorkspaceSendDraft(LoginRequiredMixin, View):
                 "partials/ai-workspace-send-status.html",
                 {"ok": False, "message": f"Send failed: {exc}", "level": "danger"},
             )
+        if ts is False or ts is None:
+            return render(
+                request,
+                "partials/ai-workspace-send-status.html",
+                {"ok": False, "message": "Send failed.", "level": "danger"},
+            )
 
         session, _ = ChatSession.objects.get_or_create(
             user=request.user,
             identifier=identifier,
         )
-        sent_ts = int(ts) if ts else int(dj_timezone.now().timestamp() * 1000)
+        sent_ts = (
+            int(ts)
+            if (ts is not None and not isinstance(ts, bool))
+            else int(dj_timezone.now().timestamp() * 1000)
+        )
         Message.objects.create(
             user=request.user,
             session=session,
@@ -1952,6 +3253,8 @@ class AIWorkspaceSendDraft(LoginRequiredMixin, View):
             sender_uuid="",
             text=text,
             ts=sent_ts,
+            delivered_ts=sent_ts,
+            read_source_service=identifier.service,
         )
         success_message = "Draft sent."
         if force_send and not send_state["can_send"]:
@@ -1987,15 +3290,27 @@ class AIWorkspaceQueueDraft(LoginRequiredMixin, View):
             return render(
                 request,
                 "partials/ai-workspace-send-status.html",
-                {"ok": False, "message": "Select a draft before queueing.", "level": "warning"},
+                {
+                    "ok": False,
+                    "message": "Select a draft before queueing.",
+                    "level": "warning",
+                },
             )
 
-        identifier = _resolve_person_identifier(request.user, person)
+        identifier = _resolve_person_identifier(
+            request.user,
+            person,
+            preferred_service=_preferred_service_for_person(request.user, person),
+        )
         if identifier is None:
             return render(
                 request,
                 "partials/ai-workspace-send-status.html",
-                {"ok": False, "message": "No recipient identifier found.", "level": "danger"},
+                {
+                    "ok": False,
+                    "message": "No recipient identifier found.",
+                    "level": "danger",
+                },
             )
 
         manipulation = _get_queue_manipulation(request.user, person)
@@ -2057,10 +3372,14 @@ class AIWorkspaceCreateMitigation(LoginRequiredMixin, View):
 
         source_result = None
         if ai_result_id:
-            source_result = AIResult.objects.filter(
-                id=ai_result_id,
-                user=request.user,
-            ).select_related("ai_request", "ai_request__conversation").first()
+            source_result = (
+                AIResult.objects.filter(
+                    id=ai_result_id,
+                    user=request.user,
+                )
+                .select_related("ai_request", "ai_request__conversation")
+                .first()
+            )
 
         conversation = (
             source_result.ai_request.conversation
@@ -2150,7 +3469,9 @@ class AIWorkspaceMitigationChat(LoginRequiredMixin, View):
             user=request.user,
         )
         text = (request.POST.get("message") or "").strip()
-        active_tab = _sanitize_active_tab(request.POST.get("active_tab"), default="ask_ai")
+        active_tab = _sanitize_active_tab(
+            request.POST.get("active_tab"), default="ask_ai"
+        )
         if not text:
             return render(
                 request,
@@ -2174,9 +3495,21 @@ class AIWorkspaceMitigationChat(LoginRequiredMixin, View):
         ai_obj = AI.objects.filter(user=request.user).first()
         assistant_text = ""
         if ai_obj:
-            rules_text = "\n".join([f"- {r.title}: {r.content}" for r in plan.rules.order_by("created_at")])
-            games_text = "\n".join([f"- {g.title}: {g.instructions}" for g in plan.games.order_by("created_at")])
-            corrections_text = "\n".join([f"- {c.title}: {c.clarification}" for c in plan.corrections.order_by("created_at")])
+            rules_text = "\n".join(
+                [f"- {r.title}: {r.content}" for r in plan.rules.order_by("created_at")]
+            )
+            games_text = "\n".join(
+                [
+                    f"- {g.title}: {g.instructions}"
+                    for g in plan.games.order_by("created_at")
+                ]
+            )
+            corrections_text = "\n".join(
+                [
+                    f"- {c.title}: {c.clarification}"
+                    for c in plan.corrections.order_by("created_at")
+                ]
+            )
             recent_msgs = plan.messages.order_by("-created_at")[:10]
             recent_msgs = list(reversed(list(recent_msgs)))
             transcript = "\n".join([f"{m.role.upper()}: {m.text}" for m in recent_msgs])
@@ -2205,7 +3538,9 @@ class AIWorkspaceMitigationChat(LoginRequiredMixin, View):
             except Exception as exc:
                 assistant_text = f"Failed to run AI refinement: {exc}"
         else:
-            assistant_text = "No AI configured. Add an AI config to use mitigation chat."
+            assistant_text = (
+                "No AI configured. Add an AI config to use mitigation chat."
+            )
 
         PatternMitigationMessage.objects.create(
             user=request.user,
@@ -2244,7 +3579,9 @@ class AIWorkspaceExportArtifact(LoginRequiredMixin, View):
             artifact_type = "rulebook"
 
         export_format = (request.POST.get("export_format") or "markdown").strip()
-        active_tab = _sanitize_active_tab(request.POST.get("active_tab"), default="ask_ai")
+        active_tab = _sanitize_active_tab(
+            request.POST.get("active_tab"), default="ask_ai"
+        )
         if export_format not in {"markdown", "json", "text"}:
             export_format = "markdown"
 
@@ -2295,7 +3632,9 @@ class AIWorkspaceCreateArtifact(LoginRequiredMixin, View):
         if kind_key == "correction":
             candidate_signature = _correction_signature(f"New {label}", "")
             if candidate_signature in _existing_correction_signatures(plan):
-                tab = _sanitize_active_tab(request.POST.get("active_tab"), default="corrections")
+                tab = _sanitize_active_tab(
+                    request.POST.get("active_tab"), default="corrections"
+                )
                 return render(
                     request,
                     "partials/ai-workspace-mitigation-panel.html",
@@ -2366,9 +3705,13 @@ class AIWorkspaceUpdateArtifact(LoginRequiredMixin, View):
         )
 
         if kind_key == "correction":
-            title = _normalize_correction_title(title, fallback=artifact.title or "Correction")
+            title = _normalize_correction_title(
+                title, fallback=artifact.title or "Correction"
+            )
             candidate_signature = _correction_signature(title, body)
-            if candidate_signature in _existing_correction_signatures(plan, exclude_id=artifact.id):
+            if candidate_signature in _existing_correction_signatures(
+                plan, exclude_id=artifact.id
+            ):
                 return render(
                     request,
                     "partials/ai-workspace-mitigation-panel.html",
@@ -2522,7 +3865,9 @@ class AIWorkspaceEngageShare(LoginRequiredMixin, View):
             "framing": framing,
             "context_note": context_note,
         }
-        active_tab = _sanitize_active_tab(request.POST.get("active_tab"), default="engage")
+        active_tab = _sanitize_active_tab(
+            request.POST.get("active_tab"), default="engage"
+        )
 
         if ":" not in source_ref:
             return render(
@@ -2615,7 +3960,11 @@ class AIWorkspaceEngageShare(LoginRequiredMixin, View):
                     ),
                 )
 
-            identifier = _resolve_person_identifier(request.user, person)
+            identifier = _resolve_person_identifier(
+                request.user,
+                person,
+                preferred_service=plan.conversation.platform_type,
+            )
             if identifier is None:
                 return render(
                     request,
@@ -2647,12 +3996,30 @@ class AIWorkspaceEngageShare(LoginRequiredMixin, View):
                         active_tab=active_tab,
                     ),
                 )
+            if ts is False or ts is None:
+                return render(
+                    request,
+                    "partials/ai-workspace-mitigation-panel.html",
+                    _mitigation_panel_context(
+                        person=person,
+                        plan=plan,
+                        notice_message="Send failed.",
+                        notice_level="danger",
+                        engage_preview=engage_preview,
+                        engage_form=engage_form,
+                        active_tab=active_tab,
+                    ),
+                )
 
             session, _ = ChatSession.objects.get_or_create(
                 user=request.user,
                 identifier=identifier,
             )
-            sent_ts = int(ts) if ts else int(dj_timezone.now().timestamp() * 1000)
+            sent_ts = (
+                int(ts)
+                if (ts is not None and not isinstance(ts, bool))
+                else int(dj_timezone.now().timestamp() * 1000)
+            )
             Message.objects.create(
                 user=request.user,
                 session=session,
@@ -2660,6 +4027,8 @@ class AIWorkspaceEngageShare(LoginRequiredMixin, View):
                 sender_uuid="",
                 text=outbound_text,
                 ts=sent_ts,
+                delivered_ts=sent_ts,
+                read_source_service=identifier.service,
             )
             notice = "Shared via engage."
             if force_send and not send_state["can_send"]:
@@ -2690,7 +4059,11 @@ class AIWorkspaceEngageShare(LoginRequiredMixin, View):
             return response
 
         if action == "queue":
-            identifier = _resolve_person_identifier(request.user, person)
+            identifier = _resolve_person_identifier(
+                request.user,
+                person,
+                preferred_service=plan.conversation.platform_type,
+            )
             if identifier is None:
                 return render(
                     request,
@@ -2789,11 +4162,11 @@ class AIWorkspaceAutoSettings(LoginRequiredMixin, View):
             request.POST.get("auto_notify_enabled")
         )
         auto_settings.ntfy_topic_override = (
-            (request.POST.get("ntfy_topic_override") or "").strip() or None
-        )
+            request.POST.get("ntfy_topic_override") or ""
+        ).strip() or None
         auto_settings.ntfy_url_override = (
-            (request.POST.get("ntfy_url_override") or "").strip() or None
-        )
+            request.POST.get("ntfy_url_override") or ""
+        ).strip() or None
         try:
             auto_settings.sample_message_window = max(
                 10, min(int(request.POST.get("sample_message_window") or 40), 200)
@@ -2848,7 +4221,9 @@ class AIWorkspaceUpdateFundamentals(LoginRequiredMixin, View):
         person = get_object_or_404(Person, pk=person_id, user=request.user)
         plan = get_object_or_404(PatternMitigationPlan, id=plan_id, user=request.user)
         fundamentals_text = request.POST.get("fundamentals_text") or ""
-        active_tab = _sanitize_active_tab(request.POST.get("active_tab"), default="fundamentals")
+        active_tab = _sanitize_active_tab(
+            request.POST.get("active_tab"), default="fundamentals"
+        )
         plan.fundamental_items = _parse_fundamentals(fundamentals_text)
         plan.save(update_fields=["fundamental_items", "updated_at"])
         return render(
@@ -2858,6 +4233,62 @@ class AIWorkspaceUpdateFundamentals(LoginRequiredMixin, View):
                 person=person,
                 plan=plan,
                 notice_message="Fundamentals saved.",
+                notice_level="success",
+                active_tab=active_tab,
+            ),
+        )
+
+
+class AIWorkspaceUpdatePlanMeta(LoginRequiredMixin, View):
+    allowed_types = {"widget"}
+
+    def post(self, request, type, person_id, plan_id):
+        if type not in self.allowed_types:
+            return HttpResponseBadRequest("Invalid type specified")
+
+        person = get_object_or_404(Person, pk=person_id, user=request.user)
+        plan = get_object_or_404(PatternMitigationPlan, id=plan_id, user=request.user)
+        active_tab = _sanitize_active_tab(
+            request.POST.get("active_tab"), default="plan_board"
+        )
+
+        status_value = (request.POST.get("status") or "").strip()
+        creation_mode_value = (request.POST.get("creation_mode") or "").strip()
+        title_value = (request.POST.get("title") or "").strip()
+        objective_value = (request.POST.get("objective") or "").strip()
+
+        valid_statuses = {key for key, _label in PatternMitigationPlan.STATUS_CHOICES}
+        valid_modes = {
+            key for key, _label in PatternMitigationPlan.CREATION_MODE_CHOICES
+        }
+        update_fields = ["updated_at"]
+
+        if status_value in valid_statuses:
+            if plan.status != status_value:
+                plan.status = status_value
+                update_fields.append("status")
+        if creation_mode_value in valid_modes:
+            if plan.creation_mode != creation_mode_value:
+                plan.creation_mode = creation_mode_value
+                update_fields.append("creation_mode")
+
+        if plan.title != title_value:
+            plan.title = title_value[:255]
+            update_fields.append("title")
+        if plan.objective != objective_value:
+            plan.objective = objective_value
+            update_fields.append("objective")
+
+        if len(update_fields) > 1:
+            plan.save(update_fields=update_fields)
+
+        return render(
+            request,
+            "partials/ai-workspace-mitigation-panel.html",
+            _mitigation_panel_context(
+                person=person,
+                plan=plan,
+                notice_message="Plan metadata saved.",
                 notice_level="success",
                 active_tab=active_tab,
             ),

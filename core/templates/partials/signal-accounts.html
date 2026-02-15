@@ -1,6 +1,11 @@
 {% load cache %}
 {% include 'mixins/partials/notify.html' %}
-{% cache 600 objects_signal_accounts request.user.id object_list type %}
+{% cache 600 objects_signal_accounts request.user.id object_list type service %}
+  {% if service_warning %}
+    <article class="notification is-warning is-light" style="margin-bottom: 0.55rem;">
+      {{ service_warning }}
+    </article>
+  {% endif %}
   <table
     class="table is-fullwidth is-hoverable"
     hx-target="#{{ context_object_name }}-table"
@@ -9,7 +14,7 @@
     hx-trigger="{{ context_object_name_singular }}Event from:body"
     hx-get="{{ list_url }}">
     <thead>
-      <th>number</th>
+      <th>{{ service_label|default:"Service" }} account</th>
       <th>actions</th>
     </thead>
     {% for item in object_list %}
@@ -31,52 +36,54 @@
                 </span>
               </span>
             </button>
-            {% if type == 'page' %}
-              <a href="{% url 'signal_contacts' type=type pk=item %}"><button
-                class="button">
-                <span class="icon-text">
-                  <span class="icon">
-                    <i class="fa-solid fa-eye"></i>
+            {% if show_contact_actions %}
+              {% if type == 'page' %}
+                <a href="{% url 'signal_contacts' type=type pk=item %}"><button
+                  class="button">
+                  <span class="icon-text">
+                    <span class="icon">
+                      <i class="fa-solid fa-eye"></i>
+                    </span>
                   </span>
-                </span>
-              </button>
-              </a>
-              <a href="{% url 'signal_chats' type=type pk=item %}"><button
-                class="button">
-                <span class="icon-text">
-                  <span class="icon">
-                    <i class="fa-solid fa-envelope"></i>
+                </button>
+                </a>
+                <a href="{% url 'signal_chats' type=type pk=item %}"><button
+                  class="button">
+                  <span class="icon-text">
+                    <span class="icon">
+                      <i class="fa-solid fa-envelope"></i>
+                    </span>
                   </span>
-                </span>
-              </button>
-              </a>
-            {% else %}
-              <button
-                hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'
-                hx-get="{% url 'signal_contacts' type=type pk=item %}"
-                hx-trigger="click"
-                hx-target="#{{ type }}s-here"
-                hx-swap="innerHTML"
-                class="button">
-                <span class="icon-text">
-                  <span class="icon">
-                    <i class="fa-solid fa-eye"></i>
+                </button>
+                </a>
+              {% else %}
+                <button
+                  hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'
+                  hx-get="{% url 'signal_contacts' type=type pk=item %}"
+                  hx-trigger="click"
+                  hx-target="#{{ type }}s-here"
+                  hx-swap="innerHTML"
+                  class="button">
+                  <span class="icon-text">
+                    <span class="icon">
+                      <i class="fa-solid fa-eye"></i>
+                    </span>
                   </span>
-                </span>
-              </button>
-              <button
-                hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'
-                hx-get="{% url 'signal_chats' type=type pk=item %}"
-                hx-trigger="click"
-                hx-target="#{{ type }}s-here"
-                hx-swap="innerHTML"
-                class="button">
-                <span class="icon-text">
-                  <span class="icon">
-                    <i class="fa-solid fa-envelope"></i>
+                </button>
+                <button
+                  hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'
+                  hx-get="{% url 'signal_chats' type=type pk=item %}"
+                  hx-trigger="click"
+                  hx-target="#{{ type }}s-here"
+                  hx-swap="innerHTML"
+                  class="button">
+                  <span class="icon-text">
+                    <span class="icon">
+                      <i class="fa-solid fa-envelope"></i>
+                    </span>
                   </span>
-                </span>
-              </button>
+                </button>
+              {% endif %}
             {% endif %}
           </div>
         </td>
@@ -86,19 +93,17 @@
   </table>
   <form
     hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'
-    hx-post="{% url 'signal_account_add' type=type %}"
-    hx-target="#modals-here"
+    hx-post="{% url account_add_url_name type=type %}"
+    hx-target="#widgets-here"
     hx-swap="innerHTML">
     {% csrf_token %}
     <div class="field has-addons">
       <div id="device" class="control is-expanded has-icons-left">
         <input
-          hx-post="{% url 'signal_account_add' type=type %}"
-          hx-target="#widgets-here"
-          hx-swap="innerHTML"
           name="device"
           class="input"
           type="text"
+          required
           placeholder="Account name">
         <span class="icon is-small is-left">
           <i class="fa-solid fa-plus"></i>
@@ -108,11 +113,9 @@
         <div class="field">
           <button
             id="search"
+            type="submit"
             class="button is-fullwidth"
-            hx-post="{% url 'signal_account_add' type=type %}"
-            hx-trigger="click"
-            hx-target="#widgets-here"
-            hx-swap="innerHTML">
+          >
             Add account
           </button>
         </div>

@@ -1,0 +1,13 @@
+{% if items %}
+  {% for item in items %}
+    <a class="navbar-item" href="{{ item.compose_url }}">
+      <span class="icon is-small"><i class="{{ manual_icon_class }}"></i></span>
+      <span style="margin-left: 0.35rem;">
+        {{ item.person_name }} · {{ item.service|title }}
+      </span>
+    </a>
+  {% endfor %}
+{% else %}
+  <a class="navbar-item is-disabled">No contacts found.</a>
+{% endif %}
+

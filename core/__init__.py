@@ -1,7 +1,6 @@
 import os
 
 # import stripe
-from django.conf import settings
 
 os.environ["DJANGO_ALLOW_ASYNC_UNSAFE"] = "true"
 # from redis import StrictRedis

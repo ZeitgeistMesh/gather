@@ -1,12 +1,6 @@
-import asyncio
-import json
-import random
-
-from asgiref.sync import sync_to_async
 from django.utils import timezone
 
-from core.lib.prompts import bases
-from core.models import AI, ChatSession, Manipulation, Message, Person
+from core.models import Manipulation, Person
 from core.util import logs
 
 log = logs.get_logger("replies")

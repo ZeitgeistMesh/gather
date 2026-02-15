@@ -48,6 +48,13 @@ if DEBUG:
 SETTINGS_EXPORT = ["BILLING_ENABLED"]
 
 SIGNAL_NUMBER = getenv("SIGNAL_NUMBER")
+SIGNAL_HTTP_URL = getenv("SIGNAL_HTTP_URL", "http://signal:8080")
+
+WHATSAPP_ENABLED = getenv("WHATSAPP_ENABLED", "false").lower() in trues
+WHATSAPP_HTTP_URL = getenv("WHATSAPP_HTTP_URL", "http://whatsapp:8080")
+
+INSTAGRAM_ENABLED = getenv("INSTAGRAM_ENABLED", "false").lower() in trues
+INSTAGRAM_HTTP_URL = getenv("INSTAGRAM_HTTP_URL", "http://instagram:8080")
 
 XMPP_ADDRESS = getenv("XMPP_ADDRESS")
 XMPP_JID = getenv("XMPP_JID")

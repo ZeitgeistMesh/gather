@@ -10,6 +10,57 @@
     <p class="is-size-7 has-text-weight-semibold">Selected Person</p>
     <h3 class="title is-5" style="margin-bottom: 0.25rem;">{{ person.name }}</h3>
     <p class="is-size-7">Showing last {{ limit }} messages.</p>
+    <div class="tags" style="margin-top: 0.35rem;">
+      <a class="tag is-light" href="{% url 'ai_workspace_insight_detail' type='page' person_id=person.id metric='platform' %}">Platform {{ workspace_conversation.platform_type|title }}</a>
+      <a class="tag is-light" href="{% url 'ai_workspace_insight_detail' type='page' person_id=person.id metric='thread' %}">Thread {{ workspace_conversation.platform_thread_id|default:"-" }}</a>
+      <a class="tag is-light" href="{% url 'ai_workspace_insight_detail' type='page' person_id=person.id metric='workspace_created' %}">Workspace Created {{ workspace_conversation.created_at|default:"-" }}</a>
+      <a class="tag is-light" href="{% url 'ai_workspace_insight_detail' type='page' person_id=person.id metric='stability_state' %}">Stability {{ workspace_conversation.stability_state|title }}</a>
+      <a class="tag is-light" href="{% url 'ai_workspace_insight_detail' type='page' person_id=person.id metric='stability_score' %}">Stability Score {{ workspace_conversation.stability_score|default:"-" }}</a>
+      <a class="tag is-light" href="{% url 'ai_workspace_insight_detail' type='page' person_id=person.id metric='stability_confidence' %}">Confidence {{ workspace_conversation.stability_confidence }}</a>
+      <a class="tag is-light" href="{% url 'ai_workspace_insight_detail' type='page' person_id=person.id metric='sample_messages' %}">Sample Msg {{ workspace_conversation.stability_sample_messages }}</a>
+      <a class="tag is-light" href="{% url 'ai_workspace_insight_detail' type='page' person_id=person.id metric='sample_days' %}">Sample Days {{ workspace_conversation.stability_sample_days }}</a>
+      <a class="tag is-light" href="{% url 'ai_workspace_insight_detail' type='page' person_id=person.id metric='stability_computed' %}">Stability Computed {{ workspace_conversation.stability_last_computed_at|default:"-" }}</a>
+      <a class="tag is-light" href="{% url 'ai_workspace_insight_detail' type='page' person_id=person.id metric='commitment_inbound' %}">Commit In {{ workspace_conversation.commitment_inbound_score|default:"-" }}</a>
+      <a class="tag is-light" href="{% url 'ai_workspace_insight_detail' type='page' person_id=person.id metric='commitment_outbound' %}">Commit Out {{ workspace_conversation.commitment_outbound_score|default:"-" }}</a>
+      <a class="tag is-light" href="{% url 'ai_workspace_insight_detail' type='page' person_id=person.id metric='commitment_confidence' %}">Commit Confidence {{ workspace_conversation.commitment_confidence }}</a>
+      <a class="tag is-light" href="{% url 'ai_workspace_insight_detail' type='page' person_id=person.id metric='commitment_computed' %}">Commitment Computed {{ workspace_conversation.commitment_last_computed_at|default:"-" }}</a>
+      <a class="tag is-light" href="{% url 'ai_workspace_insight_detail' type='page' person_id=person.id metric='last_event' %}">Last Event {{ workspace_conversation.last_event_ts|default:"-" }}</a>
+      <a class="tag is-light" href="{% url 'ai_workspace_insight_detail' type='page' person_id=person.id metric='last_ai_run' %}">Last AI Run {{ workspace_conversation.last_ai_run_at|default:"-" }}</a>
+    </div>
+    <div class="buttons are-small" style="margin-top: 0.35rem; margin-bottom: 0;">
+      <a class="button is-light" href="{% url 'ai_workspace_insight_graphs' type='page' person_id=person.id %}">
+        <span class="icon is-small"><i class="fa-solid fa-chart-line"></i></span>
+        <span>Insight Graphs</span>
+      </a>
+      <a class="button is-light" href="{% url 'ai_workspace_insight_help' type='page' person_id=person.id %}">
+        <span class="icon is-small"><i class="fa-solid fa-circle-question"></i></span>
+        <span>Scoring Help</span>
+      </a>
+    </div>
+    {% with participants=workspace_conversation.participants.all %}
+      {% if participants %}
+        <p class="is-size-7" style="margin-top: 0.35rem; margin-bottom: 0;">
+          Participants:
+          {% for participant in participants %}
+            {% if not forloop.first %}, {% endif %}
+            {{ participant.name }}
+          {% endfor %}
+        </p>
+      {% endif %}
+    {% endwith %}
+    {% if workspace_conversation.participant_feedback %}
+      <p class="is-size-7" style="margin-top: 0.35rem; margin-bottom: 0;">
+        Participant Feedback: {{ workspace_conversation.participant_feedback }}
+      </p>
+    {% endif %}
+    {% if compose_page_url %}
+      <div class="buttons are-small" style="margin-top: 0.45rem; margin-bottom: 0;">
+        <a class="button is-light" href="{{ compose_page_url }}">
+          <span class="icon is-small"><i class="{{ manual_icon_class }}"></i></span>
+          <span>Manual Text Mode</span>
+        </a>
+      </div>
+    {% endif %}
   </div>
 
   <div class="notification is-{{ send_state.level }} is-light" style="padding: 0.5rem 0.75rem;">
@@ -459,32 +510,32 @@
       fetch(url, { method: "GET" })
         .then(function(resp) { return resp.text(); })
         .then(function(html) {
-          pane.innerHTML = html;
-          pane.dataset.loaded = "1";
-          executeInlineScripts(pane);
-          pane.classList.remove("ai-animate-in");
-          void pane.offsetWidth;
-          pane.classList.add("ai-animate-in");
-          if (cacheAllowed) {
-            window.giaWorkspaceCache[key] = {
-              html: html,
-              ts: Date.now(),
-            };
-            persistCache();
-            setCachedIndicator(true, window.giaWorkspaceCache[key].ts);
-          } else {
-            setCachedIndicator(false, null);
-          }
-          if (window.htmx) {
-            window.htmx.process(pane);
-          }
-          if (operation === "draft_reply" && typeof window.giaWorkspaceUseDraft === "function") {
-            window.giaWorkspaceUseDraft(personId, operation, 0);
-          }
-        })
+        pane.innerHTML = html;
+        pane.dataset.loaded = "1";
+        executeInlineScripts(pane);
+        pane.classList.remove("ai-animate-in");
+        void pane.offsetWidth;
+        pane.classList.add("ai-animate-in");
+        if (cacheAllowed) {
+          window.giaWorkspaceCache[key] = {
+            html: html,
+            ts: Date.now(),
+          };
+          persistCache();
+          setCachedIndicator(true, window.giaWorkspaceCache[key].ts);
+        } else {
+          setCachedIndicator(false, null);
+        }
+        if (window.htmx) {
+          window.htmx.process(pane);
+        }
+        if (operation === "draft_reply" && typeof window.giaWorkspaceUseDraft === "function") {
+          window.giaWorkspaceUseDraft(personId, operation, 0);
+        }
+      })
         .catch(function() {
-          pane.innerHTML = '<div class="notification is-danger is-light ai-animate-in">Failed to load AI response.</div>';
-        });
+        pane.innerHTML = '<div class="notification is-danger is-light ai-animate-in">Failed to load AI response.</div>';
+      });
     };
 
     window.giaWorkspaceRefresh = function(pid) {
@@ -576,15 +627,15 @@
       })
         .then(function(resp) { return resp.text(); })
         .then(function(html) {
-          if (statusHost) {
-            statusHost.innerHTML = html;
-          }
-        })
+        if (statusHost) {
+          statusHost.innerHTML = html;
+        }
+      })
         .catch(function() {
-          if (statusHost) {
-            statusHost.innerHTML = '<div class="notification is-danger is-light" style="padding: 0.45rem 0.6rem;">Failed to queue draft.</div>';
-          }
-        });
+        if (statusHost) {
+          statusHost.innerHTML = '<div class="notification is-danger is-light" style="padding: 0.45rem 0.6rem;">Failed to queue draft.</div>';
+        }
+      });
     };
 
     if (typeof window.giaMitigationShowTab !== "function") {
