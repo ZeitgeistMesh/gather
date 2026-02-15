@@ -96,6 +96,7 @@ MIDDLEWARE = [
 ]
 
 ROOT_URLCONF = "app.urls"
+ASGI_APPLICATION = "app.asgi.application"
 
 TEMPLATES = [
     {

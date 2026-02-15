@@ -30,6 +30,7 @@ from core.views import (
     manipulations,
     messages,
     notifications,
+    osint,
     people,
     personas,
     queues,
@@ -127,6 +128,26 @@ urlpatterns = [
         "compose/send/",
         compose.ComposeSend.as_view(),
         name="compose_send",
+    ),
+    path(
+        "compose/drafts/",
+        compose.ComposeDrafts.as_view(),
+        name="compose_drafts",
+    ),
+    path(
+        "compose/summary/",
+        compose.ComposeSummary.as_view(),
+        name="compose_summary",
+    ),
+    path(
+        "compose/engage/preview/",
+        compose.ComposeEngagePreview.as_view(),
+        name="compose_engage_preview",
+    ),
+    path(
+        "compose/engage/send/",
+        compose.ComposeEngageSend.as_view(),
+        name="compose_engage_send",
     ),
     path(
         "compose/thread/",
@@ -253,6 +274,11 @@ urlpatterns = [
         "ai/<str:type>/",
         ais.AIList.as_view(),
         name="ais",
+    ),
+    path(
+        "search/<str:type>/",
+        osint.OSINTSearch.as_view(),
+        name="osint_search",
     ),
     path(
         "ai/<str:type>/create/",

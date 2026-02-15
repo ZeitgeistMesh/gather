@@ -212,6 +212,43 @@
         z-index: 39 !important;
       }
 
+      .osint-table-shell {
+        border: 1px solid rgba(127, 127, 127, 0.2);
+        border-radius: 14px;
+        padding: 0.9rem;
+        background: rgba(255, 255, 255, 0.45);
+      }
+
+      .osint-table-toolbar {
+        margin-bottom: 0.75rem;
+      }
+
+      .osint-results-table-wrap {
+        border-radius: 10px;
+        overflow: auto;
+      }
+
+      .osint-results-table th {
+        font-size: 0.8rem;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+      }
+
+      .osint-sort-link {
+        color: inherit;
+        display: inline-flex;
+        align-items: center;
+        gap: 0.25rem;
+      }
+
+      .osint-sort-link:hover {
+        color: #3273dc;
+      }
+
+      .osint-search-form .button.is-fullwidth {
+        width: 100%;
+      }
+
     </style>
   </head>
   <body>
@@ -235,6 +272,9 @@
             Home
           </a>
           {% if user.is_authenticated %}
+            <a class="navbar-item" href="{% url 'osint_search' type='page' %}">
+              Search
+            </a>
 
             <div class="navbar-item has-dropdown is-hoverable">
               <a class="navbar-link">

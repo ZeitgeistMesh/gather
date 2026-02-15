@@ -1,15 +1,16 @@
 from django.contrib.auth.mixins import LoginRequiredMixin
-from mixins.views import ObjectCreate, ObjectDelete, ObjectList, ObjectUpdate
+from mixins.views import ObjectCreate, ObjectDelete, ObjectUpdate
 
 from core.forms import ManipulationForm
 from core.models import Manipulation
+from core.views.osint import OSINTListBase
 from core.util import logs
 
 log = logs.get_logger(__name__)
 
 
-class ManipulationList(LoginRequiredMixin, ObjectList):
-    list_template = "partials/manipulation-list.html"
+class ManipulationList(LoginRequiredMixin, OSINTListBase):
+    osint_scope = "manipulations"
     model = Manipulation
     page_title = "Manipulations"
 
