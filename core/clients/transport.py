@@ -136,7 +136,9 @@ def request_pairing(service: str, device_name: str = ""):
         service_key,
         pair_device=device,
         pair_requested_at=int(time.time()),
-        warning="Waiting for runtime pairing QR.",
+        pair_status="pending",
+        pair_qr="",
+        pair_request_source="web",
     )
 
 

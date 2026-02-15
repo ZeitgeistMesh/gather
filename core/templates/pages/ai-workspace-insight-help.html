@@ -30,9 +30,22 @@
             {% if metric.group == group_key %}
               <article class="message is-light" style="margin-bottom: 0.6rem;">
                 <div class="message-body">
-                  <p><strong>{{ metric.title }}</strong>: {{ metric.value|default:"-" }}</p>
-                  <p><strong>Calculation:</strong> {{ metric.calculation }}</p>
-                  <p><strong>Psychological Read:</strong> {{ metric.psychology }}</p>
+                  <h3 class="is-size-6 has-text-weight-semibold" style="margin-bottom: 0.45rem;">{{ metric.title }}</h3>
+
+                  <p class="is-size-7 has-text-grey has-text-weight-semibold" style="margin-bottom: 0.15rem;">
+                    Current Value
+                  </p>
+                  <p style="margin-bottom: 0.55rem;">{{ metric.value|default:"-" }}</p>
+
+                  <p class="is-size-7 has-text-grey has-text-weight-semibold" style="margin-bottom: 0.15rem;">
+                    How It Is Calculated
+                  </p>
+                  <p style="margin-bottom: 0.55rem;">{{ metric.calculation }}</p>
+
+                  <p class="is-size-7 has-text-grey has-text-weight-semibold" style="margin-bottom: 0.15rem;">
+                    Psychological Interpretation
+                  </p>
+                  <p>{{ metric.psychology }}</p>
                 </div>
               </article>
             {% endif %}

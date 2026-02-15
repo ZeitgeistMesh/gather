@@ -170,6 +170,11 @@ urlpatterns = [
         name="compose_thread",
     ),
     path(
+        "compose/media/blob/",
+        compose.ComposeMediaBlob.as_view(),
+        name="compose_media_blob",
+    ),
+    path(
         "compose/widget/contacts/",
         compose.ComposeContactsDropdown.as_view(),
         name="compose_contacts_dropdown",
