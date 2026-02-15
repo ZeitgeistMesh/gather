@@ -15,6 +15,7 @@
     <div class="column is-12">
       <h1 class="title is-4" style="margin-bottom: 0.35rem;">{{ metric.title }}: {{ person.name }}</h1>
       <p class="is-size-7 has-text-grey">Conversation {{ workspace_conversation.id }}</p>
+      {% include "partials/ai-insight-nav.html" %}
     </div>
     <div class="column is-5">
       <div class="box">
@@ -32,20 +33,6 @@
             </div>
           </article>
         {% endif %}
-      </div>
-      <div class="buttons">
-        <a class="button is-light" href="{{ graphs_url }}">
-          <span class="icon is-small"><i class="fa-solid fa-chart-line"></i></span>
-          <span>All Graphs</span>
-        </a>
-        <a class="button is-light" href="{{ information_url }}">
-          <span class="icon is-small"><i class="fa-solid fa-circle-info"></i></span>
-          <span>Information</span>
-        </a>
-        <a class="button is-light" href="{{ help_url }}">
-          <span class="icon is-small"><i class="fa-solid fa-circle-question"></i></span>
-          <span>Scoring Help</span>
-        </a>
       </div>
     </div>
     <div class="column is-7">

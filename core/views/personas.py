@@ -23,6 +23,7 @@ class PersonaList(LoginRequiredMixin, OSINTListBase):
 class PersonaCreate(LoginRequiredMixin, ObjectCreate):
     model = Persona
     form_class = PersonaForm
+    window_content = "mixins/window-content/persona-form.html"
 
     submit_url_name = "persona_create"
 
@@ -30,6 +31,7 @@ class PersonaCreate(LoginRequiredMixin, ObjectCreate):
 class PersonaUpdate(LoginRequiredMixin, ObjectUpdate):
     model = Persona
     form_class = PersonaForm
+    window_content = "mixins/window-content/persona-form.html"
 
     submit_url_name = "persona_update"
 

@@ -298,24 +298,6 @@
 
             <div class="navbar-item has-dropdown is-hoverable">
               <a class="navbar-link">
-                Settings
-              </a>
-
-              <div class="navbar-dropdown">
-                <a class="navbar-item" href="{% url 'two_factor:profile' %}">
-                  Security
-                </a>
-                <a class="navbar-item" href="{% url 'notifications_update' type='page' %}">
-                  Notifications
-                </a>
-                <a class="navbar-item" href="{% url 'ais' type='page' %}">
-                  AI
-                </a>
-              </div>
-            </div>
-
-            <div class="navbar-item has-dropdown is-hoverable">
-              <a class="navbar-link">
                 OSINT
               </a>
               <div class="navbar-dropdown">
@@ -330,6 +312,31 @@
                 </a>
                 <a class="navbar-item" href="{% url 'manipulations' type='page' %}">
                   Manipulations
+                </a>
+              </div>
+            </div>
+          {% endif %}
+          <a class="navbar-item add-button">
+            Install
+          </a>
+        </div>
+
+        <div class="navbar-end">
+          {% if user.is_authenticated %}
+            <div class="navbar-item has-dropdown is-hoverable">
+              <a class="navbar-link">
+                Services
+              </a>
+
+              <div class="navbar-dropdown">
+                <a class="navbar-item" href="{% url 'signal' %}">
+                  Signal
+                </a>
+                <a class="navbar-item" href="{% url 'whatsapp' %}">
+                  WhatsApp
+                </a>
+                <a class="navbar-item" href="{% url 'instagram' %}">
+                  Instagram
                 </a>
               </div>
             </div>
@@ -348,28 +355,23 @@
 
             <div class="navbar-item has-dropdown is-hoverable">
               <a class="navbar-link">
-                Services
+                Settings
               </a>
 
               <div class="navbar-dropdown">
-                <a class="navbar-item" href="{% url 'signal' %}">
-                  Signal
+                <a class="navbar-item" href="{% url 'two_factor:profile' %}">
+                  Security
                 </a>
-                <a class="navbar-item" href="{% url 'whatsapp' %}">
-                  WhatsApp
+                <a class="navbar-item" href="{% url 'notifications_update' type='page' %}">
+                  Notifications
                 </a>
-                <a class="navbar-item" href="{% url 'instagram' %}">
-                  Instagram
+                <a class="navbar-item" href="{% url 'ais' type='page' %}">
+                  AI
                 </a>
               </div>
             </div>
           {% endif %}
-          <a class="navbar-item add-button">
-            Install
-          </a>
-        </div>
 
-        <div class="navbar-end">
           <div class="navbar-item">
             <div class="buttons">
               {% if not user.is_authenticated %}

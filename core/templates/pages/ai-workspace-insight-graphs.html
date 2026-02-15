@@ -16,16 +16,7 @@
       <p class="is-size-7 has-text-grey">
         Historical metrics for workspace {{ workspace_conversation.id }}
       </p>
-      <div class="buttons are-small" style="margin-top: 0.6rem;">
-        <a class="button is-light" href="{{ information_url }}">
-          <span class="icon is-small"><i class="fa-solid fa-circle-info"></i></span>
-          <span>Information</span>
-        </a>
-        <a class="button is-light" href="{{ help_url }}">
-          <span class="icon is-small"><i class="fa-solid fa-circle-question"></i></span>
-          <span>Scoring Help</span>
-        </a>
-      </div>
+      {% include "partials/ai-insight-nav.html" with active_tab="graphs" %}
     </div>
 
     {% for graph in graph_cards %}

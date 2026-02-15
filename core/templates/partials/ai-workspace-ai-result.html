@@ -188,22 +188,20 @@
     {% endif %}
 
     {% if memory_proposals %}
-      <article class="box" style="padding: 0.55rem; margin-top: 0.55rem; border: 1px solid rgba(0, 0, 0, 0.14); box-shadow: none;">
+      <section style="margin-top: 0.55rem;">
         <p class="is-size-7 has-text-weight-semibold" style="margin-bottom: 0.35rem;">Memory Proposals</p>
         {% if memory_proposal_groups %}
           <div class="columns is-multiline" style="margin: 0 -0.25rem;">
             {% for group in memory_proposal_groups %}
               <div class="column is-12-mobile is-6-tablet" style="padding: 0.25rem;">
-                <article class="box" style="padding: 0.45rem; margin-bottom: 0; border: 1px solid rgba(0, 0, 0, 0.12); box-shadow: none;">
-                  <p class="is-size-7 has-text-weight-semibold" style="margin-bottom: 0.3rem;">{{ group.title }}</p>
-                  <ul style="margin: 0 0 0.25rem 1.1rem;">
-                    {% for proposal in group.items %}
-                      <li class="is-size-7" style="margin-bottom: 0.22rem; white-space: pre-wrap;">
-                        {{ proposal.content }}
-                      </li>
-                    {% endfor %}
-                  </ul>
-                </article>
+                <p class="is-size-7 has-text-weight-semibold" style="margin-bottom: 0.3rem;">{{ group.title }}</p>
+                <ul style="margin: 0 0 0.25rem 1.1rem;">
+                  {% for proposal in group.items %}
+                    <li class="is-size-7" style="margin-bottom: 0.22rem; white-space: pre-wrap;">
+                      {{ proposal.content }}
+                    </li>
+                  {% endfor %}
+                </ul>
               </div>
             {% endfor %}
           </div>
@@ -214,7 +212,7 @@
             </p>
           {% endfor %}
         {% endif %}
-      </article>
+      </section>
     {% endif %}
 
     {% if citations %}

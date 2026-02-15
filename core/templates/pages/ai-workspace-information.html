@@ -14,16 +14,7 @@
     <div class="column is-12">
       <h1 class="title is-4" style="margin-bottom: 0.35rem;">Information: {{ person.name }}</h1>
       <p class="is-size-7 has-text-grey">Commitment directionality and underlying metric factors.</p>
-      <div class="tags has-addons" style="margin-top: 0.6rem;">
-        <a class="tag is-link is-light" href="{{ graphs_url }}">
-          <span class="icon is-small"><i class="fa-solid fa-chart-line"></i></span>
-          <span>Insight Graphs</span>
-        </a>
-        <a class="tag is-dark" href="#">
-          <span class="icon is-small"><i class="fa-solid fa-circle-info"></i></span>
-          <span>Data View</span>
-        </a>
-      </div>
+      {% include "partials/ai-insight-nav.html" with active_tab="information" %}
     </div>
 
     <div class="column is-5">
@@ -40,16 +31,6 @@
             {{ directionality.conclusion }}
           </div>
         </article>
-      </div>
-      <div class="buttons are-small">
-        <a class="button is-light" href="{{ graphs_url }}">
-          <span class="icon is-small"><i class="fa-solid fa-chart-line"></i></span>
-          <span>All Graphs</span>
-        </a>
-        <a class="button is-light" href="{{ help_url }}">
-          <span class="icon is-small"><i class="fa-solid fa-circle-question"></i></span>
-          <span>Scoring Help</span>
-        </a>
       </div>
     </div>
 
