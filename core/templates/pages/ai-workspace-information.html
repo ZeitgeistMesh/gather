@@ -19,6 +19,31 @@
 
     <div class="column is-5">
       <div class="box">
+        <p class="heading">Conversation Overview</p>
+        {% if overview_rows %}
+          {% for row in overview_rows %}
+            <article class="message is-light" style="margin-bottom: 0.45rem;">
+              <div class="message-body" style="padding: 0.45rem 0.55rem;">
+                <p class="is-size-7 has-text-grey" style="margin-bottom: 0.12rem;">
+                  {{ row.group_title }}
+                </p>
+                <p style="margin-bottom: 0.3rem;">
+                  <strong>{{ row.title }}:</strong> {{ row.value|default:"-" }}
+                </p>
+                <a
+                  class="tag is-light"
+                  href="{% url 'ai_workspace_insight_detail' type='page' person_id=person.id metric=row.slug %}">
+                  View Detail
+                </a>
+              </div>
+            </article>
+          {% endfor %}
+        {% else %}
+          <p class="is-size-7 has-text-grey">No conversation metadata available yet.</p>
+        {% endif %}
+      </div>
+
+      <div class="box">
         <p class="heading">Commitment Directionality</p>
         <p class="title is-5" style="margin-bottom: 0.35rem;">{{ directionality.direction_label }}</p>
         <p><strong>Commit In:</strong> {{ directionality.commit_in|default:"-" }}</p>

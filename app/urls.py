@@ -120,9 +120,19 @@ urlpatterns = [
         name="compose_page",
     ),
     path(
+        "compose/workspace/",
+        compose.ComposeWorkspace.as_view(),
+        name="compose_workspace",
+    ),
+    path(
         "compose/widget/",
         compose.ComposeWidget.as_view(),
         name="compose_widget",
+    ),
+    path(
+        "compose/workspace/widget/contacts/",
+        compose.ComposeWorkspaceContactsWidget.as_view(),
+        name="compose_workspace_contacts_widget",
     ),
     path(
         "compose/send/",
