@@ -306,6 +306,16 @@ urlpatterns = [
         name="osint_search",
     ),
     path(
+        "osint/workspace/",
+        osint.OSINTWorkspace.as_view(),
+        name="osint_workspace",
+    ),
+    path(
+        "osint/workspace/widget/tabs/",
+        osint.OSINTWorkspaceTabsWidget.as_view(),
+        name="osint_workspace_tabs_widget",
+    ),
+    path(
         "ai/<str:type>/create/",
         ais.AICreate.as_view(),
         name="ai_create",
