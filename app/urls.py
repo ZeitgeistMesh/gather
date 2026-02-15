@@ -90,9 +90,19 @@ urlpatterns = [
         name="signal_contacts",
     ),
     path(
+        "services/whatsapp/<str:type>/contacts/<str:pk>/",
+        whatsapp.WhatsAppContactsList.as_view(),
+        name="whatsapp_contacts",
+    ),
+    path(
         "services/signal/<str:type>/chats/<str:pk>/",
         signal.SignalChatsList.as_view(),
         name="signal_chats",
+    ),
+    path(
+        "services/whatsapp/<str:type>/chats/<str:pk>/",
+        whatsapp.WhatsAppChatsList.as_view(),
+        name="whatsapp_chats",
     ),
     path(
         "services/signal/<str:type>/messages/<str:pk>/<str:chat_id>/",
@@ -178,6 +188,11 @@ urlpatterns = [
         "compose/widget/contacts/",
         compose.ComposeContactsDropdown.as_view(),
         name="compose_contacts_dropdown",
+    ),
+    path(
+        "compose/contacts/match/",
+        compose.ComposeContactMatch.as_view(),
+        name="compose_contact_match",
     ),
     # AIs
     path(
