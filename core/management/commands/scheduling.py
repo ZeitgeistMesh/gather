@@ -18,7 +18,6 @@ async def job(interval_seconds):
     """
 
 
-
 class Command(BaseCommand):
     def handle(self, *args, **options):
         """

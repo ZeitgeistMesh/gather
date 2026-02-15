@@ -12,6 +12,7 @@ def messages_to_string(messages: list):
     ]
     return "\n".join(message_texts)
 
+
 async def update_last_interaction(session):
     now = timezone.now()
     session.identifier.person.last_interaction = now

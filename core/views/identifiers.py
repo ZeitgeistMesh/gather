@@ -1,11 +1,13 @@
 from django.contrib.auth.mixins import LoginRequiredMixin
-from mixins.views import AbortSave, ObjectCreate, ObjectDelete, ObjectList, ObjectUpdate
 from django.db import IntegrityError
+from mixins.views import AbortSave, ObjectCreate, ObjectDelete, ObjectList, ObjectUpdate
+
 from core.forms import PersonIdentifierForm
-from core.models import PersonIdentifier, Person
+from core.models import Person, PersonIdentifier
 from core.util import logs
 
 log = logs.get_logger(__name__)
+
 
 class IdentifierPermissionMixin:
     def set_extra_args(self, user):
@@ -13,6 +15,7 @@ class IdentifierPermissionMixin:
             "person__user": user,
             "person__pk": self.kwargs["person"],
         }
+
 
 class PersonIdentifierList(LoginRequiredMixin, IdentifierPermissionMixin, ObjectList):
     list_template = "partials/identifier-list.html"
@@ -26,7 +29,9 @@ class PersonIdentifierList(LoginRequiredMixin, IdentifierPermissionMixin, Object
     submit_url_args = ["type", "person"]
 
 
-class PersonIdentifierCreate(LoginRequiredMixin, IdentifierPermissionMixin, ObjectCreate):
+class PersonIdentifierCreate(
+    LoginRequiredMixin, IdentifierPermissionMixin, ObjectCreate
+):
     model = PersonIdentifier
     form_class = PersonIdentifierForm
 
@@ -52,7 +57,10 @@ class PersonIdentifierCreate(LoginRequiredMixin, IdentifierPermissionMixin, Obje
             log.error(f"Person {self.kwargs['person']} does not exist")
             raise AbortSave("person does not exist or you don't have access")
 
-class PersonIdentifierUpdate(LoginRequiredMixin, IdentifierPermissionMixin, ObjectUpdate):
+
+class PersonIdentifierUpdate(
+    LoginRequiredMixin, IdentifierPermissionMixin, ObjectUpdate
+):
     model = PersonIdentifier
     form_class = PersonIdentifierForm
 
@@ -60,5 +68,7 @@ class PersonIdentifierUpdate(LoginRequiredMixin, IdentifierPermissionMixin, Obje
     submit_url_args = ["type", "pk", "person"]
 
 
-class PersonIdentifierDelete(LoginRequiredMixin, IdentifierPermissionMixin, ObjectDelete):
+class PersonIdentifierDelete(
+    LoginRequiredMixin, IdentifierPermissionMixin, ObjectDelete
+):
     model = PersonIdentifier

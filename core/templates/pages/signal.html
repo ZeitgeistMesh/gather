@@ -1,7 +1,7 @@
 {% extends "index.html" %}
 
 {% block load_widgets %}
-    <div
+  <div
     hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'
     hx-get="{% url 'signal_accounts' type='widget' %}"
     hx-target="#widgets-here"

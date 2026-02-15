@@ -85,38 +85,38 @@
 
   </table>
   <form
-  hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'
-  hx-post="{% url 'signal_account_add' type=type %}"
-  hx-target="#modals-here"
-  hx-swap="innerHTML">
-  {% csrf_token %}
-  <div class="field has-addons">
-    <div id="device" class="control is-expanded has-icons-left">
-      <input
-        hx-post="{% url 'signal_account_add' type=type %}"
-        hx-target="#widgets-here"
-        hx-swap="innerHTML"
-        name="device"
-        class="input"
-        type="text"
-        placeholder="Account name">
-      <span class="icon is-small is-left">
-        <i class="fa-solid fa-plus"></i>
-      </span>
-    </div>
-    <div class="control">
-      <div class="field">
-        <button
-          id="search"
-          class="button is-fullwidth"
+    hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'
+    hx-post="{% url 'signal_account_add' type=type %}"
+    hx-target="#modals-here"
+    hx-swap="innerHTML">
+    {% csrf_token %}
+    <div class="field has-addons">
+      <div id="device" class="control is-expanded has-icons-left">
+        <input
           hx-post="{% url 'signal_account_add' type=type %}"
-          hx-trigger="click"
           hx-target="#widgets-here"
-          hx-swap="innerHTML">
-          Add account
-        </button>
+          hx-swap="innerHTML"
+          name="device"
+          class="input"
+          type="text"
+          placeholder="Account name">
+        <span class="icon is-small is-left">
+          <i class="fa-solid fa-plus"></i>
+        </span>
+      </div>
+      <div class="control">
+        <div class="field">
+          <button
+            id="search"
+            class="button is-fullwidth"
+            hx-post="{% url 'signal_account_add' type=type %}"
+            hx-trigger="click"
+            hx-target="#widgets-here"
+            hx-swap="innerHTML">
+            Add account
+          </button>
+        </div>
       </div>
     </div>
-  </div>
-</form>
+  </form>
 {% endcache %}
