@@ -416,6 +416,11 @@
                 <a class="navbar-item" href="{% url 'ais' type='page' %}">
                   AI
                 </a>
+                {% if user.is_superuser %}
+                  <a class="navbar-item" href="{% url 'system_settings' %}">
+                    System
+                  </a>
+                {% endif %}
               </div>
             </div>
           {% endif %}

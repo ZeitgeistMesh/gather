@@ -36,6 +36,7 @@ from core.views import (
     queues,
     sessions,
     signal,
+    system,
     whatsapp,
     workspace,
 )
@@ -53,6 +54,11 @@ urlpatterns = [
         "notifications/<str:type>/update/",
         notifications.NotificationsUpdate.as_view(),
         name="notifications_update",
+    ),
+    path(
+        "settings/system/",
+        system.SystemSettings.as_view(),
+        name="system_settings",
     ),
     path(
         "services/signal/",
