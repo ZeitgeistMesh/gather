@@ -8,10 +8,7 @@ from django.core import signing
 
 from core.models import ChatSession, Message, PersonIdentifier, WorkspaceConversation
 from core.realtime.typing_state import get_person_typing_state
-from core.views.compose import (
-    COMPOSE_WS_TOKEN_SALT,
-    _serialize_messages_with_artifacts,
-)
+from core.views.compose import COMPOSE_WS_TOKEN_SALT, _serialize_messages_with_artifacts
 
 
 def _safe_int(value, default=0):

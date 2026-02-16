@@ -456,7 +456,9 @@ class HandleMessage(Command):
             if session_key in session_cache:
                 chat_session = session_cache[session_key]
             else:
-                chat_session = await history.get_chat_session(identifier.user, identifier)
+                chat_session = await history.get_chat_session(
+                    identifier.user, identifier
+                )
                 session_cache[session_key] = chat_session
             sender_key = source_uuid or source_number or identifier_candidates[0]
             message_key = (chat_session.id, ts, sender_key)

@@ -536,8 +536,8 @@
       showOperationPane(operation);
       const activeTab = tabKey || (
         operation === "artifacts"
-          ? ((window.giaWorkspaceState[personId] || {}).currentMitigationTab || "plan_board")
-          : operation
+        ? ((window.giaWorkspaceState[personId] || {}).currentMitigationTab || "plan_board")
+        : operation
       );
       setTopCapsuleActive(activeTab);
       const hydrated = hydrateCachedIfAvailable(operation);
@@ -573,8 +573,8 @@
       const currentState = window.giaWorkspaceState[personId] || {};
       const targetTabKey = currentState.pendingTabKey || (
         operation === "artifacts"
-          ? (currentState.currentMitigationTab || "plan_board")
-          : operation
+        ? (currentState.currentMitigationTab || "plan_board")
+        : operation
       );
       if (!forceRefresh && currentState.current === operation && pane.dataset.loaded === "1") {
         window.giaWorkspaceShowTab(personId, operation, targetTabKey);
@@ -663,8 +663,8 @@
       const state = window.giaWorkspaceState[personId] || {};
       const currentTab = state.currentTab || (
         state.current === "artifacts"
-          ? (state.currentMitigationTab || "plan_board")
-          : (state.current || "plan_board")
+        ? (state.currentMitigationTab || "plan_board")
+        : (state.current || "plan_board")
       );
       window.giaWorkspaceOpenTab(personId, currentTab, true);
     };

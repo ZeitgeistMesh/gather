@@ -4,7 +4,6 @@ import time
 
 from django.core.cache import cache
 
-
 DEFAULT_BLOB_TTL_SECONDS = 60 * 20
 
 

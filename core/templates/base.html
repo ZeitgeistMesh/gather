@@ -77,21 +77,21 @@
               headers: { 'HX-Request': 'true' },
             })
               .then((response) => {
-                if (!response.ok) {
-                  throw new Error('Failed contacts preview fetch.');
-                }
-                return response.text();
-              })
+              if (!response.ok) {
+                throw new Error('Failed contacts preview fetch.');
+              }
+              return response.text();
+            })
               .then((html) => {
-                composeDropdown.innerHTML = html;
-                composePreviewLoaded = true;
-              })
+              composeDropdown.innerHTML = html;
+              composePreviewLoaded = true;
+            })
               .catch(() => {
-                composePreviewLoaded = false;
-              })
+              composePreviewLoaded = false;
+            })
               .finally(() => {
-                composePreviewLoading = false;
-              });
+              composePreviewLoading = false;
+            });
           });
         }
 

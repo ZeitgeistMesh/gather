@@ -3,8 +3,8 @@ from mixins.views import ObjectCreate, ObjectDelete, ObjectUpdate
 
 from core.forms import GroupForm
 from core.models import Group
-from core.views.osint import OSINTListBase
 from core.util import logs
+from core.views.osint import OSINTListBase
 
 log = logs.get_logger(__name__)
 

@@ -19,8 +19,8 @@ from core.models import (
     PatternMitigationPlan,
     PatternMitigationRule,
     Person,
-    PersonIdentifier,
     Persona,
+    PersonIdentifier,
     QueuedMessage,
     WorkspaceConversation,
     WorkspaceMetricSnapshot,
@@ -37,7 +37,9 @@ class SystemSettings(SuperUserRequiredMixin, View):
             "messages": Message.objects.filter(user=user).count(),
             "queued_messages": QueuedMessage.objects.filter(user=user).count(),
             "message_events": MessageEvent.objects.filter(user=user).count(),
-            "workspace_conversations": WorkspaceConversation.objects.filter(user=user).count(),
+            "workspace_conversations": WorkspaceConversation.objects.filter(
+                user=user
+            ).count(),
             "workspace_snapshots": WorkspaceMetricSnapshot.objects.filter(
                 conversation__user=user
             ).count(),
@@ -57,7 +59,9 @@ class SystemSettings(SuperUserRequiredMixin, View):
             "mitigation_auto_settings": PatternMitigationAutoSettings.objects.filter(
                 user=user
             ).count(),
-            "mitigation_exports": PatternArtifactExport.objects.filter(user=user).count(),
+            "mitigation_exports": PatternArtifactExport.objects.filter(
+                user=user
+            ).count(),
             "osint_people": Person.objects.filter(user=user).count(),
             "osint_identifiers": PersonIdentifier.objects.filter(user=user).count(),
             "osint_groups": Group.objects.filter(user=user).count(),
@@ -77,7 +81,9 @@ class SystemSettings(SuperUserRequiredMixin, View):
         deleted += AIResult.objects.filter(user=user).delete()[0]
         deleted += AIRequest.objects.filter(user=user).delete()[0]
         deleted += MemoryItem.objects.filter(user=user).delete()[0]
-        deleted += WorkspaceMetricSnapshot.objects.filter(conversation__user=user).delete()[0]
+        deleted += WorkspaceMetricSnapshot.objects.filter(
+            conversation__user=user
+        ).delete()[0]
         deleted += MessageEvent.objects.filter(user=user).delete()[0]
         deleted += Message.objects.filter(user=user).delete()[0]
         deleted += QueuedMessage.objects.filter(user=user).delete()[0]

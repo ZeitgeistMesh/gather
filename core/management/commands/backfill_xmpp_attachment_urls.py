@@ -3,7 +3,6 @@ from django.db.models import Q
 
 from core.models import Message, MessageEvent
 
-
 EMPTY_TEXT_VALUES = {
     "",
     "[No Body]",
@@ -105,9 +104,7 @@ class Command(BaseCommand):
 
         queryset = Message.objects.filter(
             sender_uuid__iexact="xmpp",
-        ).filter(
-            Q(text__isnull=True) | Q(text__exact="") | Q(text__iexact="[No Body]")
-        )
+        ).filter(Q(text__isnull=True) | Q(text__exact="") | Q(text__iexact="[No Body]"))
         if user_id:
             queryset = queryset.filter(user_id=user_id)
         queryset = queryset.order_by("ts", "id")

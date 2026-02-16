@@ -161,6 +161,16 @@ urlpatterns = [
         name="compose_send",
     ),
     path(
+        "compose/cancel-send/",
+        compose.ComposeCancelSend.as_view(),
+        name="compose_cancel_send",
+    ),
+    path(
+        "compose/command-result/",
+        compose.ComposeCommandResult.as_view(),
+        name="compose_command_result",
+    ),
+    path(
         "compose/drafts/",
         compose.ComposeDrafts.as_view(),
         name="compose_drafts",
