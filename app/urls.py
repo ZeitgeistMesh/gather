@@ -120,6 +120,11 @@ urlpatterns = [
         name="whatsapp_account_add",
     ),
     path(
+        "services/whatsapp/<str:type>/unlink/<path:account>/",
+        whatsapp.WhatsAppAccountUnlink.as_view(),
+        name="whatsapp_account_unlink",
+    ),
+    path(
         "services/instagram/<str:type>/add/",
         instagram.InstagramAccountAdd.as_view(),
         name="instagram_account_add",

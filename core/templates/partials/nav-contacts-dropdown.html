@@ -1,8 +1,7 @@
 {% if items %}
   {% for item in items %}
     <a class="navbar-item" href="{{ item.compose_url }}">
-      <span class="icon is-small"><i class="{{ item.service_icon_class|default:manual_icon_class }}"></i></span>
-      <span style="margin-left: 0.35rem;">
+      <span>
         {{ item.person_name }} · {{ item.service|title }}
         {% if not item.linked_person %}
           <small class="has-text-grey"> · unlinked</small>

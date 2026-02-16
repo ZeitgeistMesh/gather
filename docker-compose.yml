@@ -12,6 +12,7 @@ services:
       - ${REPO_DIR}:/code
       - ${REPO_DIR}/docker/uwsgi.ini:/conf/uwsgi.ini
       - ${APP_DATABASE_FILE}:/conf/db.sqlite3
+      - gia_whatsapp_data:${WHATSAPP_DB_DIR}
       - type: bind
         source: /code/vrun
         target: /var/run
@@ -31,6 +32,7 @@ services:
       REGISTRATION_OPEN: "${REGISTRATION_OPEN}"
       OPERATION: "${OPERATION}"
       SIGNAL_NUMBER: "${SIGNAL_NUMBER}"
+      WHATSAPP_DB_DIR: "${WHATSAPP_DB_DIR}"
       WHATSAPP_ENABLED: "${WHATSAPP_ENABLED}"
       INSTAGRAM_ENABLED: "${INSTAGRAM_ENABLED}"
       XMPP_ADDRESS: "${XMPP_ADDRESS}"
@@ -86,6 +88,7 @@ services:
       - ${REPO_DIR}:/code
       - ${REPO_DIR}/docker/uwsgi.ini:/conf/uwsgi.ini
       - ${APP_DATABASE_FILE}:/conf/db.sqlite3
+      - gia_whatsapp_data:${WHATSAPP_DB_DIR}
       - type: bind
         source: /code/vrun
         target: /var/run
@@ -105,6 +108,7 @@ services:
       REGISTRATION_OPEN: "${REGISTRATION_OPEN}"
       OPERATION: "${OPERATION}"
       SIGNAL_NUMBER: "${SIGNAL_NUMBER}"
+      WHATSAPP_DB_DIR: "${WHATSAPP_DB_DIR}"
       WHATSAPP_ENABLED: "${WHATSAPP_ENABLED}"
       INSTAGRAM_ENABLED: "${INSTAGRAM_ENABLED}"
       XMPP_ADDRESS: "${XMPP_ADDRESS}"
@@ -286,3 +290,4 @@ services:
 
 volumes:
   gia_redis_data: {}
+  gia_whatsapp_data: {}
