@@ -6,6 +6,9 @@
           {% block close_button %}
             {% include "mixins/partials/close-widget.html" %}
           {% endblock %}
+          <span class="icon is-small mr-1">
+            <i class="{{ widget_icon|default:'fa-solid fa-window-maximize' }}"></i>
+          </span>
           <i
             class="fa-solid fa-arrows-minimize has-text-grey-light float-right"
             onclick="grid.compact();"></i>

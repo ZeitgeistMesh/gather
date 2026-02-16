@@ -185,6 +185,11 @@ urlpatterns = [
         name="compose_thread",
     ),
     path(
+        "compose/history-sync/",
+        compose.ComposeHistorySync.as_view(),
+        name="compose_history_sync",
+    ),
+    path(
         "compose/media/blob/",
         compose.ComposeMediaBlob.as_view(),
         name="compose_media_blob",

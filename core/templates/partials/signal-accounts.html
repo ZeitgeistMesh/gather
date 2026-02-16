@@ -62,6 +62,7 @@
                 </a>
               {% else %}
                 <button
+                  type="button"
                   hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'
                   hx-get="{% url contacts_url_name type=type pk=item %}"
                   hx-trigger="click"
@@ -75,6 +76,7 @@
                   </span>
                 </button>
                 <button
+                  type="button"
                   hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'
                   hx-get="{% url chats_url_name type=type pk=item %}"
                   hx-trigger="click"

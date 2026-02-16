@@ -33,6 +33,7 @@
             </a>
           {% else %}
             <button
+              type="button"
               hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'
               hx-get="{{ item.compose_widget_url }}"
               hx-trigger="click"
