@@ -145,7 +145,7 @@ async def get_chat_session(user, identifier):
 
 
 async def store_message(session, sender, text, ts, outgoing=False):
-    log.info(f"STORE MESSAGE {text}")
+    log.debug("Storing message for session=%s outgoing=%s", session.id, outgoing)
     msg = await sync_to_async(Message.objects.create)(
         user=session.user,
         session=session,
@@ -160,7 +160,7 @@ async def store_message(session, sender, text, ts, outgoing=False):
 
 
 async def store_own_message(session, text, ts, manip=None, queue=False):
-    log.info(f"STORE OWN MESSAGE {text}")
+    log.debug("Storing own message for session=%s queue=%s", session.id, queue)
     cast = {
         "user": session.user,
         "session": session,
