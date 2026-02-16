@@ -38,3 +38,4 @@ aiomysql
 slixmpp
 neonize
 watchdog
+uvicorn
