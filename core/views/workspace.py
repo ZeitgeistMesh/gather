@@ -3455,6 +3455,54 @@ def _latest_plan_bundle(conversation):
     }
 
 
+def _render_send_status(request, ok, message, level):
+    return render(
+        request,
+        "partials/ai-workspace-send-status.html",
+        {"ok": ok, "message": message, "level": level},
+    )
+
+
+def _render_mitigation_status(request, person, message, level="info"):
+    return render(
+        request,
+        "partials/ai-workspace-mitigation-status.html",
+        {"person": person, "level": level, "message": message},
+    )
+
+
+def _render_mitigation_panel(request, person, plan, **kwargs):
+    return render(
+        request,
+        "partials/ai-workspace-mitigation-panel.html",
+        _mitigation_panel_context(person=person, plan=plan, **kwargs),
+    )
+
+
+def _workspace_nav_urls(person):
+    return {
+        "graphs_url": reverse(
+            "ai_workspace_insight_graphs",
+            kwargs={"type": "page", "person_id": person.id},
+        ),
+        "information_url": reverse(
+            "ai_workspace_information",
+            kwargs={"type": "page", "person_id": person.id},
+        ),
+        "help_url": reverse(
+            "ai_workspace_insight_help",
+            kwargs={"type": "page", "person_id": person.id},
+        ),
+        "workspace_url": f"{reverse('ai_workspace')}?person={person.id}",
+    }
+
+
+def _person_plan_or_404(request, person_id, plan_id):
+    person = get_object_or_404(Person, pk=person_id, user=request.user)
+    plan = get_object_or_404(PatternMitigationPlan, id=plan_id, user=request.user)
+    return person, plan
+
+
 class AIWorkspace(LoginRequiredMixin, View):
     template_name = "pages/ai-workspace.html"
 
@@ -3615,19 +3663,7 @@ class AIWorkspaceInsightDetail(LoginRequiredMixin, View):
             "metric_group": group,
             "graph_points": points,
             "graph_applicable": graph_applicable,
-            "graphs_url": reverse(
-                "ai_workspace_insight_graphs",
-                kwargs={"type": "page", "person_id": person.id},
-            ),
-            "help_url": reverse(
-                "ai_workspace_insight_help",
-                kwargs={"type": "page", "person_id": person.id},
-            ),
-            "information_url": reverse(
-                "ai_workspace_information",
-                kwargs={"type": "page", "person_id": person.id},
-            ),
-            "workspace_url": f"{reverse('ai_workspace')}?person={person.id}",
+            **_workspace_nav_urls(person),
         }
         return render(request, "pages/ai-workspace-insight-detail.html", context)
 
@@ -3646,15 +3682,7 @@ class AIWorkspaceInsightGraphs(LoginRequiredMixin, View):
             "person": person,
             "workspace_conversation": conversation,
             "graph_cards": graph_cards,
-            "help_url": reverse(
-                "ai_workspace_insight_help",
-                kwargs={"type": "page", "person_id": person.id},
-            ),
-            "information_url": reverse(
-                "ai_workspace_information",
-                kwargs={"type": "page", "person_id": person.id},
-            ),
-            "workspace_url": f"{reverse('ai_workspace')}?person={person.id}",
+            **_workspace_nav_urls(person),
         }
         return render(request, "pages/ai-workspace-insight-graphs.html", context)
 
@@ -3696,19 +3724,7 @@ class AIWorkspaceInformation(LoginRequiredMixin, View):
             "directionality": directionality,
             "overview_rows": _information_overview_rows(conversation),
             "commitment_graph_cards": commitment_graph_cards,
-            "graphs_url": reverse(
-                "ai_workspace_insight_graphs",
-                kwargs={"type": "page", "person_id": person.id},
-            ),
-            "information_url": reverse(
-                "ai_workspace_information",
-                kwargs={"type": "page", "person_id": person.id},
-            ),
-            "help_url": reverse(
-                "ai_workspace_insight_help",
-                kwargs={"type": "page", "person_id": person.id},
-            ),
-            "workspace_url": f"{reverse('ai_workspace')}?person={person.id}",
+            **_workspace_nav_urls(person),
         }
         return render(request, "pages/ai-workspace-information.html", context)
 
@@ -3746,15 +3762,7 @@ class AIWorkspaceInsightHelp(LoginRequiredMixin, View):
             "workspace_conversation": conversation,
             "groups": INSIGHT_GROUPS,
             "metrics": metrics,
-            "graphs_url": reverse(
-                "ai_workspace_insight_graphs",
-                kwargs={"type": "page", "person_id": person.id},
-            ),
-            "information_url": reverse(
-                "ai_workspace_information",
-                kwargs={"type": "page", "person_id": person.id},
-            ),
-            "workspace_url": f"{reverse('ai_workspace')}?person={person.id}",
+            **_workspace_nav_urls(person),
         }
         return render(request, "pages/ai-workspace-insight-help.html", context)
 
@@ -3762,6 +3770,40 @@ class AIWorkspaceInsightHelp(LoginRequiredMixin, View):
 class AIWorkspaceRunOperation(LoginRequiredMixin, View):
     allowed_types = {"widget"}
     allowed_operations = {"artifacts", "summarise", "draft_reply", "extract_patterns"}
+
+    def _empty_plan_bundle(self):
+        return {
+            "latest_plan": None,
+            "latest_plan_rules": [],
+            "latest_plan_games": [],
+            "latest_plan_corrections": [],
+            "latest_plan_messages": [],
+            "latest_plan_export": None,
+        }
+
+    def _render_result(
+        self,
+        request,
+        operation,
+        person,
+        send_state,
+        send_target_bundle,
+        **extra,
+    ):
+        return render(
+            request,
+            "partials/ai-workspace-ai-result.html",
+            {
+                "operation_label": OPERATION_LABELS.get(
+                    operation, operation.replace("_", " ").title()
+                ),
+                "operation": operation,
+                "person": person,
+                "send_state": send_state,
+                "send_target_bundle": send_target_bundle,
+                **extra,
+            },
+        )
 
     def _ensure_message_events(self, user, conversation, person_identifiers, messages):
         """
@@ -3938,47 +3980,35 @@ class AIWorkspaceRunOperation(LoginRequiredMixin, View):
                     if auto_result.get("created_corrections"):
                         plan_bundle = _latest_plan_bundle(conversation)
 
-            context = {
-                "operation_label": OPERATION_LABELS.get(
-                    operation, operation.replace("_", " ").title()
-                ),
-                "operation": operation,
-                "result_text": "",
-                "result_sections": [],
-                "error": False,
-                "person": person,
-                "send_state": send_state,
-                "send_target_bundle": send_target_bundle,
-                "ai_result_id": "",
-                "mitigation_notice_message": mitigation_notice_message,
-                "mitigation_notice_level": mitigation_notice_level,
+            return self._render_result(
+                request,
+                operation,
+                person,
+                send_state,
+                send_target_bundle,
+                result_text="",
+                result_sections=[],
+                error=False,
+                ai_result_id="",
+                mitigation_notice_message=mitigation_notice_message,
+                mitigation_notice_level=mitigation_notice_level,
                 **plan_bundle,
-            }
-            return render(request, "partials/ai-workspace-ai-result.html", context)
+            )
 
         ai_obj = AI.objects.filter(user=request.user).first()
         if ai_obj is None:
-            context = {
-                "operation_label": OPERATION_LABELS.get(
-                    operation, operation.replace("_", " ").title()
-                ),
-                "operation": operation,
-                "result_text": "No AI configured for this user yet.",
-                "result_sections": _parse_result_sections(
-                    "No AI configured for this user yet."
-                ),
-                "error": True,
-                "person": person,
-                "send_state": send_state,
-                "send_target_bundle": send_target_bundle,
-                "latest_plan": None,
-                "latest_plan_rules": [],
-                "latest_plan_games": [],
-                "latest_plan_corrections": [],
-                "latest_plan_messages": [],
-                "latest_plan_export": None,
-            }
-            return render(request, "partials/ai-workspace-ai-result.html", context)
+            message = "No AI configured for this user yet."
+            return self._render_result(
+                request,
+                operation,
+                person,
+                send_state,
+                send_target_bundle,
+                result_text=message,
+                result_sections=_parse_result_sections(message),
+                error=True,
+                **self._empty_plan_bundle(),
+            )
 
         try:
             limit = int(request.GET.get("limit", 20))
@@ -4079,64 +4109,54 @@ class AIWorkspaceRunOperation(LoginRequiredMixin, View):
             conversation.last_ai_run_at = dj_timezone.now()
             conversation.save(update_fields=["last_ai_run_at"])
             plan_bundle = _latest_plan_bundle(conversation)
-            context = {
-                "operation_label": OPERATION_LABELS.get(
-                    operation, operation.replace("_", " ").title()
-                ),
-                "operation": operation,
-                "result_text": result_text,
-                "result_sections": _parse_result_sections(result_text),
-                "draft_replies": ai_result.draft_replies,
-                "interaction_signals": ai_result.interaction_signals,
-                "memory_proposals": ai_result.memory_proposals,
-                "memory_proposal_groups": _group_memory_proposals(
+            return self._render_result(
+                request,
+                operation,
+                person,
+                send_state,
+                send_target_bundle,
+                result_text=result_text,
+                result_sections=_parse_result_sections(result_text),
+                draft_replies=ai_result.draft_replies,
+                interaction_signals=ai_result.interaction_signals,
+                memory_proposals=ai_result.memory_proposals,
+                memory_proposal_groups=_group_memory_proposals(
                     ai_result.memory_proposals
                 ),
-                "citations": ai_result.citations,
-                "citation_rows": self._citation_rows(request.user, ai_result.citations),
-                "error": False,
-                "person": person,
-                "send_state": send_state,
-                "send_target_bundle": send_target_bundle,
-                "ai_result_id": str(ai_result.id),
-                "ai_result_created_at": ai_result.created_at,
-                "ai_request_status": ai_request.status,
-                "ai_request_started_at": ai_request.started_at,
-                "ai_request_finished_at": ai_request.finished_at,
-                "ai_request_window_spec": ai_request.window_spec,
-                "ai_request_window_tags": _window_spec_tags(ai_request.window_spec),
-                "ai_request_message_count": len(ai_request.message_ids or []),
-                "ai_request_policy_snapshot": ai_request.policy_snapshot,
-                "ai_request_policy_tags": _policy_snapshot_tags(
+                citations=ai_result.citations,
+                citation_rows=self._citation_rows(request.user, ai_result.citations),
+                error=False,
+                ai_result_id=str(ai_result.id),
+                ai_result_created_at=ai_result.created_at,
+                ai_request_status=ai_request.status,
+                ai_request_started_at=ai_request.started_at,
+                ai_request_finished_at=ai_request.finished_at,
+                ai_request_window_spec=ai_request.window_spec,
+                ai_request_window_tags=_window_spec_tags(ai_request.window_spec),
+                ai_request_message_count=len(ai_request.message_ids or []),
+                ai_request_policy_snapshot=ai_request.policy_snapshot,
+                ai_request_policy_tags=_policy_snapshot_tags(
                     ai_request.policy_snapshot
                 ),
                 **plan_bundle,
-            }
+            )
         except Exception as exc:
             ai_request.status = "failed"
             ai_request.error = str(exc)
             ai_request.finished_at = dj_timezone.now()
             ai_request.save(update_fields=["status", "error", "finished_at"])
-            context = {
-                "operation_label": OPERATION_LABELS.get(
-                    operation, operation.replace("_", " ").title()
-                ),
-                "operation": operation,
-                "result_text": str(exc),
-                "result_sections": _parse_result_sections(str(exc)),
-                "error": True,
-                "person": person,
-                "send_state": send_state,
-                "send_target_bundle": send_target_bundle,
-                "latest_plan": None,
-                "latest_plan_rules": [],
-                "latest_plan_games": [],
-                "latest_plan_corrections": [],
-                "latest_plan_messages": [],
-                "latest_plan_export": None,
-            }
-
-        return render(request, "partials/ai-workspace-ai-result.html", context)
+            error_text = str(exc)
+            return self._render_result(
+                request,
+                operation,
+                person,
+                send_state,
+                send_target_bundle,
+                result_text=error_text,
+                result_sections=_parse_result_sections(error_text),
+                error=True,
+                **self._empty_plan_bundle(),
+            )
 
 
 class AIWorkspaceSendDraft(LoginRequiredMixin, View):
@@ -4151,20 +4171,13 @@ class AIWorkspaceSendDraft(LoginRequiredMixin, View):
         text = (request.POST.get("draft_text") or "").strip()
         force_send = _is_truthy(request.POST.get("force_send"))
         if not text:
-            return render(
-                request,
-                "partials/ai-workspace-send-status.html",
-                {"ok": False, "message": "Draft is empty.", "level": "danger"},
-            )
+            return _render_send_status(request, False, "Draft is empty.", "danger")
         if not send_state["can_send"] and not force_send:
-            return render(
+            return _render_send_status(
                 request,
-                "partials/ai-workspace-send-status.html",
-                {
-                    "ok": False,
-                    "message": f"Send blocked. {send_state['text']}",
-                    "level": "warning",
-                },
+                False,
+                f"Send blocked. {send_state['text']}",
+                "warning",
             )
 
         identifier = _resolve_person_identifier_target(
@@ -4175,30 +4188,19 @@ class AIWorkspaceSendDraft(LoginRequiredMixin, View):
             fallback_service=_preferred_service_for_person(request.user, person),
         )
         if identifier is None:
-            return render(
+            return _render_send_status(
                 request,
-                "partials/ai-workspace-send-status.html",
-                {
-                    "ok": False,
-                    "message": "No recipient identifier found.",
-                    "level": "danger",
-                },
+                False,
+                "No recipient identifier found.",
+                "danger",
             )
 
         try:
             ts = async_to_sync(identifier.send)(text)
         except Exception as exc:
-            return render(
-                request,
-                "partials/ai-workspace-send-status.html",
-                {"ok": False, "message": f"Send failed: {exc}", "level": "danger"},
-            )
+            return _render_send_status(request, False, f"Send failed: {exc}", "danger")
         if ts is False or ts is None:
-            return render(
-                request,
-                "partials/ai-workspace-send-status.html",
-                {"ok": False, "message": "Send failed.", "level": "danger"},
-            )
+            return _render_send_status(request, False, "Send failed.", "danger")
 
         session, _ = ChatSession.objects.get_or_create(
             user=request.user,
@@ -4222,11 +4224,7 @@ class AIWorkspaceSendDraft(LoginRequiredMixin, View):
         success_message = "Draft sent."
         if force_send and not send_state["can_send"]:
             success_message = "Draft sent with override."
-        response = render(
-            request,
-            "partials/ai-workspace-send-status.html",
-            {"ok": True, "message": success_message, "level": "success"},
-        )
+        response = _render_send_status(request, True, success_message, "success")
         response["HX-Trigger"] = json.dumps(
             {
                 "gia-message-sent": {
@@ -4250,14 +4248,11 @@ class AIWorkspaceQueueDraft(LoginRequiredMixin, View):
         person = get_object_or_404(Person, pk=person_id, user=request.user)
         text = (request.POST.get("draft_text") or "").strip()
         if not text:
-            return render(
+            return _render_send_status(
                 request,
-                "partials/ai-workspace-send-status.html",
-                {
-                    "ok": False,
-                    "message": "Select a draft before queueing.",
-                    "level": "warning",
-                },
+                False,
+                "Select a draft before queueing.",
+                "warning",
             )
 
         identifier = _resolve_person_identifier_target(
@@ -4268,26 +4263,20 @@ class AIWorkspaceQueueDraft(LoginRequiredMixin, View):
             fallback_service=_preferred_service_for_person(request.user, person),
         )
         if identifier is None:
-            return render(
+            return _render_send_status(
                 request,
-                "partials/ai-workspace-send-status.html",
-                {
-                    "ok": False,
-                    "message": "No recipient identifier found.",
-                    "level": "danger",
-                },
+                False,
+                "No recipient identifier found.",
+                "danger",
             )
 
         manipulation = _get_queue_manipulation(request.user, person)
         if manipulation is None:
-            return render(
+            return _render_send_status(
                 request,
-                "partials/ai-workspace-send-status.html",
-                {
-                    "ok": False,
-                    "message": "No enabled manipulation found for this recipient. Queue entry not created.",
-                    "level": "warning",
-                },
+                False,
+                "No enabled manipulation found for this recipient. Queue entry not created.",
+                "warning",
             )
 
         session, _ = ChatSession.objects.get_or_create(
@@ -4303,11 +4292,7 @@ class AIWorkspaceQueueDraft(LoginRequiredMixin, View):
             text=text,
             custom_author="BOT",
         )
-        return render(
-            request,
-            "partials/ai-workspace-send-status.html",
-            {"ok": True, "message": "Draft added to queue.", "level": "success"},
-        )
+        return _render_send_status(request, True, "Draft added to queue.", "success")
 
 
 class AIWorkspaceCreateMitigation(LoginRequiredMixin, View):
@@ -4321,14 +4306,11 @@ class AIWorkspaceCreateMitigation(LoginRequiredMixin, View):
         ai_result_id = (request.POST.get("ai_result_id") or "").strip()
         output_profile = (request.POST.get("output_profile") or "").strip()
         if output_profile not in {"framework", "rule", "rules", "game", "games"}:
-            return render(
+            return _render_mitigation_status(
                 request,
-                "partials/ai-workspace-mitigation-status.html",
-                {
-                    "person": person,
-                    "level": "warning",
-                    "message": "Choose one mitigation output type: framework, rules, or games.",
-                },
+                person,
+                "Choose one mitigation output type: framework, rules, or games.",
+                level="warning",
             )
         user_context = (request.POST.get("user_context") or "").strip()
         creation_mode = "guided" if user_context else "auto"
@@ -4455,12 +4437,7 @@ class AIWorkspaceMitigationChat(LoginRequiredMixin, View):
         if type not in self.allowed_types:
             return HttpResponseBadRequest("Invalid type specified")
 
-        person = get_object_or_404(Person, pk=person_id, user=request.user)
-        plan = get_object_or_404(
-            PatternMitigationPlan,
-            id=plan_id,
-            user=request.user,
-        )
+        person, plan = _person_plan_or_404(request, person_id, plan_id)
         text = (request.POST.get("message") or "").strip()
         active_tab = _sanitize_active_tab(
             request.POST.get("active_tab"), default="ask_ai"
@@ -4542,14 +4519,11 @@ class AIWorkspaceMitigationChat(LoginRequiredMixin, View):
             text=assistant_text,
         )
 
-        return render(
+        return _render_mitigation_panel(
             request,
-            "partials/ai-workspace-mitigation-panel.html",
-            _mitigation_panel_context(
-                person=person,
-                plan=plan,
-                active_tab=active_tab,
-            ),
+            person,
+            plan,
+            active_tab=active_tab,
         )
 
 
@@ -4560,12 +4534,7 @@ class AIWorkspaceExportArtifact(LoginRequiredMixin, View):
         if type not in self.allowed_types:
             return HttpResponseBadRequest("Invalid type specified")
 
-        person = get_object_or_404(Person, pk=person_id, user=request.user)
-        plan = get_object_or_404(
-            PatternMitigationPlan,
-            id=plan_id,
-            user=request.user,
-        )
+        person, plan = _person_plan_or_404(request, person_id, plan_id)
 
         artifact_type = (request.POST.get("artifact_type") or "rulebook").strip()
         if artifact_type not in {"rulebook", "rules", "games", "corrections"}:
@@ -4589,17 +4558,14 @@ class AIWorkspaceExportArtifact(LoginRequiredMixin, View):
             meta=meta,
         )
 
-        return render(
+        return _render_mitigation_panel(
             request,
-            "partials/ai-workspace-mitigation-panel.html",
-            _mitigation_panel_context(
-                person=person,
-                plan=plan,
-                notice_message=f"Exported {artifact_type} ({export_format}).",
-                notice_level="success",
-                export_record=export_record,
-                active_tab=active_tab,
-            ),
+            person,
+            plan,
+            notice_message=f"Exported {artifact_type} ({export_format}).",
+            notice_level="success",
+            export_record=export_record,
+            active_tab=active_tab,
         )
 
 
@@ -4615,8 +4581,7 @@ class AIWorkspaceCreateArtifact(LoginRequiredMixin, View):
         if type not in self.allowed_types:
             return HttpResponseBadRequest("Invalid type specified")
 
-        person = get_object_or_404(Person, pk=person_id, user=request.user)
-        plan = get_object_or_404(PatternMitigationPlan, id=plan_id, user=request.user)
+        person, plan = _person_plan_or_404(request, person_id, plan_id)
         kind_key = (kind or "").strip().lower()
         if kind_key not in self.kind_map:
             return HttpResponseBadRequest("Invalid artifact kind")
@@ -4628,16 +4593,13 @@ class AIWorkspaceCreateArtifact(LoginRequiredMixin, View):
                 tab = _sanitize_active_tab(
                     request.POST.get("active_tab"), default="corrections"
                 )
-                return render(
+                return _render_mitigation_panel(
                     request,
-                    "partials/ai-workspace-mitigation-panel.html",
-                    _mitigation_panel_context(
-                        person=person,
-                        plan=plan,
-                        notice_message="Duplicate correction skipped.",
-                        notice_level="warning",
-                        active_tab=tab,
-                    ),
+                    person,
+                    plan,
+                    notice_message="Duplicate correction skipped.",
+                    notice_level="warning",
+                    active_tab=tab,
                 )
         payload = {
             "user": request.user,
@@ -4651,16 +4613,13 @@ class AIWorkspaceCreateArtifact(LoginRequiredMixin, View):
             request.POST.get("active_tab"),
             default=("corrections" if kind_key == "correction" else "plan_board"),
         )
-        return render(
+        return _render_mitigation_panel(
             request,
-            "partials/ai-workspace-mitigation-panel.html",
-            _mitigation_panel_context(
-                person=person,
-                plan=plan,
-                notice_message=f"{label} created.",
-                notice_level="success",
-                active_tab=tab,
-            ),
+            person,
+            plan,
+            notice_message=f"{label} created.",
+            notice_level="success",
+            active_tab=tab,
         )
 
 
@@ -4676,8 +4635,7 @@ class AIWorkspaceUpdateArtifact(LoginRequiredMixin, View):
         if type not in self.allowed_types:
             return HttpResponseBadRequest("Invalid type specified")
 
-        person = get_object_or_404(Person, pk=person_id, user=request.user)
-        plan = get_object_or_404(PatternMitigationPlan, id=plan_id, user=request.user)
+        person, plan = _person_plan_or_404(request, person_id, plan_id)
         kind_key = (kind or "").strip().lower()
         if kind_key not in self.kind_map:
             return HttpResponseBadRequest("Invalid artifact kind")
@@ -4705,16 +4663,13 @@ class AIWorkspaceUpdateArtifact(LoginRequiredMixin, View):
             if candidate_signature in _existing_correction_signatures(
                 plan, exclude_id=artifact.id
             ):
-                return render(
+                return _render_mitigation_panel(
                     request,
-                    "partials/ai-workspace-mitigation-panel.html",
-                    _mitigation_panel_context(
-                        person=person,
-                        plan=plan,
-                        notice_message="Duplicate correction not saved.",
-                        notice_level="warning",
-                        active_tab=tab,
-                    ),
+                    person,
+                    plan,
+                    notice_message="Duplicate correction not saved.",
+                    notice_level="warning",
+                    active_tab=tab,
                 )
 
         artifact.title = title[:255]
@@ -4733,16 +4688,13 @@ class AIWorkspaceUpdateArtifact(LoginRequiredMixin, View):
                 artifact.language_style = language_style
         artifact.save()
 
-        return render(
+        return _render_mitigation_panel(
             request,
-            "partials/ai-workspace-mitigation-panel.html",
-            _mitigation_panel_context(
-                person=person,
-                plan=plan,
-                notice_message=f"{label} saved.",
-                notice_level="success",
-                active_tab=tab,
-            ),
+            person,
+            plan,
+            notice_message=f"{label} saved.",
+            notice_level="success",
+            active_tab=tab,
         )
 
 
@@ -4758,8 +4710,7 @@ class AIWorkspaceDeleteArtifact(LoginRequiredMixin, View):
         if type not in self.allowed_types:
             return HttpResponseBadRequest("Invalid type specified")
 
-        person = get_object_or_404(Person, pk=person_id, user=request.user)
-        plan = get_object_or_404(PatternMitigationPlan, id=plan_id, user=request.user)
+        person, plan = _person_plan_or_404(request, person_id, plan_id)
         kind_key = (kind or "").strip().lower()
         if kind_key not in self.kind_map:
             return HttpResponseBadRequest("Invalid artifact kind")
@@ -4776,16 +4727,13 @@ class AIWorkspaceDeleteArtifact(LoginRequiredMixin, View):
             request.POST.get("active_tab"),
             default=("corrections" if kind_key == "correction" else "plan_board"),
         )
-        return render(
+        return _render_mitigation_panel(
             request,
-            "partials/ai-workspace-mitigation-panel.html",
-            _mitigation_panel_context(
-                person=person,
-                plan=plan,
-                notice_message=f"{label} deleted.",
-                notice_level="success",
-                active_tab=tab,
-            ),
+            person,
+            plan,
+            notice_message=f"{label} deleted.",
+            notice_level="success",
+            active_tab=tab,
         )
 
 
@@ -4801,8 +4749,7 @@ class AIWorkspaceDeleteArtifactList(LoginRequiredMixin, View):
         if type not in self.allowed_types:
             return HttpResponseBadRequest("Invalid type specified")
 
-        person = get_object_or_404(Person, pk=person_id, user=request.user)
-        plan = get_object_or_404(PatternMitigationPlan, id=plan_id, user=request.user)
+        person, plan = _person_plan_or_404(request, person_id, plan_id)
         kind_key = (kind or "").strip().lower()
         if kind_key not in self.kind_map:
             return HttpResponseBadRequest("Invalid artifact kind")
@@ -4822,16 +4769,13 @@ class AIWorkspaceDeleteArtifactList(LoginRequiredMixin, View):
             request.POST.get("active_tab"),
             default=("corrections" if kind_key == "correction" else "plan_board"),
         )
-        return render(
+        return _render_mitigation_panel(
             request,
-            "partials/ai-workspace-mitigation-panel.html",
-            _mitigation_panel_context(
-                person=person,
-                plan=plan,
-                notice_message=notice_message,
-                notice_level=notice_level,
-                active_tab=tab,
-            ),
+            person,
+            plan,
+            notice_message=notice_message,
+            notice_level=notice_level,
+            active_tab=tab,
         )
 
 
@@ -4842,8 +4786,7 @@ class AIWorkspaceEngageShare(LoginRequiredMixin, View):
         if type not in self.allowed_types:
             return HttpResponseBadRequest("Invalid type specified")
 
-        person = get_object_or_404(Person, pk=person_id, user=request.user)
-        plan = get_object_or_404(PatternMitigationPlan, id=plan_id, user=request.user)
+        person, plan = _person_plan_or_404(request, person_id, plan_id)
 
         source_ref = (request.POST.get("source_ref") or "").strip()
         share_target = (request.POST.get("share_target") or "self").strip()
@@ -4866,17 +4809,14 @@ class AIWorkspaceEngageShare(LoginRequiredMixin, View):
         )
 
         if ":" not in source_ref:
-            return render(
+            return _render_mitigation_panel(
                 request,
-                "partials/ai-workspace-mitigation-panel.html",
-                _mitigation_panel_context(
-                    person=person,
-                    plan=plan,
-                    notice_message="Select a source item to engage.",
-                    notice_level="warning",
-                    engage_form=engage_form,
-                    active_tab=active_tab,
-                ),
+                person,
+                plan,
+                notice_message="Select a source item to engage.",
+                notice_level="warning",
+                engage_form=engage_form,
+                active_tab=active_tab,
             )
 
         source_kind, source_id = source_ref.split(":", 1)
@@ -4888,17 +4828,14 @@ class AIWorkspaceEngageShare(LoginRequiredMixin, View):
             "correction": PatternMitigationCorrection,
         }
         if source_kind not in model_map:
-            return render(
+            return _render_mitigation_panel(
                 request,
-                "partials/ai-workspace-mitigation-panel.html",
-                _mitigation_panel_context(
-                    person=person,
-                    plan=plan,
-                    notice_message="Invalid source type for engage.",
-                    notice_level="danger",
-                    engage_form=engage_form,
-                    active_tab=active_tab,
-                ),
+                person,
+                plan,
+                notice_message="Invalid source type for engage.",
+                notice_level="danger",
+                engage_form=engage_form,
+                active_tab=active_tab,
             )
 
         source_obj = get_object_or_404(
@@ -4926,34 +4863,28 @@ class AIWorkspaceEngageShare(LoginRequiredMixin, View):
         share_target = payload["share_target"]
 
         if action == "preview":
-            return render(
+            return _render_mitigation_panel(
                 request,
-                "partials/ai-workspace-mitigation-panel.html",
-                _mitigation_panel_context(
-                    person=person,
-                    plan=plan,
-                    engage_preview=engage_preview,
-                    engage_preview_flash=True,
-                    engage_form=engage_form,
-                    active_tab=active_tab,
-                ),
+                person,
+                plan,
+                engage_preview=engage_preview,
+                engage_preview_flash=True,
+                engage_form=engage_form,
+                active_tab=active_tab,
             )
 
         if action == "send":
             send_state = _get_send_state(request.user, person)
             if not send_state["can_send"] and not force_send:
-                return render(
+                return _render_mitigation_panel(
                     request,
-                    "partials/ai-workspace-mitigation-panel.html",
-                    _mitigation_panel_context(
-                        person=person,
-                        plan=plan,
-                        notice_message=f"Send blocked. {send_state['text']}",
-                        notice_level="warning",
-                        engage_preview=engage_preview,
-                        engage_form=engage_form,
-                        active_tab=active_tab,
-                    ),
+                    person,
+                    plan,
+                    notice_message=f"Send blocked. {send_state['text']}",
+                    notice_level="warning",
+                    engage_preview=engage_preview,
+                    engage_form=engage_form,
+                    active_tab=active_tab,
                 )
 
             identifier = _resolve_person_identifier_target(
@@ -4964,49 +4895,40 @@ class AIWorkspaceEngageShare(LoginRequiredMixin, View):
                 fallback_service=plan.conversation.platform_type,
             )
             if identifier is None:
-                return render(
+                return _render_mitigation_panel(
                     request,
-                    "partials/ai-workspace-mitigation-panel.html",
-                    _mitigation_panel_context(
-                        person=person,
-                        plan=plan,
-                        notice_message="No recipient identifier found.",
-                        notice_level="danger",
-                        engage_preview=engage_preview,
-                        engage_form=engage_form,
-                        active_tab=active_tab,
-                    ),
+                    person,
+                    plan,
+                    notice_message="No recipient identifier found.",
+                    notice_level="danger",
+                    engage_preview=engage_preview,
+                    engage_form=engage_form,
+                    active_tab=active_tab,
                 )
 
             try:
                 ts = async_to_sync(identifier.send)(outbound_text)
             except Exception as exc:
-                return render(
+                return _render_mitigation_panel(
                     request,
-                    "partials/ai-workspace-mitigation-panel.html",
-                    _mitigation_panel_context(
-                        person=person,
-                        plan=plan,
-                        notice_message=f"Send failed: {exc}",
-                        notice_level="danger",
-                        engage_preview=engage_preview,
-                        engage_form=engage_form,
-                        active_tab=active_tab,
-                    ),
+                    person,
+                    plan,
+                    notice_message=f"Send failed: {exc}",
+                    notice_level="danger",
+                    engage_preview=engage_preview,
+                    engage_form=engage_form,
+                    active_tab=active_tab,
                 )
             if ts is False or ts is None:
-                return render(
+                return _render_mitigation_panel(
                     request,
-                    "partials/ai-workspace-mitigation-panel.html",
-                    _mitigation_panel_context(
-                        person=person,
-                        plan=plan,
-                        notice_message="Send failed.",
-                        notice_level="danger",
-                        engage_preview=engage_preview,
-                        engage_form=engage_form,
-                        active_tab=active_tab,
-                    ),
+                    person,
+                    plan,
+                    notice_message="Send failed.",
+                    notice_level="danger",
+                    engage_preview=engage_preview,
+                    engage_form=engage_form,
+                    active_tab=active_tab,
                 )
 
             session, _ = ChatSession.objects.get_or_create(
@@ -5031,18 +4953,15 @@ class AIWorkspaceEngageShare(LoginRequiredMixin, View):
             notice = "Shared via engage."
             if force_send and not send_state["can_send"]:
                 notice = "Shared via engage with override."
-            response = render(
+            response = _render_mitigation_panel(
                 request,
-                "partials/ai-workspace-mitigation-panel.html",
-                _mitigation_panel_context(
-                    person=person,
-                    plan=plan,
-                    notice_message=notice,
-                    notice_level="success",
-                    engage_preview=engage_preview,
-                    engage_form=engage_form,
-                    active_tab=active_tab,
-                ),
+                person,
+                plan,
+                notice_message=notice,
+                notice_level="success",
+                engage_preview=engage_preview,
+                engage_form=engage_form,
+                active_tab=active_tab,
             )
             response["HX-Trigger"] = json.dumps(
                 {
@@ -5065,34 +4984,28 @@ class AIWorkspaceEngageShare(LoginRequiredMixin, View):
                 fallback_service=plan.conversation.platform_type,
             )
             if identifier is None:
-                return render(
+                return _render_mitigation_panel(
                     request,
-                    "partials/ai-workspace-mitigation-panel.html",
-                    _mitigation_panel_context(
-                        person=person,
-                        plan=plan,
-                        notice_message="No recipient identifier found.",
-                        notice_level="danger",
-                        engage_preview=engage_preview,
-                        engage_form=engage_form,
-                        active_tab=active_tab,
-                    ),
+                    person,
+                    plan,
+                    notice_message="No recipient identifier found.",
+                    notice_level="danger",
+                    engage_preview=engage_preview,
+                    engage_form=engage_form,
+                    active_tab=active_tab,
                 )
 
             manipulation = _get_queue_manipulation(request.user, person)
             if manipulation is None:
-                return render(
+                return _render_mitigation_panel(
                     request,
-                    "partials/ai-workspace-mitigation-panel.html",
-                    _mitigation_panel_context(
-                        person=person,
-                        plan=plan,
-                        notice_message="No enabled manipulation found for this recipient. Queue entry not created.",
-                        notice_level="warning",
-                        engage_preview=engage_preview,
-                        engage_form=engage_form,
-                        active_tab=active_tab,
-                    ),
+                    person,
+                    plan,
+                    notice_message="No enabled manipulation found for this recipient. Queue entry not created.",
+                    notice_level="warning",
+                    engage_preview=engage_preview,
+                    engage_form=engage_form,
+                    active_tab=active_tab,
                 )
 
             session, _ = ChatSession.objects.get_or_create(
@@ -5108,32 +5021,26 @@ class AIWorkspaceEngageShare(LoginRequiredMixin, View):
                 text=outbound_text,
                 custom_author="BOT",
             )
-            return render(
+            return _render_mitigation_panel(
                 request,
-                "partials/ai-workspace-mitigation-panel.html",
-                _mitigation_panel_context(
-                    person=person,
-                    plan=plan,
-                    notice_message="Engage text added to queue.",
-                    notice_level="success",
-                    engage_preview=engage_preview,
-                    engage_form=engage_form,
-                    active_tab=active_tab,
-                ),
-            )
-
-        return render(
-            request,
-            "partials/ai-workspace-mitigation-panel.html",
-            _mitigation_panel_context(
-                person=person,
-                plan=plan,
-                notice_message="Unknown engage action.",
-                notice_level="warning",
+                person,
+                plan,
+                notice_message="Engage text added to queue.",
+                notice_level="success",
                 engage_preview=engage_preview,
                 engage_form=engage_form,
                 active_tab=active_tab,
-            ),
+            )
+
+        return _render_mitigation_panel(
+            request,
+            person,
+            plan,
+            notice_message="Unknown engage action.",
+            notice_level="warning",
+            engage_preview=engage_preview,
+            engage_form=engage_form,
+            active_tab=active_tab,
         )
 
 
@@ -5144,8 +5051,7 @@ class AIWorkspaceAutoSettings(LoginRequiredMixin, View):
         if type not in self.allowed_types:
             return HttpResponseBadRequest("Invalid type specified")
 
-        person = get_object_or_404(Person, pk=person_id, user=request.user)
-        plan = get_object_or_404(PatternMitigationPlan, id=plan_id, user=request.user)
+        person, plan = _person_plan_or_404(request, person_id, plan_id)
         auto_settings = _get_or_create_auto_settings(request.user, plan.conversation)
 
         auto_settings.enabled = _is_truthy(request.POST.get("enabled"))
@@ -5197,17 +5103,14 @@ class AIWorkspaceAutoSettings(LoginRequiredMixin, View):
             notice_message = "Automation settings saved."
             notice_level = "success"
 
-        return render(
+        return _render_mitigation_panel(
             request,
-            "partials/ai-workspace-mitigation-panel.html",
-            _mitigation_panel_context(
-                person=person,
-                plan=plan,
-                notice_message=notice_message,
-                notice_level=notice_level,
-                active_tab="auto",
-                auto_settings=auto_settings,
-            ),
+            person,
+            plan,
+            notice_message=notice_message,
+            notice_level=notice_level,
+            active_tab="auto",
+            auto_settings=auto_settings,
         )
 
 
@@ -5218,24 +5121,20 @@ class AIWorkspaceUpdateFundamentals(LoginRequiredMixin, View):
         if type not in self.allowed_types:
             return HttpResponseBadRequest("Invalid type specified")
 
-        person = get_object_or_404(Person, pk=person_id, user=request.user)
-        plan = get_object_or_404(PatternMitigationPlan, id=plan_id, user=request.user)
+        person, plan = _person_plan_or_404(request, person_id, plan_id)
         fundamentals_text = request.POST.get("fundamentals_text") or ""
         active_tab = _sanitize_active_tab(
             request.POST.get("active_tab"), default="fundamentals"
         )
         plan.fundamental_items = _parse_fundamentals(fundamentals_text)
         plan.save(update_fields=["fundamental_items", "updated_at"])
-        return render(
+        return _render_mitigation_panel(
             request,
-            "partials/ai-workspace-mitigation-panel.html",
-            _mitigation_panel_context(
-                person=person,
-                plan=plan,
-                notice_message="Fundamentals saved.",
-                notice_level="success",
-                active_tab=active_tab,
-            ),
+            person,
+            plan,
+            notice_message="Fundamentals saved.",
+            notice_level="success",
+            active_tab=active_tab,
         )
 
 
@@ -5246,8 +5145,7 @@ class AIWorkspaceUpdatePlanMeta(LoginRequiredMixin, View):
         if type not in self.allowed_types:
             return HttpResponseBadRequest("Invalid type specified")
 
-        person = get_object_or_404(Person, pk=person_id, user=request.user)
-        plan = get_object_or_404(PatternMitigationPlan, id=plan_id, user=request.user)
+        person, plan = _person_plan_or_404(request, person_id, plan_id)
         active_tab = _sanitize_active_tab(
             request.POST.get("active_tab"), default="plan_board"
         )
@@ -5282,14 +5180,11 @@ class AIWorkspaceUpdatePlanMeta(LoginRequiredMixin, View):
         if len(update_fields) > 1:
             plan.save(update_fields=update_fields)
 
-        return render(
+        return _render_mitigation_panel(
             request,
-            "partials/ai-workspace-mitigation-panel.html",
-            _mitigation_panel_context(
-                person=person,
-                plan=plan,
-                notice_message="Plan metadata saved.",
-                notice_level="success",
-                active_tab=active_tab,
-            ),
+            person,
+            plan,
+            notice_message="Plan metadata saved.",
+            notice_level="success",
+            active_tab=active_tab,
         )
