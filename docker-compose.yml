@@ -336,7 +336,7 @@ services:
         source: /code/vrun
         target: /var/run
     healthcheck:
-      test: "redis-cli ping"
+      test: "CMD-SHELL redis-cli -s /var/run/gia-redis.sock ping"
       interval: 2s
       timeout: 2s
       retries: 15

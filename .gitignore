@@ -163,3 +163,4 @@ static/
 auth_debug.log
 genv
 oom
+node_modules/
