@@ -1,13 +1,30 @@
+QUADLET_MGR := ./scripts/quadlet/manage.sh
+
 run:
-	docker-compose --env-file=stack.env up -d
+	bash $(QUADLET_MGR) up
 
 build:
 	docker-compose --env-file=stack.env build
 
 stop:
-	docker-compose --env-file=stack.env down
+	bash $(QUADLET_MGR) down
 
 log:
+	bash $(QUADLET_MGR) logs
+
+status:
+	bash $(QUADLET_MGR) status
+
+quadlet-install:
+	bash $(QUADLET_MGR) install
+
+compose-run:
+	docker-compose --env-file=stack.env up -d
+
+compose-stop:
+	docker-compose --env-file=stack.env down
+
+compose-log:
 	docker-compose --env-file=stack.env logs -f --names
 
 test:
