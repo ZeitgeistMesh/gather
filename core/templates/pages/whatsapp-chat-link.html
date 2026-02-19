@@ -76,7 +76,7 @@
 
       {% if existing %}
         <article class="notification is-light" style="margin-top: 0.8rem;">
-          Current link: <strong>{{ existing.person.name }}</strong> ← <code>{{ existing.chat_identifier }}</code>
+          Current link: <strong>{{ existing.person.name|default:existing.chat_name|default:existing.chat_identifier }}</strong> ← <code>{{ existing.chat_identifier }}</code>
         </article>
       {% endif %}
     </div>

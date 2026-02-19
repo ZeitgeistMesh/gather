@@ -14,7 +14,7 @@
   </thead>
   {% for item in object_list %}
     <tr>
-      <td>{{ item.name|default:"WhatsApp Chat" }}</td>
+      <td>{% if item.is_group %}<span class="tag is-info is-light is-small mr-1"><i class="fa-solid fa-users"></i></span>{% endif %}{{ item.name|default:"WhatsApp Chat" }}</td>
       <td>
         <a
           class="has-text-grey button nowrap-child"

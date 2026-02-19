@@ -37,6 +37,8 @@
         <p class="is-size-6" style="margin-bottom: 0;">
           {% if person %}
             {{ person.name }}
+          {% elif group_name %}
+            {{ group_name }}
           {% else %}
             {{ identifier }}
           {% endif %}
