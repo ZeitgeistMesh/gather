@@ -166,3 +166,4 @@ oom
 node_modules/
 .podman/
 .beads/
+.sisyphus/

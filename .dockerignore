@@ -1,0 +1,9 @@
+.git
+.podman
+artifacts
+.container-home
+db.sqlite3
+docker/data
+signal-cli-config
+__pycache__
+*.pyc

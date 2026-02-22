@@ -4,7 +4,7 @@ run:
 	bash $(QUADLET_MGR) up
 
 build:
-	docker-compose --env-file=stack.env build
+	OPERATION=uwsgi podman build --build-arg OPERATION=uwsgi -t localhost/xf/gia:prod -f Dockerfile .
 
 stop:
 	bash $(QUADLET_MGR) down
