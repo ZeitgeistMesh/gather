@@ -2047,8 +2047,13 @@
 
     const appendBubble = function (msg) {
       const messageId = String(msg && msg.id ? msg.id : "").trim();
-      if (messageId && panelState.seenMessageIds.has(messageId)) {
-        return;
+      if (messageId) {
+        const existingRow = Array.from(thread.querySelectorAll(".compose-row")).find(function (row) {
+          return String((row.dataset && row.dataset.messageId) || "") === messageId;
+        });
+        if (existingRow) {
+          existingRow.remove();
+        }
       }
       const row = document.createElement("div");
       const outgoing = !!msg.outgoing;
@@ -2113,6 +2118,22 @@
         fallback.className = "compose-body compose-image-fallback is-hidden";
         fallback.textContent = "(no text)";
         bubble.appendChild(fallback);
+      }
+      if (Array.isArray(msg.reactions) && msg.reactions.length) {
+        const reactionsWrap = document.createElement("div");
+        reactionsWrap.className = "compose-reactions";
+        reactionsWrap.setAttribute("aria-label", "Message reactions");
+        msg.reactions.forEach(function (reaction) {
+          const chip = document.createElement("span");
+          chip.className = "compose-reaction-chip";
+          chip.textContent = String(reaction && reaction.emoji ? reaction.emoji : "");
+          chip.title =
+            String((reaction && reaction.actor) || "Unknown")
+            + " via "
+            + String((reaction && reaction.source_service) || "unknown").toUpperCase();
+          reactionsWrap.appendChild(chip);
+        });
+        bubble.appendChild(reactionsWrap);
       }
 
       const meta = document.createElement("p");
