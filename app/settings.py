@@ -130,7 +130,7 @@ WSGI_APPLICATION = "app.wsgi.application"
 DATABASES = {
     "default": {
         "ENGINE": "django.db.backends.sqlite3",
-        "NAME": "/conf/db.sqlite3",
+        "NAME": os.getenv("APP_DATABASE_PATH", "/conf/db.sqlite3"),
     }
 }
 
