@@ -16,7 +16,7 @@ from slixmpp.xmlstream import register_stanza_plugin
 from slixmpp.xmlstream.stanzabase import ET
 
 from core.clients import ClientBase, transport
-from core.messaging import ai, history, replies, utils
+from core.messaging import ai, history, replies, reply_sync, utils
 from core.models import (
     ChatSession,
     Manipulation,
@@ -1236,14 +1236,46 @@ class XMPPComponent(ComponentXMPP):
                 user=identifier.user,
             )
             self.log.debug("Storing outbound XMPP message in history")
+            reply_ref = reply_sync.extract_reply_ref(
+                "xmpp",
+                {
+                    "reply_source_message_id": parsed_reply_target,
+                    "reply_source_chat_id": str(sender_jid or ""),
+                },
+            )
+            reply_target = await reply_sync.resolve_reply_target(
+                identifier.user,
+                session,
+                reply_ref,
+            )
             local_message = await history.store_message(
                 session=session,
                 sender="XMPP",
                 text=body,
                 ts=int(now().timestamp() * 1000),
                 outgoing=True,
+                source_service="xmpp",
+                source_message_id=xmpp_message_id,
+                source_chat_id=str(sender_jid or ""),
+                reply_to=reply_target,
+                reply_source_service=str(reply_ref.get("reply_source_service") or ""),
+                reply_source_message_id=str(
+                    reply_ref.get("reply_source_message_id") or ""
+                ),
+                message_meta={},
             )
             self.log.debug("Stored outbound XMPP message in history")
+            await self.ur.message_received(
+                "xmpp",
+                identifier=identifier,
+                text=body,
+                ts=int(now().timestamp() * 1000),
+                payload={
+                    "sender_jid": sender_jid,
+                    "recipient_jid": recipient_jid,
+                },
+                local_message=local_message,
+            )
 
             manipulations = Manipulation.objects.filter(
                 group__people=identifier.person,

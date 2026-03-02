@@ -22,6 +22,7 @@ from two_factor.urls import urlpatterns as tf_urls
 
 from core.views import (
     ais,
+    automation,
     base,
     compose,
     groups,
@@ -59,6 +60,21 @@ urlpatterns = [
         "settings/system/",
         system.SystemSettings.as_view(),
         name="system_settings",
+    ),
+    path(
+        "settings/command-routing/",
+        automation.CommandRoutingSettings.as_view(),
+        name="command_routing",
+    ),
+    path(
+        "settings/business-plan/<str:doc_id>/",
+        automation.BusinessPlanEditor.as_view(),
+        name="business_plan_editor",
+    ),
+    path(
+        "settings/translation/preview/",
+        automation.TranslationPreview.as_view(),
+        name="translation_preview",
     ),
     path(
         "services/signal/",
@@ -204,6 +220,16 @@ urlpatterns = [
         "compose/history-sync/",
         compose.ComposeHistorySync.as_view(),
         name="compose_history_sync",
+    ),
+    path(
+        "compose/commands/bp/bind/",
+        compose.ComposeBindBP.as_view(),
+        name="compose_bind_bp",
+    ),
+    path(
+        "compose/commands/toggle/",
+        compose.ComposeToggleCommand.as_view(),
+        name="compose_toggle_command",
     ),
     path(
         "compose/media/blob/",
