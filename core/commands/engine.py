@@ -15,6 +15,22 @@ log = logs.get_logger("command_engine")
 _REGISTERED = False
 
 
+def _channel_variants(service: str, channel_identifier: str) -> list[str]:
+    value = str(channel_identifier or "").strip()
+    if not value:
+        return []
+    variants = [value]
+    svc = str(service or "").strip().lower()
+    if svc == "whatsapp":
+        bare = value.split("@", 1)[0].strip()
+        if bare and bare not in variants:
+            variants.append(bare)
+        group = f"{bare}@g.us" if bare else ""
+        if group and group not in variants:
+            variants.append(group)
+    return variants
+
+
 def ensure_handlers_registered():
     global _REGISTERED
     if _REGISTERED:
@@ -25,6 +41,9 @@ def ensure_handlers_registered():
 
 async def _eligible_profiles(ctx: CommandContext) -> list[CommandProfile]:
     def _load():
+        direct_variants = _channel_variants(ctx.service, ctx.channel_identifier)
+        if not direct_variants:
+            return []
         direct = list(
             CommandProfile.objects.filter(
                 user_id=ctx.user_id,
@@ -32,7 +51,7 @@ async def _eligible_profiles(ctx: CommandContext) -> list[CommandProfile]:
                 channel_bindings__enabled=True,
                 channel_bindings__direction="ingress",
                 channel_bindings__service=ctx.service,
-                channel_bindings__channel_identifier=ctx.channel_identifier,
+                channel_bindings__channel_identifier__in=direct_variants,
             ).distinct()
         )
         if direct:
@@ -49,7 +68,8 @@ async def _eligible_profiles(ctx: CommandContext) -> list[CommandProfile]:
         identifier = getattr(getattr(trigger, "session", None), "identifier", None)
         fallback_service = str(getattr(identifier, "service", "") or "").strip().lower()
         fallback_identifier = str(getattr(identifier, "identifier", "") or "").strip()
-        if not fallback_service or not fallback_identifier:
+        fallback_variants = _channel_variants(fallback_service, fallback_identifier)
+        if not fallback_service or not fallback_variants:
             return []
         return list(
             CommandProfile.objects.filter(
@@ -58,7 +78,7 @@ async def _eligible_profiles(ctx: CommandContext) -> list[CommandProfile]:
                 channel_bindings__enabled=True,
                 channel_bindings__direction="ingress",
                 channel_bindings__service=fallback_service,
-                channel_bindings__channel_identifier=fallback_identifier,
+                channel_bindings__channel_identifier__in=fallback_variants,
             ).distinct()
         )
 
