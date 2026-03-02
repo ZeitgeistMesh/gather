@@ -37,6 +37,7 @@ from core.views import (
     queues,
     sessions,
     signal,
+    tasks,
     system,
     whatsapp,
     workspace,
@@ -265,6 +266,41 @@ urlpatterns = [
         "compose/contacts/create-all/",
         compose.ComposeContactCreateAll.as_view(),
         name="compose_contact_create_all",
+    ),
+    path(
+        "compose/answer-suggestion/send/",
+        tasks.AnswerSuggestionSend.as_view(),
+        name="compose_answer_suggestion_send",
+    ),
+    path(
+        "tasks/",
+        tasks.TasksHub.as_view(),
+        name="tasks_hub",
+    ),
+    path(
+        "tasks/projects/<str:project_id>/",
+        tasks.TaskProjectDetail.as_view(),
+        name="tasks_project",
+    ),
+    path(
+        "tasks/epics/<str:epic_id>/",
+        tasks.TaskEpicDetail.as_view(),
+        name="tasks_epic",
+    ),
+    path(
+        "tasks/groups/<str:service>/<path:identifier>/",
+        tasks.TaskGroupDetail.as_view(),
+        name="tasks_group",
+    ),
+    path(
+        "tasks/task/<str:task_id>/",
+        tasks.TaskDetail.as_view(),
+        name="tasks_task",
+    ),
+    path(
+        "settings/tasks/",
+        tasks.TaskSettings.as_view(),
+        name="tasks_settings",
     ),
     # AIs
     path(

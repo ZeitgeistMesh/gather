@@ -2427,7 +2427,19 @@ def _panel_context(
         "compose_quick_insights_url": reverse("compose_quick_insights"),
         "compose_history_sync_url": reverse("compose_history_sync"),
         "compose_toggle_command_url": reverse("compose_toggle_command"),
+        "compose_answer_suggestion_send_url": reverse("compose_answer_suggestion_send"),
         "compose_ws_url": ws_url,
+        "tasks_hub_url": reverse("tasks_hub"),
+        "tasks_group_url": reverse(
+            "tasks_group",
+            kwargs={
+                "service": base["service"],
+                "identifier": base["identifier"] or "_",
+            },
+        ),
+        "tasks_settings_scoped_url": (
+            f"{reverse('tasks_settings')}?{urlencode({'service': base['service'], 'identifier': base['identifier'] or ''})}"
+        ),
         "ai_workspace_url": (
             f"{reverse('ai_workspace')}?person={base['person'].id}"
             if base["person"]
