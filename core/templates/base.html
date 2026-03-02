@@ -390,10 +390,16 @@
                   Notifications
                 </a>
                 <a class="navbar-item" href="{% url 'ais' type='page' %}">
-                  AI
+                  Models
                 </a>
                 <a class="navbar-item" href="{% url 'command_routing' %}">
                   Command Routing
+                </a>
+                <a class="navbar-item" href="{% url 'translation_settings' %}">
+                  Translation
+                </a>
+                <a class="navbar-item" href="{% url 'ai_execution_log' %}">
+                  AI Execution Log
                 </a>
                 {% if user.is_superuser %}
                   <a class="navbar-item" href="{% url 'system_settings' %}">

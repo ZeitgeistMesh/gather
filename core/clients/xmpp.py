@@ -1313,7 +1313,11 @@ class XMPPComponent(ComponentXMPP):
                 chat_history,
             )
             self.log.debug("Running XMPP context prompt")
-            result = await ai.run_prompt(prompt, manip.ai)
+            result = await ai.run_prompt(
+                prompt,
+                manip.ai,
+                operation="xmpp_mutate",
+            )
             self.log.debug("Generated mutated response for XMPP message")
             await history.store_own_message(
                 session=session,

@@ -299,7 +299,12 @@ class BPCommandHandler(CommandHandler):
                 },
             ]
             try:
-                summary = str(await ai_runner.run_prompt(prompt, ai_obj) or "").strip()
+                summary = str(
+                    await ai_runner.run_prompt(
+                        prompt, ai_obj, operation="command_bp_extract"
+                    )
+                    or ""
+                ).strip()
                 if not summary:
                     raise RuntimeError("empty_ai_response")
             except Exception as exc:

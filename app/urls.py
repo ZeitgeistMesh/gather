@@ -67,6 +67,16 @@ urlpatterns = [
         name="command_routing",
     ),
     path(
+        "settings/ai-execution/",
+        automation.AIExecutionLogSettings.as_view(),
+        name="ai_execution_log",
+    ),
+    path(
+        "settings/translation/",
+        automation.TranslationSettings.as_view(),
+        name="translation_settings",
+    ),
+    path(
         "settings/business-plan/<str:doc_id>/",
         automation.BusinessPlanEditor.as_view(),
         name="business_plan_editor",

@@ -1,11 +1,13 @@
 {% include 'mixins/partials/notify.html' %}
 <div
   id="{{ osint_table_id }}"
-  class="osint-table-shell"
-  hx-get="{{ osint_refresh_url }}"
-  hx-target="#{{ osint_table_id }}"
-  hx-swap="outerHTML"
-  {% if osint_event_name %}hx-trigger="{{ osint_event_name }} from:body"{% endif %}>
+  class="osint-table-shell {% if osint_shell_borderless %}osint-table-shell--borderless{% endif %}"
+  {% if osint_event_name %}
+    hx-get="{{ osint_refresh_url }}"
+    hx-target="#{{ osint_table_id }}"
+    hx-swap="outerHTML"
+    hx-trigger="{{ osint_event_name }} from:body"
+  {% endif %}>
 
   {% if osint_show_search %}
     <form
@@ -53,9 +55,15 @@
 
   <div class="osint-results-meta">
     <div class="osint-results-meta-left">
-      <div class="dropdown is-hoverable" id="{{ osint_table_id }}-columns-dropdown">
+      <div class="dropdown" id="{{ osint_table_id }}-columns-dropdown" hx-disable>
         <div class="dropdown-trigger">
-          <button class="button is-small is-light" aria-haspopup="true" aria-controls="{{ osint_table_id }}-columns-menu">
+          <button
+            class="button is-small is-light"
+            type="button"
+            data-role="columns-toggle-trigger"
+            aria-haspopup="true"
+            aria-expanded="false"
+            aria-controls="{{ osint_table_id }}-columns-menu">
             <span>Show/Hide Fields</span>
             <span class="icon is-small"><i class="fa-solid fa-angle-down"></i></span>
           </button>
@@ -63,15 +71,15 @@
         <div class="dropdown-menu" id="{{ osint_table_id }}-columns-menu" role="menu">
           <div class="dropdown-content">
             {% for column in osint_columns %}
-              <a
+              <button
+                type="button"
                 class="dropdown-item osint-col-toggle"
                 data-col-index="{{ forloop.counter0 }}"
-                href="#"
-                onclick="return false;">
+                aria-pressed="false">
                 <span class="icon is-small"><i class="fa-solid fa-check"></i></span>
                 <span>{{ column.label }}</span>
                 <span class="is-size-7 has-text-grey ml-2">({{ column.field_name }})</span>
-              </a>
+              </button>
             {% endfor %}
           </div>
         </div>
@@ -126,11 +134,33 @@
                 {% if cell.kind == "id_copy" %}
                   <a
                     class="button is-small has-text-grey"
+                    title="Copy value"
                     onclick="window.prompt('Copy to clipboard: Ctrl+C, Enter', '{{ cell.value }}');">
                     <span class="icon">
                       <i class="fa-solid fa-copy"></i>
                     </span>
-                    <span>{{ cell.value }}</span>
+                  </a>
+                {% elif cell.kind == "chat_ref" %}
+                  {% if cell.value.copy %}
+                    <a
+                      class="button is-small has-text-grey"
+                      title="Copy chat id"
+                      onclick="window.prompt('Copy to clipboard: Ctrl+C, Enter', '{{ cell.value.copy }}');">
+                      <span class="icon">
+                        <i class="fa-solid fa-copy"></i>
+                      </span>
+                    </a>
+                  {% else %}
+                    <span class="has-text-grey">-</span>
+                  {% endif %}
+                {% elif cell.value.copy %}
+                  <a
+                    class="button is-small has-text-grey"
+                    title="Copy value"
+                    onclick="window.prompt('Copy to clipboard: Ctrl+C, Enter', '{{ cell.value.copy }}');">
+                    <span class="icon">
+                      <i class="fa-solid fa-copy"></i>
+                    </span>
                   </a>
                 {% elif cell.kind == "bool" %}
                   {% if cell.value %}
@@ -281,6 +311,22 @@
     #{{ osint_table_id }} .osint-col-toggle.is-hidden-col .icon {
       color: #b5b5b5;
     }
+    #{{ osint_table_id }} .osint-col-toggle {
+      width: 100%;
+      text-align: left;
+      border: 0;
+      background: transparent;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 0.35rem;
+    }
+    #{{ osint_table_id }}.osint-table-shell--borderless {
+      border: 0;
+      border-radius: 0;
+      padding: 0;
+      background: transparent;
+    }
   </style>
 
   <script>
@@ -292,6 +338,13 @@
       if (!shell) {
         return;
       }
+      const dropdown = document.getElementById(tableId + "-columns-dropdown");
+      const trigger = dropdown
+        ? dropdown.querySelector("[data-role='columns-toggle-trigger']")
+        : null;
+      const dropdownMenu = dropdown
+        ? dropdown.querySelector(".dropdown-menu")
+        : null;
       const storageKey = [
         "gia_osint_hidden_cols_v2",
         tableId,
@@ -319,6 +372,7 @@
           const idx = String(toggle.getAttribute("data-col-index") || "");
           const isHidden = hiddenSet.has(idx);
           toggle.classList.toggle("is-hidden-col", isHidden);
+          toggle.setAttribute("aria-pressed", isHidden ? "true" : "false");
           const icon = toggle.querySelector("i");
           if (icon) {
             icon.className = isHidden ? "fa-solid fa-xmark" : "fa-solid fa-check";
@@ -335,7 +389,9 @@
       };
 
       shell.querySelectorAll(".osint-col-toggle").forEach(function (toggle) {
-        toggle.addEventListener("click", function () {
+        toggle.addEventListener("click", function (event) {
+          event.preventDefault();
+          event.stopPropagation();
           const idx = String(toggle.getAttribute("data-col-index") || "");
           if (!idx) {
             return;
@@ -347,7 +403,49 @@
           }
           persist();
           applyVisibility();
+          if (dropdown) {
+            dropdown.classList.remove("is-active");
+          }
+          if (trigger) {
+            trigger.setAttribute("aria-expanded", "false");
+          }
         });
+      });
+
+      if (trigger && dropdown) {
+        trigger.addEventListener("click", function (event) {
+          event.preventDefault();
+          event.stopPropagation();
+          const nextActive = !dropdown.classList.contains("is-active");
+          dropdown.classList.toggle("is-active", nextActive);
+          trigger.setAttribute("aria-expanded", nextActive ? "true" : "false");
+        });
+      }
+      if (dropdownMenu) {
+        dropdownMenu.addEventListener("click", function (event) {
+          event.stopPropagation();
+        });
+      }
+      document.addEventListener("click", function (event) {
+        if (!dropdown) {
+          return;
+        }
+        if (dropdown.contains(event.target)) {
+          return;
+        }
+        dropdown.classList.remove("is-active");
+        if (trigger) {
+          trigger.setAttribute("aria-expanded", "false");
+        }
+      });
+      document.addEventListener("keydown", function (event) {
+        if (event.key !== "Escape" || !dropdown) {
+          return;
+        }
+        dropdown.classList.remove("is-active");
+        if (trigger) {
+          trigger.setAttribute("aria-expanded", "false");
+        }
       });
 
       applyVisibility();
