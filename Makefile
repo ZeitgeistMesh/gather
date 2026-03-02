@@ -28,7 +28,11 @@ compose-log:
 	docker-compose --env-file=stack.env logs -f --names
 
 test:
-	docker-compose --env-file=stack.env run --rm app sh -c ". /venv/bin/activate && python manage.py test $(MODULES) -v 2"
+	@if command -v docker-compose >/dev/null 2>&1; then \
+		docker-compose --env-file=stack.env run --rm app sh -c ". /venv/bin/activate && python manage.py test $(MODULES) -v 2"; \
+	else \
+		podman exec gia sh -lc "cd /code && . /venv/bin/activate && python manage.py test $(MODULES) -v 2"; \
+	fi
 
 migrate:
 	docker-compose --env-file=stack.env run --rm app sh -c ". /venv/bin/activate && python manage.py migrate"

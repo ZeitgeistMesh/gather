@@ -2045,6 +2045,7 @@ class ChatTaskSource(models.Model):
         related_name="chat_sources",
     )
     enabled = models.BooleanField(default=True)
+    settings = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
