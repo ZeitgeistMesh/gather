@@ -15,7 +15,7 @@
     <article class="box">
       <div class="is-flex is-justify-content-space-between is-align-items-center" style="gap: 0.5rem; margin-bottom: 0.6rem;">
         <h2 class="title is-6" style="margin: 0;">Epics</h2>
-        <span class="tag is-light">{{ epics|length }}</span>
+        <span class="tag task-ui-badge">{{ epics|length }}</span>
       </div>
       <form method="post" style="margin-bottom: 0.75rem;">
         {% csrf_token %}
@@ -35,7 +35,7 @@
           {% for epic in epics %}
             <tr>
               <td><a href="{% url 'tasks_epic' epic_id=epic.id %}">{{ epic.name }}</a></td>
-              <td><span class="tag is-light">{{ epic.task_count }}</span></td>
+              <td><span class="tag task-ui-badge">{{ epic.task_count }}</span></td>
               <td class="has-text-right">
                 <form method="post">
                   {% csrf_token %}
