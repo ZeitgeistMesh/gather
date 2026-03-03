@@ -335,6 +335,7 @@
               <input type="hidden" name="provider" value="codex_cli">
               <label class="checkbox"><input type="checkbox" name="enabled" value="1" {% if codex_provider_config and codex_provider_config.enabled %}checked{% endif %}> Enable Codex CLI provider</label>
               <p class="help">Codex task-sync runs in a dedicated worker (<code>python manage.py codex_worker</code>).</p>
+              <p class="help">This provider syncs task updates to Codex; it does not mirror whole chat threads in this phase.</p>
               <div class="field" style="margin-top:0.5rem;">
                 <label class="label is-size-7">Command</label>
                 <input class="input is-small" name="command" value="{{ codex_provider_settings.command }}" placeholder="codex">
@@ -361,40 +362,69 @@
         <div class="column is-12">
           <section class="tasks-panel">
             <h3 class="title is-7">External Chat Links</h3>
-            <p class="help">Map a contact to an external Codex chat/session ID for task-sync metadata.</p>
+            <p class="help">Map a GIA contact identifier to one Codex conversation/session so task-sync updates are routed to the correct Codex thread.</p>
+            {% if external_link_scoped %}
+              <article class="message is-info is-light tasks-link-scope-note">
+                <div class="message-body">
+                  Scoped to <strong>{{ external_link_scope_label }}</strong>. Only matching identifiers are available below.
+                </div>
+              </article>
+            {% endif %}
             <form method="post" class="block">
               {% csrf_token %}
               <input type="hidden" name="action" value="external_chat_link_upsert">
-              <div class="columns tasks-settings-inline-columns">
-                <div class="column is-2">
-                  <label class="label is-size-7">Provider</label>
-                  <div class="select is-small is-fullwidth">
-                    <select name="provider">
-                      <option value="codex_cli" selected>codex_cli</option>
-                    </select>
+              <input type="hidden" name="prefill_service" value="{{ prefill_service }}">
+              <input type="hidden" name="prefill_identifier" value="{{ prefill_identifier }}">
+              <div class="columns is-multiline is-variable is-2 tasks-external-link-columns">
+                <div class="column is-12-mobile is-4-tablet is-2-desktop">
+                  <div class="field">
+                    <label class="label is-size-7">Provider</label>
+                    <div class="control">
+                      <div class="select is-small is-fullwidth">
+                        <select name="provider">
+                          <option value="codex_cli" selected>codex_cli</option>
+                        </select>
+                      </div>
+                    </div>
                   </div>
                 </div>
-                <div class="column is-5">
-                  <label class="label is-size-7">Contact Identifier</label>
-                  <div class="select is-small is-fullwidth">
-                    <select name="person_identifier_id">
-                      <option value="">Unlinked</option>
-                      {% for row in person_identifiers %}
-                        <option value="{{ row.id }}">{{ row.person.name }} · {{ row.service }} · {{ row.identifier }}</option>
-                      {% endfor %}
-                    </select>
+                <div class="column is-12-mobile is-8-tablet is-5-desktop">
+                  <div class="field">
+                    <label class="label is-size-7">Contact Identifier</label>
+                    <div class="control">
+                      <div class="select is-small is-fullwidth">
+                        <select name="person_identifier_id">
+                          <option value="">Unlinked</option>
+                          {% for row in external_link_person_identifiers %}
+                            <option value="{{ row.id }}">{{ row.person.name }} · {{ row.service }} · {{ row.identifier }}</option>
+                          {% endfor %}
+                        </select>
+                      </div>
+                    </div>
+                    <p class="help">Choose which contact/group in GIA this Codex chat mapping belongs to.</p>
                   </div>
                 </div>
-                <div class="column is-3">
-                  <label class="label is-size-7">External Chat ID</label>
-                  <input class="input is-small" name="external_chat_id" placeholder="codex-chat-...">
+                <div class="column is-12-mobile is-8-tablet is-3-desktop">
+                  <div class="field">
+                    <label class="label is-size-7">External Chat ID</label>
+                    <div class="control">
+                      <input class="input is-small" name="external_chat_id" placeholder="codex-chat-...">
+                    </div>
+                    <p class="help">Use the Codex conversation/session ID (the stable ID Codex worker should target for task updates).</p>
+                  </div>
                 </div>
-                <div class="column is-2">
-                  <label class="label is-size-7">Enabled</label>
-                  <label class="checkbox"><input type="checkbox" name="enabled" value="1" checked> Active</label>
+                <div class="column is-6-mobile is-4-tablet is-2-desktop">
+                  <div class="field">
+                    <label class="label is-size-7">Enabled</label>
+                    <label class="checkbox"><input type="checkbox" name="enabled" value="1" checked> Active</label>
+                  </div>
                 </div>
               </div>
-              <button class="button is-small is-link is-light" type="submit">Save Link</button>
+              <div class="field">
+                <div class="control">
+                  <button class="button is-small is-link is-light" type="submit">Save Link</button>
+                </div>
+              </div>
             </form>
             <table class="table is-fullwidth is-striped is-size-7">
               <thead><tr><th>Provider</th><th>Person</th><th>Identifier</th><th>External Chat</th><th>Enabled</th><th></th></tr></thead>
@@ -451,6 +481,12 @@
   }
   .tasks-settings-page .tasks-settings-list {
     margin-top: 0.75rem;
+  }
+  .tasks-settings-page .tasks-link-scope-note {
+    margin-bottom: 0.75rem;
+  }
+  .tasks-settings-page .tasks-external-link-columns .field {
+    margin-bottom: 0.5rem;
   }
   .tasks-settings-page .prefix-chip {
     margin-right: 0.25rem;

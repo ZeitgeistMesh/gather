@@ -10,6 +10,7 @@ from core.models import (
     ChatSession,
     ChatTaskSource,
     DerivedTask,
+    ExternalChatLink,
     Message,
     Person,
     PersonIdentifier,
@@ -202,4 +203,68 @@ class TaskSettingsViewActionsTests(TestCase):
         self.assertEqual(200, response.status_code)
         self.assertFalse(
             ChatTaskSource.objects.filter(id=self.source.id, user=self.user).exists()
+        )
+
+
+class TaskSettingsExternalChatLinkScopeTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user("task-link-user", "task-link@example.com", "x")
+        self.client.force_login(self.user)
+        self.group_person = Person.objects.create(user=self.user, name="Scoped Group")
+        self.group_identifier = PersonIdentifier.objects.create(
+            user=self.user,
+            person=self.group_person,
+            service="whatsapp",
+            identifier="120363402761690215@g.us",
+        )
+        self.group_identifier_bare = PersonIdentifier.objects.create(
+            user=self.user,
+            person=self.group_person,
+            service="whatsapp",
+            identifier="120363402761690215",
+        )
+        self.other_person = Person.objects.create(user=self.user, name="Other Group")
+        self.other_identifier = PersonIdentifier.objects.create(
+            user=self.user,
+            person=self.other_person,
+            service="whatsapp",
+            identifier="120399999999999999@g.us",
+        )
+
+    def test_scoped_settings_limits_contact_identifier_options(self):
+        response = self.client.get(
+            reverse("tasks_settings"),
+            {
+                "service": "whatsapp",
+                "identifier": "120363402761690215@g.us",
+            },
+        )
+        self.assertEqual(200, response.status_code)
+        options = list(response.context["external_link_person_identifiers"])
+        self.assertTrue(any(row.id == self.group_identifier.id for row in options))
+        self.assertTrue(any(row.id == self.group_identifier_bare.id for row in options))
+        self.assertFalse(any(row.id == self.other_identifier.id for row in options))
+        self.assertTrue(bool(response.context["external_link_scoped"]))
+
+    def test_scoped_upsert_rejects_out_of_scope_identifier(self):
+        response = self.client.post(
+            reverse("tasks_settings"),
+            {
+                "action": "external_chat_link_upsert",
+                "provider": "codex_cli",
+                "person_identifier_id": str(self.other_identifier.id),
+                "external_chat_id": "codex-chat-abc",
+                "enabled": "1",
+                "prefill_service": "whatsapp",
+                "prefill_identifier": "120363402761690215@g.us",
+            },
+            follow=True,
+        )
+        self.assertEqual(200, response.status_code)
+        self.assertFalse(
+            ExternalChatLink.objects.filter(
+                user=self.user,
+                provider="codex_cli",
+                external_chat_id="codex-chat-abc",
+            ).exists()
         )

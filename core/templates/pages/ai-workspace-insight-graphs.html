@@ -14,7 +14,7 @@
     <div class="column is-12">
       <h1 class="title is-4" style="margin-bottom: 0.35rem;">Insight Graphs: {{ person.name }}</h1>
       <p class="is-size-7 has-text-grey">
-        Historical metrics for workspace {{ workspace_conversation.id }}
+        Historical metrics for workspace {{ workspace_conversation.id }}. Points come from deterministic message-history snapshots (not only mitigation runs).
       </p>
       {% include "partials/ai-insight-nav.html" with active_tab="graphs" %}
     </div>
