@@ -2,7 +2,7 @@
 {% block content %}
 <section class="section"><div class="container">
   <h1 class="title is-4">Group Tasks: {{ channel_display_name }}</h1>
-  <p class="subtitle is-6">{{ service_label }} · {{ identifier }}</p>
+  <p class="subtitle is-6">{{ service_label }}</p>
   <article class="box">
     <h2 class="title is-6">Create Or Map Project</h2>
     <form method="post" style="margin-bottom: 0.7rem;">
@@ -68,10 +68,7 @@
               <td>{{ row.project.name }}</td>
               <td>{% if row.epic %}{{ row.epic.name }}{% else %}-{% endif %}</td>
               <td>
-                <div><code>{{ row.service }} · {{ row.channel_identifier }}</code></div>
-                {% if channel_display_name %}
-                  <p class="is-size-7 has-text-dark" style="margin-top:0.2rem;">{{ channel_display_name }}</p>
-                {% endif %}
+                <div>{{ row.display_service_label }} · {{ row.display_channel_name }}</div>
               </td>
               <td>{{ row.enabled }}</td>
               <td><a class="button is-small is-light" href="{% url 'tasks_project' project_id=row.project_id %}">Open Project</a></td>
