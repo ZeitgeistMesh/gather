@@ -1,10 +1,15 @@
 QUADLET_MGR := ./scripts/quadlet/manage.sh
+MODULES ?= core.tests
 
 run:
 	bash $(QUADLET_MGR) up
 
 build:
-	OPERATION=uwsgi podman build --build-arg OPERATION=uwsgi -t localhost/xf/gia:prod -f Dockerfile .
+	@if command -v docker-compose >/dev/null 2>&1; then \
+		docker-compose --env-file=stack.env build app; \
+	else \
+		OPERATION=uwsgi podman build --build-arg OPERATION=uwsgi -t localhost/xf/gia:prod -f Dockerfile .; \
+	fi
 
 stop:
 	bash $(QUADLET_MGR) down
@@ -31,17 +36,58 @@ test:
 	@if command -v docker-compose >/dev/null 2>&1; then \
 		docker-compose --env-file=stack.env run --rm app sh -c ". /venv/bin/activate && python manage.py test $(MODULES) -v 2"; \
 	else \
-		podman exec gia sh -lc "cd /code && . /venv/bin/activate && python manage.py test $(MODULES) -v 2"; \
+		if podman ps --format '{{.Names}}' | grep -qx gia; then \
+			podman exec gia sh -lc "cd /code && . /venv/bin/activate && python manage.py test $(MODULES) -v 2"; \
+		else \
+			echo "Container 'gia' is not running. Start the stack first with 'make run' (or mrl)." >&2; \
+			exit 125; \
+		fi; \
 	fi
 
 migrate:
-	docker-compose --env-file=stack.env run --rm app sh -c ". /venv/bin/activate && python manage.py migrate"
+	@if command -v docker-compose >/dev/null 2>&1; then \
+		docker-compose --env-file=stack.env run --rm app sh -c ". /venv/bin/activate && python manage.py migrate"; \
+	else \
+		if podman ps --format '{{.Names}}' | grep -qx gia; then \
+			podman exec gia sh -lc "cd /code && . /venv/bin/activate && python manage.py migrate"; \
+		else \
+			echo "Container 'gia' is not running. Start the stack first with 'make run' (or mrl)." >&2; \
+			exit 125; \
+		fi; \
+	fi
 
 makemigrations:
-	docker-compose --env-file=stack.env run --rm app sh -c ". /venv/bin/activate && python manage.py makemigrations"
+	@if command -v docker-compose >/dev/null 2>&1; then \
+		docker-compose --env-file=stack.env run --rm app sh -c ". /venv/bin/activate && python manage.py makemigrations"; \
+	else \
+		if podman ps --format '{{.Names}}' | grep -qx gia; then \
+			podman exec gia sh -lc "cd /code && . /venv/bin/activate && python manage.py makemigrations"; \
+		else \
+			echo "Container 'gia' is not running. Start the stack first with 'make run' (or mrl)." >&2; \
+			exit 125; \
+		fi; \
+	fi
 
 auth:
-	docker-compose --env-file=stack.env run --rm app sh -c ". /venv/bin/activate && python manage.py createsuperuser"
+	@if command -v docker-compose >/dev/null 2>&1; then \
+		docker-compose --env-file=stack.env run --rm app sh -c ". /venv/bin/activate && python manage.py createsuperuser"; \
+	else \
+		if podman ps --format '{{.Names}}' | grep -qx gia; then \
+			podman exec gia sh -lc "cd /code && . /venv/bin/activate && python manage.py createsuperuser"; \
+		else \
+			echo "Container 'gia' is not running. Start the stack first with 'make run' (or mrl)." >&2; \
+			exit 125; \
+		fi; \
+	fi
 
 token:
-	docker-compose --env-file=stack.env run --rm app sh -c ". /venv/bin/activate && python manage.py addstatictoken m"
+	@if command -v docker-compose >/dev/null 2>&1; then \
+		docker-compose --env-file=stack.env run --rm app sh -c ". /venv/bin/activate && python manage.py addstatictoken m"; \
+	else \
+		if podman ps --format '{{.Names}}' | grep -qx gia; then \
+			podman exec gia sh -lc "cd /code && . /venv/bin/activate && python manage.py addstatictoken m"; \
+		else \
+			echo "Container 'gia' is not running. Start the stack first with 'make run' (or mrl)." >&2; \
+			exit 125; \
+		fi; \
+	fi

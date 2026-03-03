@@ -16,6 +16,7 @@ from core.models import (
     TaskProject,
     User,
     Message,
+    Chat,
 )
 from core.tasks.engine import process_inbound_task_intelligence
 
@@ -135,4 +136,64 @@ class TaskEngineTests(TestCase):
         self.assertEqual("completed", task.status_snapshot)
         self.assertTrue(
             DerivedTaskEvent.objects.filter(task=task, event_type="completion_marked").exists()
+        )
+
+    def test_matches_whatsapp_private_channel_variants(self):
+        ChatTaskSource.objects.create(
+            user=self.user,
+            service="whatsapp",
+            channel_identifier="447700900123@s.whatsapp.net",
+            project=self.project,
+            enabled=True,
+        )
+        m = Message.objects.create(
+            user=self.user,
+            session=self.session,
+            sender_uuid="peer",
+            text="task: update private chat mapping",
+            ts=1200,
+            source_service="whatsapp",
+            source_chat_id="447700900123",
+        )
+        async_to_sync(process_inbound_task_intelligence)(m)
+        self.assertTrue(
+            DerivedTask.objects.filter(origin_message=m).exists(),
+            "Expected private WhatsApp bare identifier to match @s.whatsapp.net mapping.",
+        )
+
+    def test_matches_signal_uuid_to_number_companion_mapping(self):
+        signal_person = Person.objects.create(user=self.user, name="Signal Task Person")
+        signal_identifier = PersonIdentifier.objects.create(
+            user=self.user,
+            person=signal_person,
+            service="signal",
+            identifier="+447700900555",
+        )
+        signal_session = ChatSession.objects.create(user=self.user, identifier=signal_identifier)
+        ChatTaskSource.objects.create(
+            user=self.user,
+            service="signal",
+            channel_identifier="+447700900555",
+            project=self.project,
+            enabled=True,
+        )
+        Chat.objects.create(
+            source_uuid="54cb8dbe-4c5f-4ef9-9f3d-4a9b37fd15d9",
+            source_number="+447700900555",
+            source_name="Signal Peer",
+            account="+447700900000",
+        )
+        m = Message.objects.create(
+            user=self.user,
+            session=signal_session,
+            sender_uuid="peer",
+            text="task: check signal private mapping",
+            ts=1300,
+            source_service="signal",
+            source_chat_id="54cb8dbe-4c5f-4ef9-9f3d-4a9b37fd15d9",
+        )
+        async_to_sync(process_inbound_task_intelligence)(m)
+        self.assertTrue(
+            DerivedTask.objects.filter(origin_message=m).exists(),
+            "Expected Signal UUID source chat to match source mapping by companion number.",
         )

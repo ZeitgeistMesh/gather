@@ -148,6 +148,11 @@ urlpatterns = [
         name="signal_account_add",
     ),
     path(
+        "services/signal/<str:type>/unlink/<path:account>/",
+        signal.SignalAccountUnlink.as_view(),
+        name="signal_account_unlink",
+    ),
+    path(
         "services/whatsapp/<str:type>/add/",
         whatsapp.WhatsAppAccountAdd.as_view(),
         name="whatsapp_account_add",

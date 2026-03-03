@@ -81,20 +81,33 @@
           <span>Commands</span>
         </button>
         <div class="compose-command-menu-panel is-hidden">
+          <p class="is-size-7 has-text-grey" style="margin-bottom: 0.45rem;">
+            This chat currently has {{ bp_binding_summary.ingress_count }} ingress and {{ bp_binding_summary.egress_count }} egress bindings for bp.
+          </p>
           {% for option in command_options %}
             <label class="compose-command-option">
               <input
                 type="checkbox"
                 class="compose-command-toggle"
-                data-command-slug="{{ option.slug }}"
+                data-command-slug="{{ option.toggle_slug|default:option.slug }}"
+                data-command-row-slug="{{ option.slug }}"
                 {% if option.enabled_here %}checked{% endif %}>
               <span class="compose-command-option-title">{{ option.name }}</span>
+              {% if option.mode_label %}
+                <span class="tag is-light is-info is-rounded compose-command-option-badge">{{ option.mode_label }}</span>
+              {% endif %}
+              {% if option.enabled_label %}
+                <span class="tag is-light is-rounded compose-command-option-badge">{{ option.enabled_label }}</span>
+              {% endif %}
               {% if option.trigger_token %}
                 <span class="compose-command-option-token">{{ option.trigger_token }}</span>
               {% endif %}
             </label>
           {% endfor %}
-          <a class="compose-command-settings-link" href="{% url 'command_routing' %}">Open command routing</a>
+          <p class="help" style="margin-top: 0.5rem;">
+            Enabling a command in this menu enables ingress and egress for this chat identifier.
+          </p>
+          <a class="compose-command-settings-link" href="{% if command_routing_scoped_url %}{{ command_routing_scoped_url }}{% else %}{% url 'command_routing' %}{% endif %}">Open command routing</a>
         </div>
       </div>
       <button type="button" class="button is-light is-rounded compose-export-toggle" aria-expanded="false">
@@ -152,6 +165,14 @@
       {% endif %}
     </div>
   </div>
+
+  {% if signal_ingest_warning %}
+    <article class="message is-warning is-light" style="margin-top: 0.75rem; margin-bottom: 0.75rem;">
+      <div class="message-body is-size-7">
+        {{ signal_ingest_warning }}
+      </div>
+    </article>
+  {% endif %}
 
   <div id="{{ panel_id }}-status" class="compose-status">
     {% include "partials/compose-send-status.html" %}
@@ -902,6 +923,12 @@
     color: #64748b;
     font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     font-size: 0.68rem;
+  }
+  #{{ panel_id }} .compose-command-option-badge {
+    font-size: 0.62rem;
+    padding: 0 0.42rem;
+    height: 1.15rem;
+    line-height: 1.15rem;
   }
   #{{ panel_id }} .compose-command-settings-link {
     margin-top: 0.2rem;
@@ -2154,6 +2181,13 @@
               return;
             }
             const shouldEnable = !!checkbox.checked;
+            if (shouldEnable) {
+              const confirmText = "Enable this command for this chat and route output to configured egress channels?";
+              if (!window.confirm(confirmText)) {
+                checkbox.checked = false;
+                return;
+              }
+            }
             checkbox.disabled = true;
             try {
               const params = queryParams({
@@ -2173,6 +2207,9 @@
                 String(result.message || (slug + (shouldEnable ? " enabled." : " disabled."))),
                 "success"
               );
+              menu.querySelectorAll('.compose-command-toggle[data-command-slug=\"' + slug + '\"]').forEach(function (peer) {
+                peer.checked = shouldEnable;
+              });
             } catch (err) {
               checkbox.checked = !shouldEnable;
               setStatus("Failed to update command binding.", "danger");

@@ -1,6 +1,4 @@
-{% load cache %}
 {% include 'mixins/partials/notify.html' %}
-{% cache 600 objects_signal_chats request.user.id object_list type %}
   <table
     class="table is-fullwidth is-hoverable"
     hx-target="#{{ context_object_name }}-table"
@@ -146,4 +144,3 @@
     {% endfor %}
 
   </table>
-{% endcache %}

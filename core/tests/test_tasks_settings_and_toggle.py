@@ -3,6 +3,7 @@ from __future__ import annotations
 from unittest.mock import AsyncMock, patch
 
 from asgiref.sync import async_to_sync
+from django.urls import reverse
 from django.test import TestCase, override_settings
 
 from core.models import (
@@ -12,12 +13,13 @@ from core.models import (
     Message,
     Person,
     PersonIdentifier,
+    TaskCompletionPattern,
     TaskProject,
     User,
 )
 from core.tasks.engine import process_inbound_task_intelligence
 from core.views.compose import _command_options_for_channel, _toggle_task_announce_for_channel
-from core.views.tasks import _apply_safe_defaults_for_user
+from core.views.tasks import _apply_safe_defaults_for_user, _ensure_default_completion_patterns
 
 
 class TaskSettingsBackfillTests(TestCase):
@@ -65,6 +67,13 @@ class TaskSettingsBackfillTests(TestCase):
         self.assertEqual("strict", self.source.settings.get("match_mode"))
         self.assertTrue(bool(self.source.settings.get("require_prefix")))
 
+    def test_default_completion_phrases_seeded(self):
+        _ensure_default_completion_patterns(self.user)
+        phrases = set(
+            TaskCompletionPattern.objects.filter(user=self.user).values_list("phrase", flat=True)
+        )
+        self.assertTrue({"done", "completed", "fixed"}.issubset(phrases))
+
 
 class TaskAnnounceToggleTests(TestCase):
     def setUp(self):
@@ -98,14 +107,16 @@ class TaskAnnounceToggleTests(TestCase):
         self.source.refresh_from_db()
         self.assertTrue(bool(self.source.settings.get("announce_task_id")))
 
-    def test_command_options_include_task_announce_state(self):
+    def test_command_options_include_bp_subcommands(self):
         options = _command_options_for_channel(
             self.user,
             "whatsapp",
             "120363402761690215",
         )
-        row = [opt for opt in options if opt.get("slug") == "task_announce"][0]
-        self.assertFalse(bool(row.get("enabled_here")))
+        names = [str(row.get("name") or "").strip().lower() for row in options]
+        self.assertIn("bp", names)
+        self.assertIn("bp set", names)
+        self.assertIn("bp set range", names)
 
 
 @override_settings(TASK_DERIVATION_USE_AI=False)
@@ -161,3 +172,34 @@ class TaskAnnounceRuntimeTests(TestCase):
             async_to_sync(process_inbound_task_intelligence)(self._msg("task: rotate secrets"))
         self.assertTrue(DerivedTask.objects.exists())
         mocked_send.assert_awaited()
+
+
+class TaskSettingsViewActionsTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user("task-settings-user", "ts@example.com", "x")
+        self.client.force_login(self.user)
+        self.project = TaskProject.objects.create(user=self.user, name="Project A")
+        self.source = ChatTaskSource.objects.create(
+            user=self.user,
+            service="whatsapp",
+            channel_identifier="120363402761690215@g.us",
+            project=self.project,
+            settings={"match_mode": "strict"},
+            enabled=True,
+        )
+
+    def test_source_delete_removes_mapping(self):
+        response = self.client.post(
+            reverse("tasks_settings"),
+            {
+                "action": "source_delete",
+                "source_id": str(self.source.id),
+                "prefill_service": "whatsapp",
+                "prefill_identifier": "120363402761690215@g.us",
+            },
+            follow=True,
+        )
+        self.assertEqual(200, response.status_code)
+        self.assertFalse(
+            ChatTaskSource.objects.filter(id=self.source.id, user=self.user).exists()
+        )
