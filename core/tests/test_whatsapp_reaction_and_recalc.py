@@ -1,0 +1,198 @@
+from __future__ import annotations
+
+import asyncio
+
+from asgiref.sync import async_to_sync
+from django.core.management import call_command
+from django.test import TestCase
+
+from core.clients.whatsapp import WhatsAppClient
+from core.messaging import history
+from core.models import (
+    ChatSession,
+    ContactAvailabilityEvent,
+    ContactAvailabilitySpan,
+    Message,
+    Person,
+    PersonIdentifier,
+    User,
+)
+from core.presence.inference import now_ms
+
+
+class _DummyXMPPClient:
+    async def apply_external_reaction(self, *args, **kwargs):
+        return None
+
+
+class _DummyUR:
+    def __init__(self, loop):
+        self.loop = loop
+        self.xmpp = type("X", (), {"client": _DummyXMPPClient()})()
+        self.presence_calls = []
+        self.stopped_typing_calls = []
+
+    async def presence_changed(self, protocol, *args, **kwargs):
+        self.presence_calls.append((protocol, kwargs))
+
+    async def stopped_typing(self, protocol, *args, **kwargs):
+        self.stopped_typing_calls.append((protocol, kwargs))
+
+
+class WhatsAppReactionHandlingTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user("wa-rx-user", "wa-rx@example.com", "x")
+        self.person = Person.objects.create(user=self.user, name="WA Person")
+        self.identifier = PersonIdentifier.objects.create(
+            user=self.user,
+            person=self.person,
+            service="whatsapp",
+            identifier="15551234567@s.whatsapp.net",
+        )
+        self.session = ChatSession.objects.create(user=self.user, identifier=self.identifier)
+        self.base_ts = now_ms()
+        self.target = Message.objects.create(
+            user=self.user,
+            session=self.session,
+            ts=self.base_ts,
+            text="hello",
+            source_service="whatsapp",
+            source_message_id="wa-target-1",
+            source_chat_id="120363402761690215@g.us",
+            sender_uuid="15551234567@s.whatsapp.net",
+        )
+        self.loop = asyncio.new_event_loop()
+        self.ur = _DummyUR(self.loop)
+        self.client = WhatsAppClient(self.ur, self.loop, "whatsapp")
+
+    def tearDown(self):
+        try:
+            self.loop.close()
+        except Exception:
+            pass
+
+    def test_reaction_event_extract_and_apply_by_source_message_id(self):
+        message_obj = {
+            "reactionMessage": {
+                "text": "👍",
+                "targetMessageKey": {
+                    "id": "wa-target-1",
+                    "messageTimestamp": int(self.base_ts / 1000),
+                },
+            }
+        }
+        parsed = self.client._extract_reaction_event(message_obj)
+        self.assertIsNotNone(parsed)
+        self.assertEqual("wa-target-1", str(parsed.get("target_message_id") or ""))
+        before_count = Message.objects.filter(user=self.user, session=self.session).count()
+        async_to_sync(history.apply_reaction)(
+            self.user,
+            self.identifier,
+            target_message_id="wa-target-1",
+            target_ts=int(parsed.get("target_ts") or 0),
+            emoji="👍",
+            source_service="whatsapp",
+            actor="15551234567@s.whatsapp.net",
+            remove=False,
+            payload={"event": "reaction"},
+        )
+        after_count = Message.objects.filter(user=self.user, session=self.session).count()
+        self.assertEqual(before_count, after_count)
+
+        self.target.refresh_from_db()
+        reactions = list((self.target.receipt_payload or {}).get("reactions") or [])
+        self.assertEqual(1, len(reactions))
+        self.assertEqual("👍", str(reactions[0].get("emoji") or ""))
+
+    def test_presence_event_emits_native_presence_with_last_seen(self):
+        event = {
+            "From": {"User": "15551234567@s.whatsapp.net"},
+            "Unavailable": True,
+            "LastSeen": int(self.base_ts / 1000),
+        }
+        async_to_sync(self.client._handle_presence_event)(event)
+        self.assertTrue(self.ur.presence_calls)
+        payload = self.ur.presence_calls[-1][1].get("payload") or {}
+        self.assertEqual("offline", payload.get("presence"))
+        self.assertTrue(int(payload.get("last_seen_ts") or 0) > 0)
+
+
+class RecalculateContactAvailabilityTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user("recalc-user", "recalc@example.com", "x")
+        self.person = Person.objects.create(user=self.user, name="Recalc Person")
+        self.identifier = PersonIdentifier.objects.create(
+            user=self.user,
+            person=self.person,
+            service="whatsapp",
+            identifier="15557654321@s.whatsapp.net",
+        )
+        self.session = ChatSession.objects.create(user=self.user, identifier=self.identifier)
+        self.base_ts = now_ms()
+
+        Message.objects.create(
+            user=self.user,
+            session=self.session,
+            ts=self.base_ts,
+            text="task",
+            source_service="whatsapp",
+            source_message_id="m-1",
+            source_chat_id="120363402761690215@g.us",
+            sender_uuid="15557654321@s.whatsapp.net",
+            custom_author="OTHER",
+            read_ts=self.base_ts + 20_000,
+            receipt_payload={
+                "reactions": [
+                    {
+                        "emoji": "🔥",
+                        "actor": "15557654321@s.whatsapp.net",
+                        "source_service": "whatsapp",
+                        "removed": False,
+                        "updated_at": self.base_ts + 10_000,
+                    }
+                ]
+            },
+        )
+
+    def _projection(self):
+        events = list(
+            ContactAvailabilityEvent.objects.filter(user=self.user)
+            .order_by("ts", "source_kind", "id")
+            .values_list("service", "source_kind", "availability_state", "ts")
+        )
+        spans = list(
+            ContactAvailabilitySpan.objects.filter(user=self.user)
+            .order_by("start_ts", "end_ts", "id")
+            .values_list("service", "state", "start_ts", "end_ts")
+        )
+        return events, spans
+
+    def test_recalculate_is_deterministic_and_no_skew_on_rerun(self):
+        call_command("recalculate_contact_availability", "--days", "36500", "--limit", "500")
+        first_events, first_spans = self._projection()
+        self.assertTrue(first_events)
+        self.assertTrue(first_spans)
+
+        call_command("recalculate_contact_availability", "--days", "36500", "--limit", "500")
+        second_events, second_spans = self._projection()
+
+        self.assertEqual(first_events, second_events)
+        self.assertEqual(first_spans, second_spans)
+
+    def test_recalculate_no_reset_does_not_duplicate(self):
+        call_command("recalculate_contact_availability", "--days", "36500", "--limit", "500")
+        events_before = ContactAvailabilityEvent.objects.filter(user=self.user).count()
+        spans_before = ContactAvailabilitySpan.objects.filter(user=self.user).count()
+
+        call_command(
+            "recalculate_contact_availability",
+            "--days",
+            "36500",
+            "--limit",
+            "500",
+            "--no-reset",
+        )
+        events_after = ContactAvailabilityEvent.objects.filter(user=self.user).count()
+        spans_after = ContactAvailabilitySpan.objects.filter(user=self.user).count()
+        self.assertEqual(events_before, events_after)
+        self.assertEqual(spans_before, spans_after)

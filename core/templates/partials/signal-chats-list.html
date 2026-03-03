@@ -12,6 +12,7 @@
       <th>account</th>
       <th>name</th>
       <th>person</th>
+      <th>availability</th>
       <th>actions</th>
     </thead>
     {% for item in object_list %}
@@ -36,6 +37,13 @@
           {% if item.chat %}{{ item.chat.source_name }}{% else %}{{ item.name }}{% endif %}
         </td>
         <td>{{ item.person_name|default:"-" }}</td>
+        <td>
+          {% if item.availability_label %}
+            <span class="tag is-light">{{ item.availability_label }}</span>
+          {% else %}
+            -
+          {% endif %}
+        </td>
         <td>
           <div class="buttons">
             {% if not item.is_group %}

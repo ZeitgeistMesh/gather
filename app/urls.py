@@ -23,6 +23,7 @@ from two_factor.urls import urlpatterns as tf_urls
 from core.views import (
     ais,
     automation,
+    availability,
     base,
     compose,
     groups,
@@ -306,6 +307,11 @@ urlpatterns = [
         "settings/tasks/",
         tasks.TaskSettings.as_view(),
         name="tasks_settings",
+    ),
+    path(
+        "settings/availability/",
+        availability.AvailabilitySettingsPage.as_view(),
+        name="availability_settings",
     ),
     # AIs
     path(

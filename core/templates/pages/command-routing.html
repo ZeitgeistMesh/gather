@@ -150,10 +150,10 @@
                     {% if variant.warn_verbatim_plan %}
                       <tr>
                         <td colspan="9">
-                          <p class="help has-text-warning-dark">
-                            Warning: <strong>{{ variant.variant_label }}</strong> is in <code>verbatim</code> mode with plan fanout enabled.
+                          <article class="command-variant-warning">
+                            <strong>Warning:</strong> <strong>{{ variant.variant_label }}</strong> is in <code>verbatim</code> mode with plan fanout enabled.
                             Recipients will get raw transcript-style output.
-                          </p>
+                          </article>
                         </td>
                       </tr>
                     {% endif %}
@@ -188,12 +188,15 @@
 
               <h4 class="title is-7" style="margin-top: 0.95rem;">Effective Destinations</h4>
               {% if profile.enabled_egress_bindings %}
-                <ul class="is-size-7">
+                <ul class="command-destination-list is-size-7">
                   {% for row in profile.enabled_egress_bindings %}
-                    <li>{{ row.service }} · <code>{{ row.channel_identifier }}</code></li>
+                    <li class="command-destination-item">
+                      <span class="tag is-link is-light is-rounded is-small">{{ row.service }}</span>
+                      <code>{{ row.channel_identifier }}</code>
+                    </li>
                   {% endfor %}
                 </ul>
-                <p class="help">{{ profile.enabled_egress_bindings|length }} enabled egress destination{{ profile.enabled_egress_bindings|length|pluralize }}.</p>
+                <p class="command-destination-summary">{{ profile.enabled_egress_bindings|length }} enabled egress destination{{ profile.enabled_egress_bindings|length|pluralize }}.</p>
               {% else %}
                 <article class="notification is-warning is-light is-size-7">No enabled egress destinations. Plan fanout will show sent:0.</article>
               {% endif %}
@@ -383,7 +386,7 @@
         <article class="notification is-light">No command profiles configured.</article>
       {% endfor %}
 
-      <article class="box">
+      <article class="box" id="bp-documents">
         <h2 class="title is-6">Business Plan Documents</h2>
         <table class="table is-fullwidth is-striped is-size-7">
           <thead>
@@ -435,6 +438,45 @@
     }
     .command-order-capsule-form + .command-order-capsule-form .command-order-btn {
       border-top: 1px solid #dbdbdb;
+    }
+    .command-variant-warning {
+      border: 1px solid rgba(171, 109, 17, 0.45);
+      background: linear-gradient(180deg, rgba(255, 246, 226, 0.98), rgba(255, 238, 204, 0.95));
+      color: #6e450e;
+      border-radius: 8px;
+      padding: 0.48rem 0.62rem;
+      font-size: 0.78rem;
+      line-height: 1.35;
+    }
+    .command-destination-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 0.28rem;
+    }
+    .command-destination-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.42rem;
+      background: rgba(244, 248, 255, 0.85);
+      border: 1px solid rgba(58, 103, 165, 0.2);
+      border-radius: 7px;
+      padding: 0.26rem 0.38rem;
+      width: fit-content;
+      max-width: 100%;
+    }
+    .command-destination-summary {
+      margin-top: 0.44rem;
+      display: inline-flex;
+      align-items: center;
+      border-radius: 999px;
+      background: rgba(239, 247, 255, 0.95);
+      border: 1px solid rgba(58, 103, 165, 0.25);
+      padding: 0.16rem 0.52rem;
+      font-size: 0.73rem;
+      color: #284d7c;
     }
   </style>
 {% endblock %}

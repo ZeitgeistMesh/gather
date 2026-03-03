@@ -13,6 +13,7 @@ class ProviderResult:
 
 class TaskProvider:
     name = "base"
+    run_in_worker = False
 
     def healthcheck(self, config: dict) -> ProviderResult:
         raise NotImplementedError

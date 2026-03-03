@@ -23,12 +23,3 @@ class MockTaskProvider(TaskProvider):
 
     def link_task(self, config: dict, payload: dict) -> ProviderResult:
         return ProviderResult(ok=True, external_key=str(payload.get("external_key") or ""), payload={"action": "link_task"})
-
-
-PROVIDERS = {
-    "mock": MockTaskProvider(),
-}
-
-
-def get_provider(name: str) -> TaskProvider:
-    return PROVIDERS.get(str(name or "").strip().lower(), PROVIDERS["mock"])

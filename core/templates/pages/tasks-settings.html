@@ -316,19 +316,110 @@
 
         <div class="column is-6">
           <section class="tasks-panel">
-            <h3 class="title is-7">Provider</h3>
+            <h3 class="title is-7">Providers</h3>
             <p class="help">Controls outbound sync to external tracking systems. If disabled, tasks are still derived and visible inside GIA only.</p>
             <form method="post">
               {% csrf_token %}
               <input type="hidden" name="action" value="provider_update">
               <input type="hidden" name="provider" value="mock">
-              <label class="checkbox"><input type="checkbox" name="enabled" value="1" {% if provider_configs and provider_configs.0.enabled %}checked{% endif %}> Enable mock provider</label>
+              <label class="checkbox"><input type="checkbox" name="enabled" value="1" {% if mock_provider_config and mock_provider_config.enabled %}checked{% endif %}> Enable mock provider</label>
               <p class="help">Mock provider logs sync events without writing to a real third-party system.</p>
               <div style="margin-top:0.5rem;">
                 <button class="button is-small is-link is-light" type="submit">Save</button>
               </div>
             </form>
+            <hr>
+            <form method="post">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="provider_update">
+              <input type="hidden" name="provider" value="codex_cli">
+              <label class="checkbox"><input type="checkbox" name="enabled" value="1" {% if codex_provider_config and codex_provider_config.enabled %}checked{% endif %}> Enable Codex CLI provider</label>
+              <p class="help">Codex task-sync runs in a dedicated worker (<code>python manage.py codex_worker</code>).</p>
+              <div class="field" style="margin-top:0.5rem;">
+                <label class="label is-size-7">Command</label>
+                <input class="input is-small" name="command" value="{{ codex_provider_settings.command }}" placeholder="codex">
+              </div>
+              <div class="field">
+                <label class="label is-size-7">Workspace Root</label>
+                <input class="input is-small" name="workspace_root" value="{{ codex_provider_settings.workspace_root }}" placeholder="/code/xf">
+              </div>
+              <div class="field">
+                <label class="label is-size-7">Default Profile</label>
+                <input class="input is-small" name="default_profile" value="{{ codex_provider_settings.default_profile }}" placeholder="default">
+              </div>
+              <div class="field">
+                <label class="label is-size-7">Timeout Seconds</label>
+                <input class="input is-small" type="number" min="1" name="timeout_seconds" value="{{ codex_provider_settings.timeout_seconds }}">
+              </div>
+              <div style="margin-top:0.5rem;">
+                <button class="button is-small is-link is-light" type="submit">Save Codex Provider</button>
+              </div>
+            </form>
             <p class="help">Browse all derived tasks in <a href="{% url 'tasks_hub' %}">Tasks Hub</a>.</p>
+          </section>
+        </div>
+        <div class="column is-12">
+          <section class="tasks-panel">
+            <h3 class="title is-7">External Chat Links</h3>
+            <p class="help">Map a contact to an external Codex chat/session ID for task-sync metadata.</p>
+            <form method="post" class="block">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="external_chat_link_upsert">
+              <div class="columns tasks-settings-inline-columns">
+                <div class="column is-2">
+                  <label class="label is-size-7">Provider</label>
+                  <div class="select is-small is-fullwidth">
+                    <select name="provider">
+                      <option value="codex_cli" selected>codex_cli</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="column is-5">
+                  <label class="label is-size-7">Contact Identifier</label>
+                  <div class="select is-small is-fullwidth">
+                    <select name="person_identifier_id">
+                      <option value="">Unlinked</option>
+                      {% for row in person_identifiers %}
+                        <option value="{{ row.id }}">{{ row.person.name }} · {{ row.service }} · {{ row.identifier }}</option>
+                      {% endfor %}
+                    </select>
+                  </div>
+                </div>
+                <div class="column is-3">
+                  <label class="label is-size-7">External Chat ID</label>
+                  <input class="input is-small" name="external_chat_id" placeholder="codex-chat-...">
+                </div>
+                <div class="column is-2">
+                  <label class="label is-size-7">Enabled</label>
+                  <label class="checkbox"><input type="checkbox" name="enabled" value="1" checked> Active</label>
+                </div>
+              </div>
+              <button class="button is-small is-link is-light" type="submit">Save Link</button>
+            </form>
+            <table class="table is-fullwidth is-striped is-size-7">
+              <thead><tr><th>Provider</th><th>Person</th><th>Identifier</th><th>External Chat</th><th>Enabled</th><th></th></tr></thead>
+              <tbody>
+                {% for row in external_chat_links %}
+                  <tr>
+                    <td>{{ row.provider }}</td>
+                    <td>{% if row.person %}{{ row.person.name }}{% else %}-{% endif %}</td>
+                    <td>{% if row.person_identifier %}{{ row.person_identifier.service }} · {{ row.person_identifier.identifier }}{% else %}-{% endif %}</td>
+                    <td>{{ row.external_chat_id }}</td>
+                    <td>{{ row.enabled }}</td>
+                    <td>
+                      <form method="post">
+                        {% csrf_token %}
+                        <input type="hidden" name="action" value="external_chat_link_delete">
+                        <input type="hidden" name="external_link_id" value="{{ row.id }}">
+                        <button class="button is-danger is-light is-small" type="submit">Delete</button>
+                      </form>
+                    </td>
+                  </tr>
+                {% empty %}
+                  <tr><td colspan="6">No external chat links.</td></tr>
+                {% endfor %}
+              </tbody>
+            </table>
           </section>
         </div>
       </div>
