@@ -134,18 +134,24 @@
         <article class="box">
           <h2 class="title is-6">Recent Derived Tasks</h2>
           <table class="table is-fullwidth is-striped is-size-7">
-            <thead><tr><th>Ref</th><th>Title</th><th>Project</th><th>Status</th><th></th></tr></thead>
+            <thead><tr><th>Ref</th><th>Title</th><th>Created By</th><th>Project</th><th>Status</th><th></th></tr></thead>
             <tbody>
               {% for row in tasks %}
                 <tr>
                   <td>#{{ row.reference_code }}</td>
                   <td>{{ row.title }}</td>
+                  <td>
+                    {{ row.creator_label|default:"Unknown" }}
+                    {% if row.creator_identifier %}
+                      <div class="has-text-grey"><code>{{ row.creator_identifier }}</code></div>
+                    {% endif %}
+                  </td>
                   <td>{{ row.project.name }}{% if row.epic %} / {{ row.epic.name }}{% endif %}</td>
                   <td>{{ row.status_snapshot }}</td>
                   <td><a class="button is-small is-light" href="{% url 'tasks_task' task_id=row.id %}">Open</a></td>
                 </tr>
               {% empty %}
-                <tr><td colspan="5">No derived tasks yet.</td></tr>
+                <tr><td colspan="6">No derived tasks yet.</td></tr>
               {% endfor %}
             </tbody>
           </table>

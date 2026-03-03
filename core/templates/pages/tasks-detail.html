@@ -3,6 +3,12 @@
 <section class="section"><div class="container">
   <h1 class="title is-4">Task #{{ task.reference_code }}: {{ task.title }}</h1>
   <p class="subtitle is-6">{{ task.project.name }}{% if task.epic %} / {{ task.epic.name }}{% endif %} · {{ task.status_snapshot }}</p>
+  <p class="is-size-7 has-text-grey" style="margin-top:-0.65rem; margin-bottom: 0.65rem;">
+    Created by {{ task.creator_label|default:"Unknown" }}
+    {% if task.origin_message_id %}
+      · Source message <code>{{ task.origin_message_id }}</code>
+    {% endif %}
+  </p>
   <div class="buttons"><a class="button is-small is-light" href="{% url 'tasks_hub' %}">Back</a></div>
   <article class="box">
     <h2 class="title is-6">Events</h2>
@@ -10,7 +16,17 @@
       <thead><tr><th>When</th><th>Type</th><th>Actor</th><th>Payload</th></tr></thead>
       <tbody>
         {% for row in events %}
-          <tr><td>{{ row.created_at }}</td><td>{{ row.event_type }}</td><td>{{ row.actor_identifier }}</td><td><code>{{ row.payload }}</code></td></tr>
+          <tr>
+            <td>{{ row.created_at }}</td>
+            <td>{{ row.event_type }}</td>
+            <td>
+              {{ row.actor_display|default:"Unknown" }}
+              {% if row.actor_identifier and row.actor_identifier != row.actor_display %}
+                <div class="has-text-grey"><code>{{ row.actor_identifier }}</code></div>
+              {% endif %}
+            </td>
+            <td><code>{{ row.payload }}</code></td>
+          </tr>
         {% empty %}
           <tr><td colspan="4">No events.</td></tr>
         {% endfor %}

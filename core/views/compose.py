@@ -550,6 +550,7 @@ def _serialize_message(msg: Message) -> dict:
         "image_urls": image_urls,
         "hide_text": hide_text,
         "author": author,
+        "sender_uuid": sender_uuid_value,
         "outgoing": _is_outgoing(msg),
         "source_service": source_service,
         "source_label": source_label,

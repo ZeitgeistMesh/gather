@@ -362,7 +362,13 @@
         <div class="column is-12">
           <section class="tasks-panel">
             <h3 class="title is-7">External Chat Links</h3>
-            <p class="help">Map a GIA contact identifier to one Codex conversation/session so task-sync updates are routed to the correct Codex thread.</p>
+            <p class="help">Map one GIA contact to one Codex thread for task-sync routing.</p>
+            <details class="tasks-external-help">
+              <summary class="is-size-7">More info</summary>
+              <p class="help">
+                This is task-sync only. It does not mirror full chat history. The link tells the Codex worker which Codex conversation/session should receive updates for tasks from that contact/group.
+              </p>
+            </details>
             {% if external_link_scoped %}
               <article class="message is-info is-light tasks-link-scope-note">
                 <div class="message-body">
@@ -390,7 +396,7 @@
                 </div>
                 <div class="column is-12-mobile is-8-tablet is-5-desktop">
                   <div class="field">
-                    <label class="label is-size-7">Contact Identifier</label>
+                    <label class="label is-size-7">Contact</label>
                     <div class="control">
                       <div class="select is-small is-fullwidth">
                         <select name="person_identifier_id">
@@ -401,16 +407,16 @@
                         </select>
                       </div>
                     </div>
-                    <p class="help">Choose which contact/group in GIA this Codex chat mapping belongs to.</p>
+                    <p class="help">Which GIA contact/group this link belongs to.</p>
                   </div>
                 </div>
                 <div class="column is-12-mobile is-8-tablet is-3-desktop">
                   <div class="field">
-                    <label class="label is-size-7">External Chat ID</label>
+                    <label class="label is-size-7">Codex Chat ID</label>
                     <div class="control">
                       <input class="input is-small" name="external_chat_id" placeholder="codex-chat-...">
                     </div>
-                    <p class="help">Use the Codex conversation/session ID (the stable ID Codex worker should target for task updates).</p>
+                    <p class="help">Stable Codex conversation/session ID.</p>
                   </div>
                 </div>
                 <div class="column is-6-mobile is-4-tablet is-2-desktop">
@@ -484,6 +490,14 @@
   }
   .tasks-settings-page .tasks-link-scope-note {
     margin-bottom: 0.75rem;
+  }
+  .tasks-settings-page .tasks-external-help {
+    margin-bottom: 0.55rem;
+  }
+  .tasks-settings-page .tasks-external-help > summary {
+    cursor: pointer;
+    color: #4a4a4a;
+    margin-bottom: 0.2rem;
   }
   .tasks-settings-page .tasks-external-link-columns .field {
     margin-bottom: 0.5rem;
