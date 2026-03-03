@@ -2753,7 +2753,11 @@ def _panel_context(
         ),
         "compose_answer_suggestion_send_url": reverse("compose_answer_suggestion_send"),
         "compose_ws_url": ws_url,
-        "tasks_hub_url": reverse("tasks_hub"),
+        "tasks_hub_url": (
+            f"{reverse('tasks_hub')}?{urlencode({'person': str(base['person'].id), 'service': base['service'], 'identifier': base['identifier'] or ''})}"
+            if base["person"]
+            else reverse("tasks_hub")
+        ),
         "tasks_group_url": reverse(
             "tasks_group",
             kwargs={

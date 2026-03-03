@@ -54,6 +54,7 @@ class ReconcileWorkspaceMetricHistoryCommandTests(TestCase):
             "36500",
             "--step-messages",
             "2",
+            "--skip-compact",
         )
         conversation = _conversation_for_person(self.user, self.person)
         first_count = WorkspaceMetricSnapshot.objects.filter(
@@ -72,6 +73,7 @@ class ReconcileWorkspaceMetricHistoryCommandTests(TestCase):
             "--step-messages",
             "2",
             "--no-reset",
+            "--skip-compact",
         )
         second_count = WorkspaceMetricSnapshot.objects.filter(
             conversation=conversation
@@ -107,6 +109,7 @@ class ReconcileWorkspaceMetricHistoryCommandTests(TestCase):
             "36500",
             "--step-messages",
             "2",
+            "--skip-compact",
         )
         conversation = _conversation_for_person(self.user, self.person)
         first_count = WorkspaceMetricSnapshot.objects.filter(
@@ -124,8 +127,28 @@ class ReconcileWorkspaceMetricHistoryCommandTests(TestCase):
             "--step-messages",
             "2",
             "--no-reset",
+            "--skip-compact",
         )
         second_count = WorkspaceMetricSnapshot.objects.filter(
             conversation=conversation
         ).count()
         self.assertEqual(first_count, second_count)
+
+    def test_reconcile_compacts_historical_snapshots_by_age_bucket(self):
+        call_command(
+            "reconcile_workspace_metric_history",
+            "--person-id",
+            str(self.person.id),
+            "--service",
+            "whatsapp",
+            "--days",
+            "36500",
+            "--step-messages",
+            "1",
+        )
+        conversation = _conversation_for_person(self.user, self.person)
+        count_after_compact = WorkspaceMetricSnapshot.objects.filter(
+            conversation=conversation
+        ).count()
+        self.assertGreaterEqual(count_after_compact, 1)
+        self.assertLess(count_after_compact, 10)
