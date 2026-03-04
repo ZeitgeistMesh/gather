@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from unittest.mock import AsyncMock, patch
+
 from asgiref.sync import async_to_sync
 from django.test import TestCase, override_settings
 
@@ -13,6 +15,7 @@ from core.models import (
     Person,
     PersonIdentifier,
     TaskCompletionPattern,
+    TaskEpic,
     TaskProject,
     User,
     Message,
@@ -197,3 +200,208 @@ class TaskEngineTests(TestCase):
             DerivedTask.objects.filter(origin_message=m).exists(),
             "Expected Signal UUID source chat to match source mapping by companion number.",
         )
+
+    def test_lenient_prefix_parsing_allows_hash_todo_in_strict_mode(self):
+        source = ChatTaskSource.objects.filter(
+            user=self.user,
+            service="whatsapp",
+            channel_identifier="120363402761690215@g.us",
+        ).first()
+        source.settings = {
+            "derive_enabled": True,
+            "match_mode": "strict",
+            "require_prefix": True,
+            "allowed_prefixes": ["task:", "todo:"],
+            "ai_title_enabled": False,
+        }
+        source.save(update_fields=["settings", "updated_at"])
+        m = Message.objects.create(
+            user=self.user,
+            session=self.session,
+            sender_uuid="peer",
+            text="#todo: rotate SSL certs",
+            ts=1400,
+            source_service="whatsapp",
+            source_chat_id="120363402761690215@g.us",
+        )
+        async_to_sync(process_inbound_task_intelligence)(m)
+        task = DerivedTask.objects.filter(origin_message=m).first()
+        self.assertIsNotNone(task)
+        self.assertEqual("rotate SSL certs", str(task.title or ""))
+
+    def test_lenient_prefix_parsing_allows_task_dash_form(self):
+        source = ChatTaskSource.objects.filter(
+            user=self.user,
+            service="whatsapp",
+            channel_identifier="120363402761690215@g.us",
+        ).first()
+        source.settings = {
+            "derive_enabled": True,
+            "match_mode": "strict",
+            "require_prefix": True,
+            "allowed_prefixes": ["task:", "todo:"],
+            "ai_title_enabled": False,
+        }
+        source.save(update_fields=["settings", "updated_at"])
+        m = Message.objects.create(
+            user=self.user,
+            session=self.session,
+            sender_uuid="peer",
+            text="task - setup password sharing",
+            ts=1500,
+            source_service="whatsapp",
+            source_chat_id="120363402761690215@g.us",
+        )
+        async_to_sync(process_inbound_task_intelligence)(m)
+        task = DerivedTask.objects.filter(origin_message=m).first()
+        self.assertIsNotNone(task)
+        self.assertEqual("setup password sharing", str(task.title or ""))
+
+    def test_lenient_prefix_parsing_allows_double_dot_task_form(self):
+        source = ChatTaskSource.objects.filter(
+            user=self.user,
+            service="whatsapp",
+            channel_identifier="120363402761690215@g.us",
+        ).first()
+        source.settings = {
+            "derive_enabled": True,
+            "match_mode": "strict",
+            "require_prefix": True,
+            "allowed_prefixes": ["task:", "todo:"],
+            "ai_title_enabled": False,
+        }
+        source.save(update_fields=["settings", "updated_at"])
+        m = Message.objects.create(
+            user=self.user,
+            session=self.session,
+            sender_uuid="peer",
+            text="..task setup password sharing",
+            ts=1600,
+            source_service="whatsapp",
+            source_chat_id="120363402761690215@g.us",
+        )
+        async_to_sync(process_inbound_task_intelligence)(m)
+        task = DerivedTask.objects.filter(origin_message=m).first()
+        self.assertIsNotNone(task)
+        self.assertEqual("setup password sharing", str(task.title or ""))
+
+    @patch("core.tasks.engine.send_message_raw", new_callable=AsyncMock)
+    def test_dot_l_lists_tasks_in_scope(self, mocked_send):
+        seed = Message.objects.create(
+            user=self.user,
+            session=self.session,
+            sender_uuid="peer",
+            text="task: rotate keys",
+            ts=1700,
+            source_service="whatsapp",
+            source_chat_id="120363402761690215@g.us",
+        )
+        async_to_sync(process_inbound_task_intelligence)(seed)
+        cmd = Message.objects.create(
+            user=self.user,
+            session=self.session,
+            sender_uuid="peer",
+            text=".l",
+            ts=1701,
+            source_service="whatsapp",
+            source_chat_id="120363402761690215@g.us",
+        )
+        async_to_sync(process_inbound_task_intelligence)(cmd)
+        self.assertTrue(mocked_send.await_count >= 1)
+        list_payloads = [str(call.kwargs.get("text") or "") for call in mocked_send.await_args_list]
+        self.assertTrue(any("open tasks" in row.lower() for row in list_payloads))
+        self.assertTrue(any("#1" in row for row in list_payloads))
+
+    @patch("core.tasks.engine.send_message_raw", new_callable=AsyncMock)
+    def test_dot_undo_uncreates_latest_task(self, mocked_send):
+        m1 = Message.objects.create(
+            user=self.user,
+            session=self.session,
+            sender_uuid="peer",
+            text="task: one",
+            ts=1800,
+            source_service="whatsapp",
+            source_chat_id="120363402761690215@g.us",
+        )
+        m2 = Message.objects.create(
+            user=self.user,
+            session=self.session,
+            sender_uuid="peer",
+            text="task: two",
+            ts=1801,
+            source_service="whatsapp",
+            source_chat_id="120363402761690215@g.us",
+        )
+        async_to_sync(process_inbound_task_intelligence)(m1)
+        async_to_sync(process_inbound_task_intelligence)(m2)
+        self.assertEqual(2, DerivedTask.objects.filter(user=self.user, project=self.project).count())
+        cmd = Message.objects.create(
+            user=self.user,
+            session=self.session,
+            sender_uuid="peer",
+            text=".undo",
+            ts=1802,
+            source_service="whatsapp",
+            source_chat_id="120363402761690215@g.us",
+        )
+        async_to_sync(process_inbound_task_intelligence)(cmd)
+        remaining = list(
+            DerivedTask.objects.filter(user=self.user, project=self.project)
+            .order_by("created_at")
+            .values_list("title", flat=True)
+        )
+        self.assertEqual(1, len(remaining))
+        self.assertEqual("one", remaining[0])
+        payloads = [str(call.kwargs.get("text") or "") for call in mocked_send.await_args_list]
+        self.assertTrue(any("removed #2" in row.lower() for row in payloads))
+
+    @patch("core.tasks.engine.send_message_raw", new_callable=AsyncMock)
+    def test_every_tenth_task_sends_l_and_undo_reminder(self, mocked_send):
+        for idx in range(1, 11):
+            m = Message.objects.create(
+                user=self.user,
+                session=self.session,
+                sender_uuid="peer",
+                text=f"task: item {idx}",
+                ts=1900 + idx,
+                source_service="whatsapp",
+                source_chat_id="120363402761690215@g.us",
+            )
+            async_to_sync(process_inbound_task_intelligence)(m)
+        payloads = [str(call.kwargs.get("text") or "") for call in mocked_send.await_args_list]
+        self.assertTrue(
+            any(".l list tasks" in row.lower() and ".undo" in row.lower() for row in payloads),
+            "Expected periodic reminder to mention both .l and .undo.",
+        )
+
+    @patch("core.tasks.engine.send_message_raw", new_callable=AsyncMock)
+    def test_epic_create_command_from_chat(self, mocked_send):
+        msg = Message.objects.create(
+            user=self.user,
+            session=self.session,
+            sender_uuid="peer",
+            text="epic: Security",
+            ts=2001,
+            source_service="whatsapp",
+            source_chat_id="120363402761690215@g.us",
+        )
+        async_to_sync(process_inbound_task_intelligence)(msg)
+        self.assertTrue(TaskEpic.objects.filter(project=self.project, name="Security").exists())
+        payloads = [str(call.kwargs.get("text") or "") for call in mocked_send.await_args_list]
+        self.assertTrue(any("whatsapp usage" in row.lower() for row in payloads))
+
+    def test_task_with_epic_token_assigns_epic(self):
+        msg = Message.objects.create(
+            user=self.user,
+            session=self.session,
+            sender_uuid="peer",
+            text="task: setup ssl cert rotation [epic:Security]",
+            ts=2002,
+            source_service="whatsapp",
+            source_chat_id="120363402761690215@g.us",
+        )
+        async_to_sync(process_inbound_task_intelligence)(msg)
+        task = DerivedTask.objects.filter(origin_message=msg).first()
+        self.assertIsNotNone(task)
+        self.assertIsNotNone(task.epic)
+        self.assertEqual("Security", str(task.epic.name or ""))

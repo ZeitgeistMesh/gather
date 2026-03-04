@@ -66,6 +66,14 @@ class CodexCLITaskProvider(TaskProvider):
             except Exception:
                 parsed = {"raw_stdout": stdout}
 
+        parsed_status = str(parsed.get("status") or "").strip().lower()
+        permission_request = parsed.get("permission_request")
+        requires_approval = bool(
+            parsed.get("requires_approval")
+            or parsed_status in {"requires_approval", "waiting_approval"}
+            or permission_request
+        )
+
         ext = (
             str(parsed.get("external_key") or "").strip()
             or str(parsed.get("task_id") or "").strip()
@@ -78,6 +86,8 @@ class CodexCLITaskProvider(TaskProvider):
             "returncode": int(completed.returncode),
             "stdout": stdout[:4000],
             "stderr": stderr[:4000],
+            "parsed_status": parsed_status,
+            "requires_approval": requires_approval,
         }
         out_payload.update(parsed)
         return ProviderResult(ok=ok, external_key=ext, error=("" if ok else stderr[:4000]), payload=out_payload)

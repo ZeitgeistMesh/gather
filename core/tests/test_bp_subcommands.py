@@ -79,6 +79,13 @@ class BPSubcommandTests(TransactionTestCase):
         parsed = parse_bp_subcommand("#bp set range# now")
         self.assertEqual("set_range", parsed.command)
 
+    def test_parser_detects_dot_prefix_forms(self):
+        parsed = parse_bp_subcommand(".BP set addendum text")
+        self.assertEqual("set", parsed.command)
+        self.assertEqual("addendum text", parsed.remainder_text)
+        parsed_range = parse_bp_subcommand(".bp set range")
+        self.assertEqual("set_range", parsed_range.command)
+
     def test_set_standalone_uses_remainder_only(self):
         trigger = Message.objects.create(
             user=self.user,

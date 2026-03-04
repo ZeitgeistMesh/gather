@@ -58,3 +58,16 @@ class CodexCLITaskProviderTests(SimpleTestCase):
         result = self.provider.append_update({"command": "codex", "timeout_seconds": 10}, {"task_id": "t1"})
         self.assertFalse(result.ok)
         self.assertIn("timeout", result.error)
+
+    @patch("core.tasks.providers.codex_cli.subprocess.run")
+    def test_requires_approval_parsed_from_stdout(self, run_mock):
+        run_mock.return_value = CompletedProcess(
+            args=[],
+            returncode=0,
+            stdout='{"status":"requires_approval","approval_key":"ak-1","permission_request":{"requested_permissions":["write"]}}',
+            stderr="",
+        )
+        result = self.provider.append_update({"command": "codex"}, {"task_id": "t1"})
+        self.assertTrue(result.ok)
+        self.assertTrue(bool((result.payload or {}).get("requires_approval")))
+        self.assertEqual("requires_approval", (result.payload or {}).get("parsed_status"))

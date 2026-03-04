@@ -9,7 +9,15 @@
       · Source message <code>{{ task.origin_message_id }}</code>
     {% endif %}
   </p>
-  <div class="buttons"><a class="button is-small is-light" href="{% url 'tasks_hub' %}">Back</a></div>
+  <div class="buttons">
+    <a class="button is-small is-light" href="{% url 'tasks_hub' %}">Back</a>
+    <form method="post" action="{% url 'tasks_codex_submit' %}" style="display:inline;">
+      {% csrf_token %}
+      <input type="hidden" name="task_id" value="{{ task.id }}">
+      <input type="hidden" name="next" value="{% url 'tasks_task' task_id=task.id %}">
+      <button class="button is-small is-link is-light" type="submit">Send to Codex</button>
+    </form>
+  </div>
   <article class="box">
     <h2 class="title is-6">Events</h2>
     <table class="table is-fullwidth is-size-7">
@@ -54,6 +62,44 @@
           <tr><td>{{ row.updated_at }}</td><td>{{ row.provider }}</td><td>{{ row.status }}</td><td>{{ row.error }}</td></tr>
         {% empty %}
           <tr><td colspan="4">No sync events.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </article>
+  <article class="box">
+    <h2 class="title is-6">Codex Runs</h2>
+    <table class="table is-fullwidth is-size-7">
+      <thead><tr><th>When</th><th>Status</th><th>Summary</th><th>Files</th><th>Error</th></tr></thead>
+      <tbody>
+        {% for row in codex_runs %}
+          <tr>
+            <td>{{ row.updated_at }}</td>
+            <td>{{ row.status }}</td>
+            <td>{{ row.result_payload.summary|default:"-" }}</td>
+            <td>{{ row.result_payload.files_modified_count|default:"0" }}</td>
+            <td>{{ row.error|default:"" }}</td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="5">No Codex runs.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </article>
+  <article class="box">
+    <h2 class="title is-6">Permission Requests</h2>
+    <table class="table is-fullwidth is-size-7">
+      <thead><tr><th>When</th><th>Approval Key</th><th>Status</th><th>Summary</th><th>Resolved</th></tr></thead>
+      <tbody>
+        {% for row in permission_requests %}
+          <tr>
+            <td>{{ row.requested_at }}</td>
+            <td><code>{{ row.approval_key }}</code></td>
+            <td>{{ row.status }}</td>
+            <td>{{ row.summary|default:"-" }}</td>
+            <td>{{ row.resolved_at|default:"-" }}</td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="5">No permission requests.</td></tr>
         {% endfor %}
       </tbody>
     </table>

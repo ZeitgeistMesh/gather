@@ -194,6 +194,11 @@ urlpatterns = [
         name="compose_send",
     ),
     path(
+        "compose/react/",
+        compose.ComposeReact.as_view(),
+        name="compose_react",
+    ),
+    path(
         "compose/cancel-send/",
         compose.ComposeCancelSend.as_view(),
         name="compose_cancel_send",
@@ -304,9 +309,24 @@ urlpatterns = [
         name="tasks_task",
     ),
     path(
+        "tasks/codex/submit/",
+        tasks.TaskCodexSubmit.as_view(),
+        name="tasks_codex_submit",
+    ),
+    path(
         "settings/tasks/",
         tasks.TaskSettings.as_view(),
         name="tasks_settings",
+    ),
+    path(
+        "settings/codex/",
+        tasks.CodexSettingsPage.as_view(),
+        name="codex_settings",
+    ),
+    path(
+        "settings/codex/approval/",
+        tasks.CodexApprovalAction.as_view(),
+        name="codex_approval",
     ),
     path(
         "settings/availability/",

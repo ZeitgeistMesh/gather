@@ -335,7 +335,7 @@
               <input type="hidden" name="provider" value="codex_cli">
               <label class="checkbox"><input type="checkbox" name="enabled" value="1" {% if codex_provider_config and codex_provider_config.enabled %}checked{% endif %}> Enable Codex CLI provider</label>
               <p class="help">Codex task-sync runs in a dedicated worker (<code>python manage.py codex_worker</code>).</p>
-              <p class="help">This provider syncs task updates to Codex; it does not mirror whole chat threads in this phase.</p>
+              <p class="help">This provider config is global per-user and shared across all projects/chats. This phase is task-sync only (no full transcript mirroring by default).</p>
               <div class="field" style="margin-top:0.5rem;">
                 <label class="label is-size-7">Command</label>
                 <input class="input is-small" name="command" value="{{ codex_provider_settings.command }}" placeholder="codex">
@@ -352,10 +352,67 @@
                 <label class="label is-size-7">Timeout Seconds</label>
                 <input class="input is-small" type="number" min="1" name="timeout_seconds" value="{{ codex_provider_settings.timeout_seconds }}">
               </div>
+              <div class="field">
+                <label class="label is-size-7">Instance Label</label>
+                <input class="input is-small" name="instance_label" value="{{ codex_provider_settings.instance_label }}" placeholder="default">
+              </div>
+              <div class="field">
+                <label class="label is-size-7">Approver Service</label>
+                <input class="input is-small" name="approver_service" value="{{ codex_provider_settings.approver_service }}" placeholder="signal">
+              </div>
+              <div class="field">
+                <label class="label is-size-7">Approver Identifier</label>
+                <input class="input is-small" name="approver_identifier" value="{{ codex_provider_settings.approver_identifier }}" placeholder="+15550000001">
+              </div>
               <div style="margin-top:0.5rem;">
                 <button class="button is-small is-link is-light" type="submit">Save Codex Provider</button>
+                <a class="button is-small is-light" href="{% url 'codex_settings' %}">Open Codex Status</a>
               </div>
             </form>
+            <hr>
+            <article class="box" style="margin-top:0.5rem;">
+              <h4 class="title is-7">Codex Compact Summary</h4>
+              <p class="help">
+                Health:
+                {% if codex_compact_summary.healthcheck_ok %}
+                  <span class="tag is-success is-light">online</span>
+                {% else %}
+                  <span class="tag is-danger is-light">offline</span>
+                {% endif %}
+                {% if codex_compact_summary.healthcheck_error %}
+                  <code>{{ codex_compact_summary.healthcheck_error }}</code>
+                {% endif %}
+              </p>
+              <p class="help">
+                Worker heartbeat:
+                {% if codex_compact_summary.worker_heartbeat_at %}
+                  {{ codex_compact_summary.worker_heartbeat_at }} ({{ codex_compact_summary.worker_heartbeat_age }})
+                {% else %}
+                  no worker activity yet
+                {% endif %}
+              </p>
+              <div class="tags">
+                <span class="tag is-light">pending {{ codex_compact_summary.queue_counts.pending }}</span>
+                <span class="tag is-warning is-light">waiting_approval {{ codex_compact_summary.queue_counts.waiting_approval }}</span>
+                <span class="tag is-danger is-light">failed {{ codex_compact_summary.queue_counts.failed }}</span>
+                <span class="tag is-success is-light">ok {{ codex_compact_summary.queue_counts.ok }}</span>
+              </div>
+              <table class="table is-fullwidth is-size-7 is-striped" style="margin-top:0.5rem;">
+                <thead><tr><th>When</th><th>Status</th><th>Task</th><th>Summary</th></tr></thead>
+                <tbody>
+                  {% for run in codex_compact_summary.recent_runs %}
+                    <tr>
+                      <td>{{ run.created_at }}</td>
+                      <td>{{ run.status }}</td>
+                      <td>{% if run.task %}<a href="{% url 'tasks_task' task_id=run.task.id %}">#{{ run.task.reference_code }}</a>{% else %}-{% endif %}</td>
+                      <td>{{ run.result_payload.summary|default:"-" }}</td>
+                    </tr>
+                  {% empty %}
+                    <tr><td colspan="4">No runs yet.</td></tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </article>
             <p class="help">Browse all derived tasks in <a href="{% url 'tasks_hub' %}">Tasks Hub</a>.</p>
           </section>
         </div>

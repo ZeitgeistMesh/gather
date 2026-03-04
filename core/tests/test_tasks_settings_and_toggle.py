@@ -9,12 +9,16 @@ from django.test import TestCase, override_settings
 from core.models import (
     ChatSession,
     ChatTaskSource,
+    CodexPermissionRequest,
+    CodexRun,
     DerivedTask,
+    ExternalSyncEvent,
     ExternalChatLink,
     Message,
     Person,
     PersonIdentifier,
     TaskCompletionPattern,
+    TaskProviderConfig,
     TaskProject,
     User,
 )
@@ -118,6 +122,7 @@ class TaskAnnounceToggleTests(TestCase):
         self.assertIn("bp", names)
         self.assertIn("bp set", names)
         self.assertIn("bp set range", names)
+        self.assertIn("codex", names)
 
 
 @override_settings(TASK_DERIVATION_USE_AI=False)
@@ -268,3 +273,97 @@ class TaskSettingsExternalChatLinkScopeTests(TestCase):
                 external_chat_id="codex-chat-abc",
             ).exists()
         )
+
+
+class CodexSettingsAndSubmitTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user("codex-settings-user", "codex-settings@example.com", "x")
+        self.client.force_login(self.user)
+        self.project = TaskProject.objects.create(user=self.user, name="Codex Project")
+        self.task = DerivedTask.objects.create(
+            user=self.user,
+            project=self.project,
+            epic=None,
+            title="Task X",
+            source_service="web",
+            source_channel="web-chan-1",
+            reference_code="11",
+            status_snapshot="open",
+        )
+
+    def test_provider_update_persists_phase1_codex_settings(self):
+        response = self.client.post(
+            reverse("tasks_settings"),
+            {
+                "action": "provider_update",
+                "provider": "codex_cli",
+                "enabled": "1",
+                "command": "codex",
+                "workspace_root": "/code/xf",
+                "default_profile": "default",
+                "timeout_seconds": "120",
+                "instance_label": "team-a",
+                "approver_service": "web",
+                "approver_identifier": "approver-chan",
+            },
+            follow=True,
+        )
+        self.assertEqual(200, response.status_code)
+        cfg = TaskProviderConfig.objects.get(user=self.user, provider="codex_cli")
+        self.assertTrue(cfg.enabled)
+        self.assertEqual("team-a", str(cfg.settings.get("instance_label") or ""))
+        self.assertEqual("web", str(cfg.settings.get("approver_service") or ""))
+        self.assertEqual("approver-chan", str(cfg.settings.get("approver_identifier") or ""))
+
+    def test_task_submit_endpoint_creates_codex_run_and_event(self):
+        TaskProviderConfig.objects.create(
+            user=self.user,
+            provider="codex_cli",
+            enabled=True,
+            settings={"command": "codex", "timeout_seconds": 60},
+        )
+        response = self.client.post(
+            reverse("tasks_codex_submit"),
+            {
+                "task_id": str(self.task.id),
+                "next": reverse("tasks_hub"),
+            },
+            follow=True,
+        )
+        self.assertEqual(200, response.status_code)
+        self.assertTrue(CodexRun.objects.filter(user=self.user, task=self.task).exists())
+        self.assertTrue(ExternalSyncEvent.objects.filter(user=self.user, task=self.task, provider="codex_cli").exists())
+
+    def test_codex_settings_page_and_approval_action(self):
+        run = CodexRun.objects.create(
+            user=self.user,
+            task=self.task,
+            project=self.project,
+            source_service="web",
+            source_channel="web-chan-1",
+            status="waiting_approval",
+            request_payload={"action": "append_update", "provider_payload": {"task_id": str(self.task.id)}},
+            result_payload={},
+        )
+        req = CodexPermissionRequest.objects.create(
+            user=self.user,
+            codex_run=run,
+            approval_key="approve-me",
+            summary="need approval",
+            requested_permissions={"items": ["write"]},
+            resume_payload={"resume": True},
+            status="pending",
+        )
+        response = self.client.get(reverse("codex_settings"))
+        self.assertEqual(200, response.status_code)
+        self.assertContains(response, "Codex Status")
+        response = self.client.post(
+            reverse("codex_approval"),
+            {"request_id": str(req.id), "decision": "approve"},
+            follow=True,
+        )
+        self.assertEqual(200, response.status_code)
+        req.refresh_from_db()
+        run.refresh_from_db()
+        self.assertEqual("approved", req.status)
+        self.assertEqual("approved_waiting_resume", run.status)
