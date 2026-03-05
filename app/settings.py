@@ -189,8 +189,9 @@ REST_FRAMEWORK = {
 }
 
 INTERNAL_IPS = [
-    "127.0.0.1",
-    "10.1.10.11",
+    item.strip()
+    for item in os.getenv("INTERNAL_IPS", "localhost").split(",")
+    if item.strip()
 ]
 
 DEBUG_TOOLBAR_PANELS = [

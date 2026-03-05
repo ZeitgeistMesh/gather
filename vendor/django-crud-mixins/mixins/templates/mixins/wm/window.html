@@ -1,0 +1,10 @@
+<magnet-block attract-distance="10" align-to="outer|center" class="floating-window">
+  {% extends 'mixins/wm/panel.html' %}
+  {% block heading %}
+    {{ title }}
+  {% endblock %}
+
+  {% block panel_content %}
+    {% include window_content %}
+  {% endblock %}
+</magnet-block>

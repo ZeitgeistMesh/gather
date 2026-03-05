@@ -11,3 +11,9 @@ This group has no derived tasks yet. To start populating this view:
 
 
 task settings sound complicated, make them simpler
+
+--
+
+# https://gia.zm.is/settings/system/
+assume the user cannot access the log
+Use a trace id from the dropdown (recent traces), Event Ledger Smoke `sample[].trace_id`, or UR logs.

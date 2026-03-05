@@ -184,7 +184,7 @@ WantedBy={target_ref}
             f"Pod={pod_ref}",
             f"User={host_uid}:{host_gid}",
             f"EnvironmentFile={env_file}",
-            "Environment=SIGNAL_HTTP_URL=http://127.0.0.1:8080",
+            "Environment=SIGNAL_HTTP_URL=http://localhost:8080",
             f"Environment=APP_DATABASE_PATH={app_db_path_in_container}",
             f"Volume={repo_dir}:/code",
             f"Volume={sqlite_data_dir}:/conf",

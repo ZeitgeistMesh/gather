@@ -1,0 +1,3 @@
+include README.md
+recursive-include mixins/templates *
+recursive-include mixins/static *

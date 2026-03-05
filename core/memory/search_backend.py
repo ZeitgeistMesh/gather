@@ -140,7 +140,7 @@ class ManticoreMemorySearchBackend(BaseMemorySearchBackend):
 
     def __init__(self):
         self.base_url = str(
-            getattr(settings, "MANTICORE_HTTP_URL", "http://127.0.0.1:9308")
+            getattr(settings, "MANTICORE_HTTP_URL", "http://localhost:9308")
         ).rstrip("/")
         self.table = str(
             getattr(settings, "MANTICORE_MEMORY_TABLE", "gia_memory_items")
