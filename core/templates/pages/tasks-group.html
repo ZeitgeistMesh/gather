@@ -5,6 +5,21 @@
   <p class="subtitle is-6">{{ service_label }}</p>
   <article class="box">
     <h2 class="title is-6">Create Or Map Project</h2>
+    {% if primary_project %}
+      <form method="post" style="margin-bottom: 0.7rem;">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="group_project_rename">
+        <div class="columns is-multiline">
+          <div class="column is-7">
+            <label class="label is-size-7">Rename Current Chat Project</label>
+            <input class="input is-small" name="project_name" value="{{ primary_project.name }}">
+          </div>
+          <div class="column is-5" style="display:flex; align-items:flex-end;">
+            <button class="button is-small is-light" type="submit">Rename</button>
+          </div>
+        </div>
+      </form>
+    {% endif %}
     <form method="post" style="margin-bottom: 0.7rem;">
       {% csrf_token %}
       <input type="hidden" name="action" value="group_project_create">

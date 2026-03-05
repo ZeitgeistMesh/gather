@@ -64,6 +64,26 @@ urlpatterns = [
         name="system_settings",
     ),
     path(
+        "settings/system/capabilities/",
+        system.ServiceCapabilitySnapshotAPI.as_view(),
+        name="system_capabilities",
+    ),
+    path(
+        "settings/system/adapter-health/",
+        system.AdapterHealthSummaryAPI.as_view(),
+        name="system_adapter_health",
+    ),
+    path(
+        "settings/system/trace/",
+        system.TraceDiagnosticsAPI.as_view(),
+        name="system_trace_diagnostics",
+    ),
+    path(
+        "settings/system/projection-shadow/",
+        system.EventProjectionShadowAPI.as_view(),
+        name="system_projection_shadow",
+    ),
+    path(
         "settings/command-routing/",
         automation.CommandRoutingSettings.as_view(),
         name="command_routing",

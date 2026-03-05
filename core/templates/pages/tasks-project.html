@@ -5,9 +5,10 @@
     <h1 class="title is-4">Project: {{ project.name }}</h1>
     <div class="buttons" style="margin-bottom: 0.75rem;">
       <a class="button is-small is-light" href="{% url 'tasks_hub' %}">Back</a>
-      <form method="post">
+      <form method="post" onsubmit="const v=prompt('Type {{ project.name|escapejs }} to confirm delete'); if(v===null){return false;} this.confirm_name.value=v; return true;">
         {% csrf_token %}
         <input type="hidden" name="action" value="project_delete">
+        <input type="hidden" name="confirm_name" value="">
         <button class="button is-small is-danger is-light" type="submit">Delete Project</button>
       </form>
     </div>

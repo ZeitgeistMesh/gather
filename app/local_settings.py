@@ -60,3 +60,10 @@ XMPP_ADDRESS = getenv("XMPP_ADDRESS")
 XMPP_JID = getenv("XMPP_JID")
 XMPP_PORT = getenv("XMPP_PORT")
 XMPP_SECRET = getenv("XMPP_SECRET")
+
+EVENT_LEDGER_DUAL_WRITE = getenv("EVENT_LEDGER_DUAL_WRITE", "false").lower() in trues
+CAPABILITY_ENFORCEMENT_ENABLED = (
+    getenv("CAPABILITY_ENFORCEMENT_ENABLED", "true").lower() in trues
+)
+TRACE_PROPAGATION_ENABLED = getenv("TRACE_PROPAGATION_ENABLED", "true").lower() in trues
+EVENT_PRIMARY_WRITE_PATH = getenv("EVENT_PRIMARY_WRITE_PATH", "false").lower() in trues

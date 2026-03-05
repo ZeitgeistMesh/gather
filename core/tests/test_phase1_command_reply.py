@@ -8,6 +8,7 @@ from core.commands.engine import _matches_trigger, process_inbound_message
 from core.messaging.reply_sync import extract_reply_ref, resolve_reply_target
 from core.views.compose import _command_options_for_channel
 from core.models import (
+    ChatTaskSource,
     ChatSession,
     CommandAction,
     CommandChannelBinding,
@@ -362,6 +363,14 @@ class Phase1CommandEngineTests(TestCase):
         ).exists()
         self.assertTrue(ingress_exists)
         self.assertTrue(egress_exists)
+        self.assertTrue(
+            ChatTaskSource.objects.filter(
+                user=self.user,
+                service="signal",
+                channel_identifier="+15550000002",
+                enabled=True,
+            ).exists()
+        )
 
     def test_first_user_bp_command_auto_setup_is_idempotent(self):
         CommandProfile.objects.filter(user=self.user, slug="bp").delete()

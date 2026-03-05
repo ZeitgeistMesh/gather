@@ -53,3 +53,26 @@ class CommandRoutingVariantUITests(TestCase):
         row = self.profile.variant_policies.get(variant_key="bp_set")
         self.assertEqual("ai", row.generation_mode)
         self.assertTrue(row.send_status_to_egress)
+
+    def test_variant_policy_update_preserves_source_status_toggle(self):
+        response = self.client.post(
+            reverse("command_routing"),
+            {
+                "action": "variant_policy_update",
+                "profile_id": str(self.profile.id),
+                "variant_key": "bp_set",
+                "enabled": "1",
+                "generation_mode": "verbatim",
+                # Intentionally omit send_status_to_source to set it False.
+            },
+            follow=True,
+        )
+        self.assertEqual(200, response.status_code)
+        row = self.profile.variant_policies.get(variant_key="bp_set")
+        self.assertFalse(row.send_status_to_source)
+
+        # Rendering the page should not overwrite user policy decisions.
+        response = self.client.get(reverse("command_routing"))
+        self.assertEqual(200, response.status_code)
+        row.refresh_from_db()
+        self.assertFalse(row.send_status_to_source)

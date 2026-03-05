@@ -211,6 +211,119 @@ class TaskSettingsViewActionsTests(TestCase):
         )
 
 
+@override_settings(TASK_DERIVATION_USE_AI=False)
+class TaskAutoBootstrapTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user("task-auto-user", "task-auto@example.com", "x")
+        self.person = Person.objects.create(user=self.user, name="Bootstrap Chat")
+        self.identifier = PersonIdentifier.objects.create(
+            user=self.user,
+            person=self.person,
+            service="whatsapp",
+            identifier="120363402761690215@g.us",
+        )
+        self.session = ChatSession.objects.create(user=self.user, identifier=self.identifier)
+
+    def test_task_message_auto_creates_project_and_source(self):
+        msg = Message.objects.create(
+            user=self.user,
+            session=self.session,
+            sender_uuid="peer",
+            text="task: ship alpha",
+            ts=1000,
+            source_service="whatsapp",
+            source_chat_id="120363402761690215@g.us",
+        )
+        with patch("core.tasks.engine.send_message_raw", new=AsyncMock()):
+            async_to_sync(process_inbound_task_intelligence)(msg)
+        source = ChatTaskSource.objects.filter(
+            user=self.user,
+            service="whatsapp",
+            channel_identifier="120363402761690215@g.us",
+            enabled=True,
+        ).first()
+        self.assertIsNotNone(source)
+        self.assertTrue(TaskProject.objects.filter(user=self.user, id=source.project_id).exists())
+        self.assertEqual(1, DerivedTask.objects.filter(user=self.user).count())
+
+
+class TaskProjectDeleteGuardTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user("task-delete-user", "task-delete@example.com", "x")
+        self.client.force_login(self.user)
+        self.project = TaskProject.objects.create(user=self.user, name="Delete Me")
+        self.source = ChatTaskSource.objects.create(
+            user=self.user,
+            service="signal",
+            channel_identifier="+15550000001",
+            project=self.project,
+            enabled=True,
+        )
+
+    def test_project_delete_requires_exact_confirmation(self):
+        response = self.client.post(
+            reverse("tasks_hub"),
+            {
+                "action": "project_delete",
+                "project_id": str(self.project.id),
+                "confirm_name": "wrong",
+            },
+            follow=True,
+        )
+        self.assertEqual(200, response.status_code)
+        self.assertTrue(TaskProject.objects.filter(id=self.project.id, user=self.user).exists())
+
+    def test_project_delete_reseeds_default_mapping(self):
+        response = self.client.post(
+            reverse("tasks_hub"),
+            {
+                "action": "project_delete",
+                "project_id": str(self.project.id),
+                "confirm_name": "Delete Me",
+            },
+            follow=True,
+        )
+        self.assertEqual(200, response.status_code)
+        self.assertFalse(TaskProject.objects.filter(id=self.project.id, user=self.user).exists())
+        self.assertTrue(
+            ChatTaskSource.objects.filter(
+                user=self.user,
+                service="signal",
+                channel_identifier="+15550000001",
+                enabled=True,
+            ).exists()
+        )
+
+
+class TaskHubEmptyProjectVisibilityTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user("task-hub-user", "task-hub@example.com", "x")
+        self.client.force_login(self.user)
+        self.empty = TaskProject.objects.create(user=self.user, name="Empty")
+        self.used = TaskProject.objects.create(user=self.user, name="Used")
+        DerivedTask.objects.create(
+            user=self.user,
+            project=self.used,
+            title="Visible Task",
+            source_service="web",
+            source_channel="web-1",
+            reference_code="1",
+            status_snapshot="open",
+        )
+
+    def test_tasks_hub_hides_empty_projects_by_default(self):
+        response = self.client.get(reverse("tasks_hub"))
+        self.assertEqual(200, response.status_code)
+        projects = list(response.context["projects"])
+        self.assertEqual(["Used"], [str(row.name) for row in projects])
+
+    def test_tasks_hub_can_show_empty_projects(self):
+        response = self.client.get(reverse("tasks_hub"), {"show_empty": "1"})
+        self.assertEqual(200, response.status_code)
+        names = sorted(str(row.name) for row in response.context["projects"])
+        self.assertEqual(["Empty", "Used"], names)
+
+
 class TaskSettingsExternalChatLinkScopeTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user("task-link-user", "task-link@example.com", "x")
@@ -331,10 +444,29 @@ class CodexSettingsAndSubmitTests(TestCase):
             follow=True,
         )
         self.assertEqual(200, response.status_code)
-        self.assertTrue(CodexRun.objects.filter(user=self.user, task=self.task).exists())
-        self.assertTrue(ExternalSyncEvent.objects.filter(user=self.user, task=self.task, provider="codex_cli").exists())
+        run = CodexRun.objects.filter(user=self.user, task=self.task).order_by("-created_at").first()
+        self.assertIsNotNone(run)
+        self.assertEqual("waiting_approval", str(getattr(run, "status", "")))
+        event = ExternalSyncEvent.objects.filter(user=self.user, task=self.task, provider="codex_cli").order_by("-created_at").first()
+        self.assertIsNotNone(event)
+        self.assertEqual("waiting_approval", str(getattr(event, "status", "")))
+        self.assertTrue(
+            CodexPermissionRequest.objects.filter(
+                user=self.user,
+                codex_run=run,
+                status="pending",
+            ).exists()
+        )
 
     def test_codex_settings_page_and_approval_action(self):
+        waiting_event = ExternalSyncEvent.objects.create(
+            user=self.user,
+            task=self.task,
+            provider="codex_cli",
+            status="waiting_approval",
+            payload={},
+            error="",
+        )
         run = CodexRun.objects.create(
             user=self.user,
             task=self.task,
@@ -348,6 +480,7 @@ class CodexSettingsAndSubmitTests(TestCase):
         req = CodexPermissionRequest.objects.create(
             user=self.user,
             codex_run=run,
+            external_sync_event=waiting_event,
             approval_key="approve-me",
             summary="need approval",
             requested_permissions={"items": ["write"]},
@@ -365,5 +498,7 @@ class CodexSettingsAndSubmitTests(TestCase):
         self.assertEqual(200, response.status_code)
         req.refresh_from_db()
         run.refresh_from_db()
+        waiting_event.refresh_from_db()
         self.assertEqual("approved", req.status)
         self.assertEqual("approved_waiting_resume", run.status)
+        self.assertEqual("ok", waiting_event.status)

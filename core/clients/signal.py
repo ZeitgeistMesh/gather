@@ -642,6 +642,12 @@ class HandleMessage(Command):
                         actor=(
                             effective_source_uuid or effective_source_number or ""
                         ),
+                        target_author=str(
+                            (reaction_payload.get("raw") or {}).get("targetAuthorUuid")
+                            or (reaction_payload.get("raw") or {}).get("targetAuthor")
+                            or (reaction_payload.get("raw") or {}).get("targetAuthorNumber")
+                            or ""
+                        ),
                         remove=bool(reaction_payload.get("remove")),
                         payload=reaction_payload.get("raw") or {},
                     )
@@ -1308,6 +1314,12 @@ class SignalClient(ClientBase):
                             emoji=str(reaction_payload.get("emoji") or ""),
                             source_service="signal",
                             actor=(source_uuid or source_number or ""),
+                            target_author=str(
+                                (reaction_payload.get("raw") or {}).get("targetAuthorUuid")
+                                or (reaction_payload.get("raw") or {}).get("targetAuthor")
+                                or (reaction_payload.get("raw") or {}).get("targetAuthorNumber")
+                                or ""
+                            ),
                             remove=bool(reaction_payload.get("remove")),
                             payload=reaction_payload.get("raw") or {},
                         )
@@ -1453,6 +1465,12 @@ class SignalClient(ClientBase):
                         emoji=str(reaction_payload.get("emoji") or ""),
                         source_service="signal",
                         actor=(source_uuid or source_number or ""),
+                        target_author=str(
+                            (reaction_payload.get("raw") or {}).get("targetAuthorUuid")
+                            or (reaction_payload.get("raw") or {}).get("targetAuthor")
+                            or (reaction_payload.get("raw") or {}).get("targetAuthorNumber")
+                            or ""
+                        ),
                         remove=bool(reaction_payload.get("remove")),
                         payload=reaction_payload.get("raw") or {},
                     )

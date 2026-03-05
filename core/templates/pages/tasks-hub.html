@@ -14,7 +14,14 @@
             <h2 class="title is-6" style="margin: 0;">Projects</h2>
             <span class="tag task-ui-badge">{{ projects|length }}</span>
           </div>
-          <p class="help" style="margin-bottom: 0.45rem;">Create the project first, then map linked identifiers below in one click.</p>
+          <p class="help" style="margin-bottom: 0.45rem;">Projects are created automatically from chat usage. Use this panel for manual cleanup and mapping.</p>
+          <div class="buttons" style="margin-bottom:0.55rem;">
+            {% if show_empty_projects %}
+              <a class="button is-small is-light" href="{% url 'tasks_hub' %}">Hide empty projects</a>
+            {% else %}
+              <a class="button is-small is-light" href="{% url 'tasks_hub' %}?show_empty=1">Show empty projects</a>
+            {% endif %}
+          </div>
           <form method="post" style="margin-bottom: 0.75rem;">
             {% csrf_token %}
             <input type="hidden" name="action" value="project_create">
@@ -51,7 +58,7 @@
                     <div class="select is-small is-fullwidth">
                       <select name="project">
                         <option value="">Select project</option>
-                        {% for project in projects %}
+                        {% for project in project_choices %}
                           <option value="{{ project.id }}" {% if selected_project and selected_project.id == project.id %}selected{% endif %}>{{ project.name }}</option>
                         {% endfor %}
                       </select>
@@ -115,10 +122,11 @@
                   <span class="tag task-ui-badge">{{ project.epic_count }} epic{{ project.epic_count|pluralize }}</span>
                 </td>
                 <td class="has-text-right">
-                  <form method="post">
+                  <form method="post" onsubmit="const v=prompt('Type {{ project.name|escapejs }} to confirm delete'); if(v===null){return false;} this.confirm_name.value=v; return true;">
                     {% csrf_token %}
                     <input type="hidden" name="action" value="project_delete">
                     <input type="hidden" name="project_id" value="{{ project.id }}">
+                    <input type="hidden" name="confirm_name" value="">
                     <button class="button is-small is-danger is-light" type="submit">Delete</button>
                   </form>
                 </td>

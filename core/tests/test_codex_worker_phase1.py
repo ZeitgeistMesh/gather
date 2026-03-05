@@ -121,3 +121,62 @@ class CodexWorkerPhase1Tests(TestCase):
         request = CodexPermissionRequest.objects.get(approval_key="ak-worker-1")
         self.assertEqual("pending", request.status)
         self.assertEqual(str(run.id), str(request.codex_run_id))
+
+    @patch("core.management.commands.codex_worker.get_provider")
+    def test_approval_response_marks_original_waiting_event_ok(self, get_provider_mock):
+        waiting_event = ExternalSyncEvent.objects.create(
+            user=self.user,
+            provider="codex_cli",
+            status="waiting_approval",
+            payload={"action": "append_update", "provider_payload": {"mode": "default"}},
+            error="",
+        )
+        run = CodexRun.objects.create(
+            user=self.user,
+            project=self.project,
+            source_service="web",
+            source_channel="web-chan-1",
+            status="approved_waiting_resume",
+            request_payload={},
+            result_payload={},
+        )
+        CodexPermissionRequest.objects.create(
+            user=self.user,
+            codex_run=run,
+            external_sync_event=waiting_event,
+            approval_key="ak-worker-ok",
+            summary="needs permissions",
+            requested_permissions={"items": ["write"]},
+            resume_payload={"resume": True},
+            status="approved",
+        )
+        resume_event = ExternalSyncEvent.objects.create(
+            user=self.user,
+            provider="codex_cli",
+            status="pending",
+            payload={
+                "action": "append_update",
+                "provider_payload": {
+                    "mode": "approval_response",
+                    "approval_key": "ak-worker-ok",
+                    "codex_run_id": str(run.id),
+                },
+            },
+            error="",
+        )
+
+        class _Provider:
+            run_in_worker = True
+
+            def append_update(self, config, payload):
+                return ProviderResult(ok=True, payload={"status": "ok", "summary": "resumed"})
+
+            create_task = mark_complete = link_task = append_update
+
+        get_provider_mock.return_value = _Provider()
+        CodexWorkerCommand()._run_event(resume_event)
+
+        waiting_event.refresh_from_db()
+        resume_event.refresh_from_db()
+        self.assertEqual("ok", resume_event.status)
+        self.assertEqual("ok", waiting_event.status)
