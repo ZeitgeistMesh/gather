@@ -167,3 +167,5 @@ node_modules/
 .podman/
 .beads/
 .sisyphus/
+
+.container-home/

@@ -840,7 +840,6 @@ class XMPPComponent(ComponentXMPP):
                     connected = self.connect()
                     if connected is False:
                         raise RuntimeError("connect returned false")
-                    self.process(forever=False)
                     return
                 except Exception as exc:
                     self.log.warning("XMPP reconnect attempt failed: %s", exc)
@@ -1754,7 +1753,6 @@ class XMPPClient(ClientBase):
         self.client.loop = self.loop
 
         self.client.connect()
-        self.client.process(forever=False)
 
     async def start_typing_for_person(self, user, person_identifier):
         await self.client.send_typing_for_person(user, person_identifier, True)

@@ -136,3 +136,24 @@ class EventProjectionShadowTests(TestCase):
         )
         rendered = out.getvalue()
         self.assertIn("shadow compare:", rendered)
+
+    def test_management_command_supports_recent_only_switch(self):
+        Message.objects.create(
+            user=self.user,
+            session=self.session,
+            ts=int(time.time() * 1000),
+            sender_uuid="+15550000001",
+            text="recent-only",
+            source_service="signal",
+            source_message_id="recent-only-1",
+        )
+        out = StringIO()
+        call_command(
+            "event_projection_shadow",
+            user_id=str(self.user.id),
+            recent_only=True,
+            limit_sessions=5,
+            stdout=out,
+        )
+        rendered = out.getvalue()
+        self.assertIn("shadow compare:", rendered)

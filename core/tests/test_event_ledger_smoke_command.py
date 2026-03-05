@@ -1,6 +1,7 @@
 from io import StringIO
 
 from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.test import TestCase, override_settings
 
 from core.events.ledger import append_event_sync
@@ -45,3 +46,46 @@ class EventLedgerSmokeCommandTests(TestCase):
         rendered = out.getvalue()
         self.assertIn("event-ledger-smoke", rendered)
         self.assertIn("event_type_counts=", rendered)
+
+    def test_smoke_command_validates_required_types(self):
+        append_event_sync(
+            user=self.user,
+            session=self.session,
+            ts=1770000000001,
+            event_type="message_created",
+            direction="in",
+            origin_transport="signal",
+            origin_message_id="m-required",
+            payload={"message_id": "m-required"},
+        )
+        out = StringIO()
+        call_command(
+            "event_ledger_smoke",
+            user_id=str(self.user.id),
+            minutes=999999,
+            require_types="message_created",
+            stdout=out,
+        )
+        rendered = out.getvalue()
+        self.assertIn("required_types=", rendered)
+        self.assertIn("missing_required_types=[]", rendered)
+
+    def test_smoke_command_errors_when_required_type_missing(self):
+        with self.assertRaises(CommandError):
+            call_command(
+                "event_ledger_smoke",
+                user_id=str(self.user.id),
+                minutes=999999,
+                require_types="reaction_added",
+                stdout=StringIO(),
+            )
+
+    def test_smoke_command_errors_when_empty_and_fail_if_empty(self):
+        with self.assertRaises(CommandError):
+            call_command(
+                "event_ledger_smoke",
+                user_id=str(self.user.id),
+                minutes=1,
+                fail_if_empty=True,
+                stdout=StringIO(),
+            )
