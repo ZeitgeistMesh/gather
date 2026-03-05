@@ -257,5 +257,6 @@ class EventProjectionShadowAPI(SuperUserRequiredMixin, View):
                 "ok": True,
                 "result": compared,
                 "cause_summary": dict(compared.get("cause_counts") or {}),
+                "cause_samples": dict(compared.get("cause_samples") or {}),
             }
         )
