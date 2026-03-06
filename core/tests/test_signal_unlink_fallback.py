@@ -40,4 +40,3 @@ class SignalUnlinkFallbackTests(TestCase):
         self.assertTrue(result)
         self.assertEqual(2, mock_delete.call_count)
         mock_wipe.assert_called_once()
-

@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+from unittest.mock import patch
+
 from asgiref.sync import async_to_sync
 from django.test import TestCase
-from unittest.mock import patch
 
 from core.clients import signalapi
 
@@ -43,7 +44,9 @@ class _FakeClientSession:
 
 class SignalSendNormalizationTests(TestCase):
     def test_normalize_signal_recipient_phone_and_uuid(self):
-        self.assertEqual("+447700900000", signalapi.normalize_signal_recipient("447700900000"))
+        self.assertEqual(
+            "+447700900000", signalapi.normalize_signal_recipient("447700900000")
+        )
         self.assertEqual(
             "+447700900000", signalapi.normalize_signal_recipient("+44 7700-900000")
         )
@@ -71,4 +74,3 @@ class SignalSendNormalizationTests(TestCase):
         self.assertGreaterEqual(len(_FakeClientSession.posted_payloads), 1)
         first_payload = _FakeClientSession.posted_payloads[0]
         self.assertEqual(["+447700900000"], first_payload.get("recipients"))
-

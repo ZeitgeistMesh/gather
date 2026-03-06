@@ -3,7 +3,11 @@ from __future__ import annotations
 from django.test import TestCase
 
 from core.models import Person, PersonIdentifier, User
-from core.presence import AvailabilitySignal, latest_state_for_people, record_native_signal
+from core.presence import (
+    AvailabilitySignal,
+    latest_state_for_people,
+    record_native_signal,
+)
 from core.presence.inference import now_ms
 from core.views.compose import _compose_availability_payload, _context_base
 
