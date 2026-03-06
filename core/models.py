@@ -2334,6 +2334,8 @@ class DerivedTask(models.Model):
     reference_code = models.CharField(max_length=64, blank=True, default="")
     external_key = models.CharField(max_length=255, blank=True, default="")
     status_snapshot = models.CharField(max_length=64, blank=True, default="open")
+    due_date = models.DateField(null=True, blank=True)
+    assignee_identifier = models.CharField(max_length=255, blank=True, default="")
     immutable_payload = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
