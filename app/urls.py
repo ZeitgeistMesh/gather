@@ -35,6 +35,7 @@ from core.views import (
     osint,
     people,
     personas,
+    prosody,
     queues,
     sessions,
     signal,
@@ -97,6 +98,11 @@ urlpatterns = [
         "settings/system/memory-search/query/",
         system.MemorySearchQueryAPI.as_view(),
         name="system_memory_search_query",
+    ),
+    path(
+        "internal/prosody/auth/",
+        prosody.ProsodyAuthBridge.as_view(),
+        name="prosody_auth_bridge",
     ),
     path(
         "settings/command-routing/",

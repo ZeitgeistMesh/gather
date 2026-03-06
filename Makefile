@@ -61,3 +61,6 @@ token:
 		echo "Container '$(APP_CONTAINER)' is not running. Start the stack first with 'make run'." >&2; \
 		exit 125; \
 	fi
+
+mcp-rust-build:
+	cd rust/manticore-mcp-worker && cargo build --release

@@ -1,117 +1,208 @@
 {% extends "base.html" %}
 
 {% block content %}
-  <style>
-    .ai-stat-box {
-      height: 100%;
-      min-height: 92px;
-      margin: 0;
-    }
-  </style>
   <section class="section">
     <div class="container">
-      <h1 class="title is-4">AI Execution Log</h1>
-      <p class="subtitle is-6">Tracked model calls and usage metrics for this account.</p>
-
-      <article class="box">
-        <div class="columns is-multiline">
-          <div class="column is-6-mobile is-4-tablet is-3-desktop"><div class="box ai-stat-box"><p class="heading">Total Runs</p><p class="title is-6">{{ stats.total_runs }}</p></div></div>
-          <div class="column is-6-mobile is-4-tablet is-3-desktop"><div class="box ai-stat-box"><p class="heading">OK</p><p class="title is-6 has-text-success">{{ stats.total_ok }}</p></div></div>
-          <div class="column is-6-mobile is-4-tablet is-3-desktop"><div class="box ai-stat-box"><p class="heading">Failed</p><p class="title is-6 has-text-danger">{{ stats.total_failed }}</p></div></div>
-          <div class="column is-6-mobile is-4-tablet is-3-desktop"><div class="box ai-stat-box"><p class="heading">Success Rate</p><p class="title is-6 has-text-info">{{ stats.success_rate }}%</p></div></div>
-          <div class="column is-6-mobile is-4-tablet is-3-desktop"><div class="box ai-stat-box"><p class="heading">24h Runs</p><p class="title is-6">{{ stats.last_24h_runs }}</p></div></div>
-          <div class="column is-6-mobile is-4-tablet is-3-desktop"><div class="box ai-stat-box"><p class="heading">24h Failed</p><p class="title is-6 has-text-warning">{{ stats.last_24h_failed }}</p></div></div>
-          <div class="column is-6-mobile is-4-tablet is-3-desktop"><div class="box ai-stat-box"><p class="heading">7d Runs</p><p class="title is-6">{{ stats.last_7d_runs }}</p></div></div>
-          <div class="column is-6-mobile is-4-tablet is-3-desktop"><div class="box ai-stat-box"><p class="heading">Avg Duration</p><p class="title is-6">{{ stats.avg_duration_ms }}ms</p></div></div>
-          <div class="column is-6-mobile is-4-tablet is-3-desktop"><div class="box ai-stat-box"><p class="heading">Prompt Chars</p><p class="title is-6">{{ stats.total_prompt_chars }}</p></div></div>
-          <div class="column is-6-mobile is-4-tablet is-3-desktop"><div class="box ai-stat-box"><p class="heading">Response Chars</p><p class="title is-6">{{ stats.total_response_chars }}</p></div></div>
-          <div class="column is-6-mobile is-4-tablet is-3-desktop"><div class="box ai-stat-box"><p class="heading">Avg Prompt</p><p class="title is-6">{{ stats.avg_prompt_chars }}</p></div></div>
-          <div class="column is-6-mobile is-4-tablet is-3-desktop"><div class="box ai-stat-box"><p class="heading">Avg Response</p><p class="title is-6">{{ stats.avg_response_chars }}</p></div></div>
+      <div class="level">
+        <div class="level-left">
+          <div class="level-item">
+            <div>
+              <h1 class="title is-4">AI Execution Log</h1>
+              <p class="subtitle is-6">Tracked model calls and usage metrics for this account.</p>
+            </div>
+          </div>
         </div>
+        <div class="level-right">
+          <div class="level-item">
+            {% if stats.total_runs %}
+              <span class="tag is-success is-light">Tracking Active</span>
+            {% else %}
+              <span class="tag is-warning is-light">No Runs Yet</span>
+            {% endif %}
+          </div>
+        </div>
+      </div>
+
+      <article class="notification is-light">
+        <p class="is-size-7 has-text-grey-dark">Execution health at a glance</p>
+        <div class="tags mt-2">
+          <span class="tag is-light">Total {{ stats.total_runs }}</span>
+          <span class="tag is-success is-light">OK {{ stats.total_ok }}</span>
+          <span class="tag is-danger is-light">Failed {{ stats.total_failed }}</span>
+          <span class="tag is-info is-light">24h {{ stats.last_24h_runs }}</span>
+          <span class="tag is-warning is-light">24h Failed {{ stats.last_24h_failed }}</span>
+          <span class="tag is-link is-light">7d {{ stats.last_7d_runs }}</span>
+        </div>
+        <p class="is-size-7 has-text-grey-dark mt-3">Success Rate</p>
+        <progress class="progress is-link is-small" value="{{ stats.success_rate }}" max="100">{{ stats.success_rate }}%</progress>
       </article>
 
-      <div class="columns">
-        <div class="column is-6">
-          <article class="box">
-            <h2 class="title is-6">By Operation</h2>
-            <table class="table is-fullwidth is-size-7 is-striped">
-              <thead>
-                <tr><th>Operation</th><th>Total</th><th>OK</th><th>Failed</th></tr>
-              </thead>
-              <tbody>
-                {% for row in operation_breakdown %}
-                  <tr>
-                    <td>{{ row.operation|default:"(none)" }}</td>
-                    <td>{{ row.total }}</td>
-                    <td>{{ row.ok }}</td>
-                    <td>{{ row.failed }}</td>
-                  </tr>
-                {% empty %}
-                  <tr><td colspan="4">No runs yet.</td></tr>
-                {% endfor %}
-              </tbody>
-            </table>
+      <div class="columns is-multiline">
+        <div class="column is-12-tablet is-4-desktop">
+          <article class="card">
+            <header class="card-header">
+              <p class="card-header-title is-size-6">Reliability</p>
+            </header>
+            <div class="card-content">
+              <table class="table is-fullwidth is-narrow is-size-7">
+                <tbody>
+                  <tr><th>Total Runs</th><td>{{ stats.total_runs }}</td></tr>
+                  <tr><th>OK</th><td class="has-text-success">{{ stats.total_ok }}</td></tr>
+                  <tr><th>Failed</th><td class="has-text-danger">{{ stats.total_failed }}</td></tr>
+                  <tr><th>Success Rate</th><td>{{ stats.success_rate }}%</td></tr>
+                </tbody>
+              </table>
+            </div>
           </article>
         </div>
-        <div class="column is-6">
-          <article class="box">
-            <h2 class="title is-6">By Model</h2>
-            <table class="table is-fullwidth is-size-7 is-striped">
-              <thead>
-                <tr><th>Model</th><th>Total</th><th>OK</th><th>Failed</th></tr>
-              </thead>
-              <tbody>
-                {% for row in model_breakdown %}
-                  <tr>
-                    <td>{{ row.model|default:"(none)" }}</td>
-                    <td>{{ row.total }}</td>
-                    <td>{{ row.ok }}</td>
-                    <td>{{ row.failed }}</td>
-                  </tr>
-                {% empty %}
-                  <tr><td colspan="4">No runs yet.</td></tr>
-                {% endfor %}
-              </tbody>
-            </table>
+        <div class="column is-12-tablet is-4-desktop">
+          <article class="card">
+            <header class="card-header">
+              <p class="card-header-title is-size-6">Throughput</p>
+            </header>
+            <div class="card-content">
+              <table class="table is-fullwidth is-narrow is-size-7">
+                <tbody>
+                  <tr><th>Runs (24h)</th><td>{{ stats.last_24h_runs }}</td></tr>
+                  <tr><th>Failed (24h)</th><td>{{ stats.last_24h_failed }}</td></tr>
+                  <tr><th>Runs (7d)</th><td>{{ stats.last_7d_runs }}</td></tr>
+                  <tr><th>Avg Duration</th><td>{{ stats.avg_duration_ms }}ms</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+        </div>
+        <div class="column is-12-tablet is-4-desktop">
+          <article class="card">
+            <header class="card-header">
+              <p class="card-header-title is-size-6">Token Proxy (Chars)</p>
+            </header>
+            <div class="card-content">
+              <table class="table is-fullwidth is-narrow is-size-7">
+                <tbody>
+                  <tr><th>Total Prompt</th><td>{{ stats.total_prompt_chars }}</td></tr>
+                  <tr><th>Total Response</th><td>{{ stats.total_response_chars }}</td></tr>
+                  <tr><th>Avg Prompt</th><td>{{ stats.avg_prompt_chars }}</td></tr>
+                  <tr><th>Avg Response</th><td>{{ stats.avg_response_chars }}</td></tr>
+                </tbody>
+              </table>
+            </div>
           </article>
         </div>
       </div>
 
-      <article class="box">
-        <h2 class="title is-6">Recent Runs</h2>
-        <div class="table-container">
-          <table class="table is-fullwidth is-size-7 is-striped">
-            <thead>
-              <tr>
-                <th>Started</th>
-                <th>Status</th>
-                <th>Operation</th>
-                <th>Model</th>
-                <th>Messages</th>
-                <th>Prompt</th>
-                <th>Response</th>
-                <th>Duration</th>
-                <th>Error</th>
-              </tr>
-            </thead>
-            <tbody>
-              {% for run in runs %}
+      <div class="columns">
+        <div class="column is-6">
+          <article class="card">
+            <header class="card-header">
+              <p class="card-header-title is-size-6">By Operation</p>
+            </header>
+            <div class="card-content">
+              <div class="table-container">
+                <table class="table is-fullwidth is-size-7 is-striped is-hoverable">
+                  <thead>
+                    <tr><th>Operation</th><th>Total</th><th>OK</th><th>Failed</th></tr>
+                  </thead>
+                  <tbody>
+                    {% for row in operation_breakdown %}
+                      <tr>
+                        <td>{{ row.operation|default:"(none)" }}</td>
+                        <td>{{ row.total }}</td>
+                        <td class="has-text-success">{{ row.ok }}</td>
+                        <td class="has-text-danger">{{ row.failed }}</td>
+                      </tr>
+                    {% empty %}
+                      <tr><td colspan="4">No runs yet.</td></tr>
+                    {% endfor %}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </article>
+        </div>
+        <div class="column is-6">
+          <article class="card">
+            <header class="card-header">
+              <p class="card-header-title is-size-6">By Model</p>
+            </header>
+            <div class="card-content">
+              <div class="table-container">
+                <table class="table is-fullwidth is-size-7 is-striped is-hoverable">
+                  <thead>
+                    <tr><th>Model</th><th>Total</th><th>OK</th><th>Failed</th></tr>
+                  </thead>
+                  <tbody>
+                    {% for row in model_breakdown %}
+                      <tr>
+                        <td>{{ row.model|default:"(none)" }}</td>
+                        <td>{{ row.total }}</td>
+                        <td class="has-text-success">{{ row.ok }}</td>
+                        <td class="has-text-danger">{{ row.failed }}</td>
+                      </tr>
+                    {% empty %}
+                      <tr><td colspan="4">No runs yet.</td></tr>
+                    {% endfor %}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </article>
+        </div>
+      </div>
+
+      <article class="card">
+        <header class="card-header">
+          <p class="card-header-title is-size-6">Recent Runs</p>
+        </header>
+        <div class="card-content">
+          <div class="table-container">
+            <table class="table is-fullwidth is-size-7 is-striped is-hoverable">
+              <thead>
                 <tr>
-                  <td>{{ run.started_at }}</td>
-                  <td>{{ run.status }}</td>
-                  <td>{{ run.operation|default:"-" }}</td>
-                  <td>{{ run.model|default:"-" }}</td>
-                  <td>{{ run.message_count }}</td>
-                  <td>{{ run.prompt_chars }}</td>
-                  <td>{{ run.response_chars }}</td>
-                  <td>{% if run.duration_ms %}{{ run.duration_ms }}ms{% else %}-{% endif %}</td>
-                  <td style="max-width: 26rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="{{ run.error }}">{{ run.error|default:"-" }}</td>
+                  <th>Started</th>
+                  <th>Status</th>
+                  <th>Operation</th>
+                  <th>Model</th>
+                  <th>Messages</th>
+                  <th>Prompt</th>
+                  <th>Response</th>
+                  <th>Duration</th>
+                  <th>Error</th>
                 </tr>
-              {% empty %}
-                <tr><td colspan="9">No runs yet.</td></tr>
-              {% endfor %}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {% for run in runs %}
+                  <tr>
+                    <td>{{ run.started_at }}</td>
+                    <td>
+                      {% if run.status == "ok" %}
+                        <span class="tag is-success is-light">ok</span>
+                      {% elif run.status == "failed" %}
+                        <span class="tag is-danger is-light">failed</span>
+                      {% else %}
+                        <span class="tag is-light">{{ run.status }}</span>
+                      {% endif %}
+                    </td>
+                    <td>{{ run.operation|default:"-" }}</td>
+                    <td>{{ run.model|default:"-" }}</td>
+                    <td>{{ run.message_count }}</td>
+                    <td>{{ run.prompt_chars }}</td>
+                    <td>{{ run.response_chars }}</td>
+                    <td>{% if run.duration_ms %}{{ run.duration_ms }}ms{% else %}-{% endif %}</td>
+                    <td>
+                      {% if run.error %}
+                        <span title="{{ run.error }}">{{ run.error|truncatechars:120 }}</span>
+                      {% else %}
+                        -
+                      {% endif %}
+                    </td>
+                  </tr>
+                {% empty %}
+                  <tr><td colspan="9">No runs yet.</td></tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
         </div>
       </article>
     </div>

@@ -5,7 +5,7 @@ from django.test import TestCase
 from core.models import Person, PersonIdentifier, User
 from core.presence import AvailabilitySignal, latest_state_for_people, record_native_signal
 from core.presence.inference import now_ms
-from core.views.compose import _context_base
+from core.views.compose import _compose_availability_payload, _context_base
 
 
 class PresenceQueryAndComposeContextTests(TestCase):
@@ -48,3 +48,30 @@ class PresenceQueryAndComposeContextTests(TestCase):
         )
         self.assertIsNotNone(base["person_identifier"])
         self.assertEqual(str(self.person.id), str(base["person"].id))
+
+    def test_compose_availability_payload_falls_back_to_cross_service(self):
+        ts_value = now_ms()
+        record_native_signal(
+            AvailabilitySignal(
+                user=self.user,
+                person=self.person,
+                person_identifier=self.identifier,
+                service="whatsapp",
+                source_kind="message_in",
+                availability_state="available",
+                confidence=0.9,
+                ts=ts_value,
+            )
+        )
+        enabled, slices, summary = _compose_availability_payload(
+            user=self.user,
+            person=self.person,
+            service="signal",
+            range_start=ts_value - 60000,
+            range_end=ts_value + 60000,
+        )
+        self.assertTrue(enabled)
+        self.assertGreaterEqual(len(slices), 1)
+        self.assertEqual("whatsapp", str(slices[0].get("service")))
+        self.assertEqual("available", str(summary.get("state")))
+        self.assertTrue(bool(summary.get("is_cross_service")))

@@ -119,6 +119,7 @@ Core components:
 - `core/clients/signal.py`, `core/clients/signalapi.py`: Signal event + REST transport handling.
 - `core/clients/whatsapp.py`: Neonize-backed runtime transport.
 - `core/clients/xmpp.py`: XMPP component bridge and media upload relay.
+- `rust/manticore-mcp-worker`: optional ultra-light MCP frontend for direct Manticore status/query/maintenance.
 - `core/views/compose.py`: Manual compose UX, polling/ws, send pipeline, media blob endpoint.
 - `core/views/workspace.py`: AI workspace operations and insight surfaces.
 - `core/views/osint.py`: Search/workspace OSINT interactions.
