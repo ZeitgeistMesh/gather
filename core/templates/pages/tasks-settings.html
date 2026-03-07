@@ -413,6 +413,63 @@
                 </tbody>
               </table>
             </article>
+            <hr>
+            <form method="post">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="provider_update">
+              <input type="hidden" name="provider" value="claude_cli">
+              <label class="checkbox"><input type="checkbox" name="enabled" value="1" {% if claude_provider_config and claude_provider_config.enabled %}checked{% endif %}> Enable Claude CLI provider</label>
+              <p class="help">Claude task-sync runs in the same dedicated worker (<code>python manage.py codex_worker</code>).</p>
+              <p class="help">This provider config is global per-user and shared across all projects/chats.</p>
+              <div class="field" style="margin-top:0.5rem;">
+                <label class="label is-size-7">Command</label>
+                <input class="input is-small" name="command" value="{{ claude_provider_settings.command }}" placeholder="claude">
+              </div>
+              <div class="field">
+                <label class="label is-size-7">Workspace Root</label>
+                <input class="input is-small" name="workspace_root" value="{{ claude_provider_settings.workspace_root }}" placeholder="/code/xf">
+              </div>
+              <div class="field">
+                <label class="label is-size-7">Default Profile</label>
+                <input class="input is-small" name="default_profile" value="{{ claude_provider_settings.default_profile }}" placeholder="default">
+              </div>
+              <div class="field">
+                <label class="label is-size-7">Timeout Seconds</label>
+                <input class="input is-small" type="number" min="1" name="timeout_seconds" value="{{ claude_provider_settings.timeout_seconds }}">
+              </div>
+              <div class="field">
+                <label class="label is-size-7">Approver Service</label>
+                <input class="input is-small" name="approver_service" value="{{ claude_provider_settings.approver_service }}" placeholder="signal">
+              </div>
+              <div class="field">
+                <label class="label is-size-7">Approver Identifier</label>
+                <input class="input is-small" name="approver_identifier" value="{{ claude_provider_settings.approver_identifier }}" placeholder="+15550000001">
+              </div>
+              <div style="margin-top:0.5rem;">
+                <button class="button is-small is-link is-light" type="submit">Save Claude Provider</button>
+              </div>
+            </form>
+            <hr>
+            <article class="box" style="margin-top:0.5rem;">
+              <h4 class="title is-7">Claude Compact Summary</h4>
+              <p class="help">
+                Health:
+                {% if claude_compact_summary.healthcheck_ok %}
+                  <span class="tag is-success is-light">online</span>
+                {% else %}
+                  <span class="tag is-danger is-light">offline</span>
+                {% endif %}
+                {% if claude_compact_summary.healthcheck_error %}
+                  <code>{{ claude_compact_summary.healthcheck_error }}</code>
+                {% endif %}
+              </p>
+              <div class="tags">
+                <span class="tag is-light">pending {{ claude_compact_summary.queue_counts.pending }}</span>
+                <span class="tag is-warning is-light">waiting_approval {{ claude_compact_summary.queue_counts.waiting_approval }}</span>
+                <span class="tag is-danger is-light">failed {{ claude_compact_summary.queue_counts.failed }}</span>
+                <span class="tag is-success is-light">ok {{ claude_compact_summary.queue_counts.ok }}</span>
+              </div>
+            </article>
             <p class="help">Browse all derived tasks in <a href="{% url 'tasks_hub' %}">Tasks Hub</a>.</p>
           </section>
         </div>

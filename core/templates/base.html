@@ -400,8 +400,11 @@
               </a>
 
               <div class="navbar-dropdown">
-                <a class="navbar-item" href="{% url 'two_factor:profile' %}">
+                <a class="navbar-item" href="{% url 'security_settings' %}">
                   Security
+                </a>
+                <a class="navbar-item" href="{% url 'two_factor:profile' %}">
+                  2FA
                 </a>
                 <a class="navbar-item" href="{% url 'notifications_update' type='page' %}">
                   Notifications

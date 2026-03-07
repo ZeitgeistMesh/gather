@@ -1,5 +1,6 @@
 QUADLET_MGR := ./scripts/quadlet/manage.sh
 MODULES ?= core.tests
+TOKEN_USER ?= m
 STACK_ID_CLEAN := $(shell sid="$${GIA_STACK_ID:-$${STACK_ID:-}}"; sid=$$(printf "%s" "$$sid" | tr -cs 'a-zA-Z0-9._-' '-' | sed 's/^-*//; s/-*$$//'); printf "%s" "$$sid")
 STACK_SUFFIX := $(if $(STACK_ID_CLEAN),_$(STACK_ID_CLEAN),)
 APP_CONTAINER := gia$(STACK_SUFFIX)
@@ -56,7 +57,7 @@ auth:
 
 token:
 	@if podman ps --format '{{.Names}}' | grep -qx "$(APP_CONTAINER)"; then \
-		podman exec "$(APP_CONTAINER)" sh -lc "cd /code && . /venv/bin/activate && python manage.py addstatictoken m"; \
+		podman exec "$(APP_CONTAINER)" sh -lc "cd /code && . /venv/bin/activate && python manage.py addstatictoken $(TOKEN_USER)"; \
 	else \
 		echo "Container '$(APP_CONTAINER)' is not running. Start the stack first with 'make run'." >&2; \
 		exit 125; \

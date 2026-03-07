@@ -158,12 +158,37 @@
                   <td>{{ row.status_snapshot }}</td>
                   <td>
                     <a class="button is-small is-light" href="{% url 'tasks_task' task_id=row.id %}">Open</a>
-                    <form method="post" action="{% url 'tasks_codex_submit' %}" style="display:inline;">
-                      {% csrf_token %}
-                      <input type="hidden" name="task_id" value="{{ row.id }}">
-                      <input type="hidden" name="next" value="{% url 'tasks_hub' %}">
-                      <button class="button is-small is-link is-light" type="submit">Send to Codex</button>
-                    </form>
+                    {% if enabled_providers|length == 1 %}
+                      <form method="post" action="{% url 'tasks_codex_submit' %}" style="display:inline;">
+                        {% csrf_token %}
+                        <input type="hidden" name="task_id" value="{{ row.id }}">
+                        <input type="hidden" name="next" value="{% url 'tasks_hub' %}">
+                        <input type="hidden" name="provider" value="{{ enabled_providers.0 }}">
+                        <button class="button is-small is-link is-light" type="submit">
+                          Send to {% if enabled_providers.0 == "claude_cli" %}Claude{% else %}Codex{% endif %}
+                        </button>
+                      </form>
+                    {% elif enabled_providers %}
+                      <form method="post" action="{% url 'tasks_codex_submit' %}" style="display:inline;">
+                        {% csrf_token %}
+                        <input type="hidden" name="task_id" value="{{ row.id }}">
+                        <input type="hidden" name="next" value="{% url 'tasks_hub' %}">
+                        <div class="field has-addons" style="display:inline-flex;">
+                          <div class="control">
+                            <div class="select is-small">
+                              <select name="provider">
+                                {% for p in enabled_providers %}
+                                  <option value="{{ p }}">{% if p == "claude_cli" %}Claude{% else %}Codex{% endif %}</option>
+                                {% endfor %}
+                              </select>
+                            </div>
+                          </div>
+                          <div class="control">
+                            <button class="button is-small is-link is-light" type="submit">Send</button>
+                          </div>
+                        </div>
+                      </form>
+                    {% endif %}
                   </td>
                 </tr>
               {% empty %}

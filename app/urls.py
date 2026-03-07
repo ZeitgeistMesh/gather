@@ -60,6 +60,11 @@ urlpatterns = [
         name="notifications_update",
     ),
     path(
+        "settings/security/",
+        system.SecurityPage.as_view(),
+        name="security_settings",
+    ),
+    path(
         "settings/system/",
         system.SystemSettings.as_view(),
         name="system_settings",

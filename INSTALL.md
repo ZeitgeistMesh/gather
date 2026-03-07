@@ -85,7 +85,7 @@ make auth
 Optional static token helper:
 
 ```bash
-make token
+make token TOKEN_USER=<your_username>
 ```
 
 ## 6) Logs and health checks
