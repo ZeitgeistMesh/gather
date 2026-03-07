@@ -3,8 +3,7 @@
 {% block content %}
 <section class="section">
   <div class="container">
-    <h1 class="title is-4">Security</h1>
-
+    {% if show_encryption %}
     <div class="columns is-desktop is-variable is-8">
       <div class="column">
         <div class="box">
@@ -102,7 +101,9 @@
         </div>
       </div>
     </div>
+    {% endif %}
 
+    {% if show_permission %}
     <div class="box">
       <h2 class="title is-6">Global Scope Override</h2>
       <p class="is-size-7 has-text-grey mb-3">
@@ -194,14 +195,24 @@
               <label class="label is-size-7 mb-1">Require OMEMO</label>
               <div class="is-flex is-align-items-center" style="gap:0.5rem;">
                 <span class="tag is-size-7" data-global-mode-label="require_omemo"></span>
-                <button type="button" class="button is-small is-light" data-global-change-toggle="require_omemo">Change Global</button>
+                <button
+                  type="button"
+                  class="button is-small is-light"
+                  data-global-change-toggle="require_omemo"
+                  {% if security_settings.require_omemo %}disabled title="Disable 'Require OMEMO encryption' in Encryption settings to edit this override."{% endif %}
+                >
+                  Change Global
+                </button>
               </div>
             </div>
             <div class="buttons has-addons is-hidden" data-global-mode-picker="require_omemo">
-              <button class="button is-small" type="button" data-global-mode-set="require_omemo" data-mode="per_scope">Per Scope</button>
-              <button class="button is-small" type="button" data-global-mode-set="require_omemo" data-mode="on">Force On</button>
-              <button class="button is-small" type="button" data-global-mode-set="require_omemo" data-mode="off">Force Off</button>
+              <button class="button is-small" type="button" data-global-mode-set="require_omemo" data-mode="per_scope"{% if security_settings.require_omemo %} disabled{% endif %}>Per Scope</button>
+              <button class="button is-small" type="button" data-global-mode-set="require_omemo" data-mode="on"{% if security_settings.require_omemo %} disabled{% endif %}>Force On</button>
+              <button class="button is-small" type="button" data-global-mode-set="require_omemo" data-mode="off"{% if security_settings.require_omemo %} disabled{% endif %}>Force Off</button>
             </div>
+            {% if security_settings.require_omemo %}
+            <p class="help is-size-7 has-text-grey">Locked by Encryption setting: disable "Require OMEMO encryption" to edit this override.</p>
+            {% endif %}
           </div>
           <div class="field mb-3">
             <div class="is-flex is-justify-content-space-between is-align-items-center">
@@ -263,7 +274,7 @@
     </div>
 
     <div class="box">
-      <h2 class="title is-6">Command Security Scopes</h2>
+      <h2 class="title is-6">Fine-Grained Security Scopes</h2>
       <p class="is-size-7 has-text-grey mb-3">
         Choose a top-level category, expand a scope, then click <strong>Change</strong> to edit that scope.
       </p>
@@ -319,7 +330,7 @@
                 <input class="scope-editable" data-lock-state="{% if row.enabled_locked %}locked{% else %}free{% endif %}" type="checkbox" name="policy_enabled"{% if row.enabled %} checked{% endif %}{% if row.enabled_locked %} disabled{% endif %}>
                 Scope Enabled
               </label>
-              <label class="checkbox mr-4" title="{% if row.require_omemo_locked %}{{ row.lock_help }}{% endif %}">
+              <label class="checkbox mr-4" title="{% if row.require_omemo_locked %}{{ row.require_omemo_lock_help }}{% endif %}">
                 <input class="scope-editable" data-lock-state="{% if row.require_omemo_locked %}locked{% else %}free{% endif %}" type="checkbox" name="policy_require_omemo"{% if row.require_omemo %} checked{% endif %}{% if row.require_omemo_locked %} disabled{% endif %}>
                 Require OMEMO
               </label>
@@ -380,7 +391,9 @@
       </div>
       {% endfor %}
     </div>
+    {% endif %}
 
+    {% if show_encryption %}
     <div class="box">
       <h2 class="title is-6">OMEMO Enablement Plan</h2>
       <p class="is-size-7 has-text-grey mb-3">Complete each step to achieve end-to-end encrypted messaging with the gateway.</p>
@@ -402,6 +415,7 @@
         </tbody>
       </table>
     </div>
+    {% endif %}
 
   </div>
 </section>

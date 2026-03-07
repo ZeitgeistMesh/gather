@@ -1,6 +1,7 @@
 {% load static %}
 {% load cache %}
 {% load page_title %}
+{% load accessibility %}
 
 <!DOCTYPE html>
 <html lang="en-GB">
@@ -290,10 +291,26 @@
       .osint-search-form .button.is-fullwidth {
         width: 100%;
       }
+      .navbar-dropdown .navbar-item.is-current-route {
+        background-color: rgba(50, 115, 220, 0.14) !important;
+        color: #1f4f99 !important;
+        font-weight: 600;
+      }
+      .security-page-tabs a {
+        transition: background-color 0.15s ease-in-out, color 0.15s ease-in-out;
+      }
+      .reduced-motion,
+      .reduced-motion * {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+      }
 
     </style>
   </head>
-  <body>
+  {% get_accessibility_settings request.user as a11y_settings %}
+  <body{% if a11y_settings and a11y_settings.disable_animations %} class="reduced-motion"{% endif %}>
 
     <nav class="navbar" role="navigation" aria-label="main navigation">
       <div class="navbar-brand">
@@ -343,6 +360,31 @@
             <a class="navbar-item" href="{% url 'ai_workspace' %}">
               AI
             </a>
+            <div class="navbar-item has-dropdown is-hoverable">
+              <a class="navbar-link">
+                Security
+              </a>
+              <div class="navbar-dropdown">
+                <a
+                  class="navbar-item{% if request.resolver_match.url_name == 'encryption_settings' or request.resolver_match.url_name == 'security_settings' %} is-current-route{% endif %}"
+                  href="{% url 'encryption_settings' %}"
+                >
+                  Encryption
+                </a>
+                <a
+                  class="navbar-item{% if request.resolver_match.url_name == 'permission_settings' %} is-current-route{% endif %}"
+                  href="{% url 'permission_settings' %}"
+                >
+                  Permission
+                </a>
+                <a
+                  class="navbar-item{% if request.resolver_match.url_name == 'security_2fa' or request.resolver_match.namespace == 'two_factor' %} is-current-route{% endif %}"
+                  href="{% url 'security_2fa' %}"
+                >
+                  2FA
+                </a>
+              </div>
+            </div>
             <a class="navbar-item" href="{% url 'osint_search' type='page' %}">
               Search
             </a>
@@ -400,38 +442,47 @@
               </a>
 
               <div class="navbar-dropdown">
-                <a class="navbar-item" href="{% url 'security_settings' %}">
-                  Security
-                </a>
-                <a class="navbar-item" href="{% url 'two_factor:profile' %}">
-                  2FA
-                </a>
-                <a class="navbar-item" href="{% url 'notifications_update' type='page' %}">
+                <div class="navbar-item has-text-weight-semibold is-size-7 has-text-grey">
+                  General
+                </div>
+                <a class="navbar-item{% if request.resolver_match.url_name == 'notifications_settings' or request.resolver_match.url_name == 'notifications_update' %} is-current-route{% endif %}" href="{% url 'notifications_settings' %}">
                   Notifications
                 </a>
-                <a class="navbar-item" href="{% url 'ais' type='page' %}">
-                  Models
-                </a>
-                <a class="navbar-item" href="{% url 'command_routing' %}">
-                  Command Routing
-                </a>
-                <a class="navbar-item" href="{% url 'tasks_settings' %}">
-                  Task Settings
-                </a>
-                <a class="navbar-item" href="{% url 'availability_settings' %}">
-                  Availability
-                </a>
-                <a class="navbar-item" href="{% url 'translation_settings' %}">
-                  Translation
-                </a>
-                <a class="navbar-item" href="{% url 'ai_execution_log' %}">
-                  AI Execution Log
-                </a>
                 {% if user.is_superuser %}
-                  <a class="navbar-item" href="{% url 'system_settings' %}">
+                  <a class="navbar-item{% if request.resolver_match.url_name == 'system_settings' %} is-current-route{% endif %}" href="{% url 'system_settings' %}">
                     System
                   </a>
                 {% endif %}
+                <hr class="navbar-divider">
+                <div class="navbar-item has-text-weight-semibold is-size-7 has-text-grey">
+                  AI
+                </div>
+                <a class="navbar-item{% if request.resolver_match.url_name == 'ai_models' or request.resolver_match.url_name == 'ais' %} is-current-route{% endif %}" href="{% url 'ai_models' %}">
+                  Models
+                </a>
+                <a class="navbar-item{% if request.resolver_match.url_name == 'ai_execution_log' %} is-current-route{% endif %}" href="{% url 'ai_execution_log' %}">
+                  Traces
+                </a>
+                <hr class="navbar-divider">
+                <div class="navbar-item has-text-weight-semibold is-size-7 has-text-grey">
+                  Modules
+                </div>
+                <a class="navbar-item{% if request.resolver_match.url_name == 'command_routing' %} is-current-route{% endif %}" href="{% url 'command_routing' %}">
+                  Commands
+                </a>
+                <a class="navbar-item{% if request.resolver_match.url_name == 'tasks_settings' %} is-current-route{% endif %}" href="{% url 'tasks_settings' %}">
+                  Tasks
+                </a>
+                <a class="navbar-item{% if request.resolver_match.url_name == 'translation_settings' %} is-current-route{% endif %}" href="{% url 'translation_settings' %}">
+                  Translation
+                </a>
+                <a class="navbar-item{% if request.resolver_match.url_name == 'availability_settings' %} is-current-route{% endif %}" href="{% url 'availability_settings' %}">
+                  Availability
+                </a>
+                <hr class="navbar-divider">
+                <a class="navbar-item{% if request.resolver_match.url_name == 'accessibility_settings' %} is-current-route{% endif %}" href="{% url 'accessibility_settings' %}">
+                  Accessibility
+                </a>
               </div>
             </div>
           {% endif %}
@@ -682,8 +733,9 @@
     </script>
     {% block outer_content %}
     {% endblock %}
-    <section class="section">
+    <div>
       <div class="container">
+        {% include "partials/settings-hierarchy-nav.html" %}
         {% block content_wrapper %}
           {% block content %}
           {% endblock %}
@@ -695,6 +747,6 @@
         <div id="widgets-here" style="display: none;">
         </div>
       </div>
-    </section>
+    </div>
   </body>
 </html>
