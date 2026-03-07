@@ -123,7 +123,9 @@ class BPFallbackTests(TransactionTestCase):
         run = CommandRun.objects.get(trigger_message=trigger, profile=self.profile)
         self.assertEqual("failed", run.status)
         self.assertIn("bp_ai_failed", str(run.error))
-        self.assertFalse(BusinessPlanDocument.objects.filter(trigger_message=trigger).exists())
+        self.assertFalse(
+            BusinessPlanDocument.objects.filter(trigger_message=trigger).exists()
+        )
 
     def test_bp_uses_same_ai_selection_order_as_compose(self):
         AI.objects.create(

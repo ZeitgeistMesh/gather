@@ -72,9 +72,13 @@ def queue_codex_event_with_pre_approval(
         },
     )
 
-    cfg = TaskProviderConfig.objects.filter(user=user, provider=provider, enabled=True).first()
+    cfg = TaskProviderConfig.objects.filter(
+        user=user, provider=provider, enabled=True
+    ).first()
     settings_payload = dict(getattr(cfg, "settings", {}) or {})
-    approver_service = str(settings_payload.get("approver_service") or "").strip().lower()
+    approver_service = (
+        str(settings_payload.get("approver_service") or "").strip().lower()
+    )
     approver_identifier = str(settings_payload.get("approver_identifier") or "").strip()
     if approver_service and approver_identifier:
         try:

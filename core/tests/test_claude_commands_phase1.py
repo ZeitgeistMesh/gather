@@ -8,10 +8,10 @@ from core.commands.engine import process_inbound_message
 from core.commands.handlers.claude import parse_claude_command
 from core.models import (
     ChatSession,
-    CommandChannelBinding,
-    CommandProfile,
     CodexPermissionRequest,
     CodexRun,
+    CommandChannelBinding,
+    CommandProfile,
     DerivedTask,
     ExternalSyncEvent,
     Message,
@@ -45,7 +45,9 @@ class ClaudeCommandParserTests(TestCase):
 
 class ClaudeCommandExecutionTests(TestCase):
     def setUp(self):
-        self.user = User.objects.create_user("claude-cmd-user", "claude-cmd@example.com", "x")
+        self.user = User.objects.create_user(
+            "claude-cmd-user", "claude-cmd@example.com", "x"
+        )
         self.person = Person.objects.create(user=self.user, name="Claude Cmd")
         self.identifier = PersonIdentifier.objects.create(
             user=self.user,
@@ -53,7 +55,9 @@ class ClaudeCommandExecutionTests(TestCase):
             service="web",
             identifier="web-chan-1",
         )
-        self.session = ChatSession.objects.create(user=self.user, identifier=self.identifier)
+        self.session = ChatSession.objects.create(
+            user=self.user, identifier=self.identifier
+        )
         self.project = TaskProject.objects.create(user=self.user, name="Project A")
         self.task = DerivedTask.objects.create(
             user=self.user,
@@ -202,7 +206,9 @@ class ClaudeCommandExecutionTests(TestCase):
             channel_identifier="approver-chan",
             enabled=True,
         )
-        trigger = self._msg("#claude approve cl-ak-123#", source_chat_id="approver-chan")
+        trigger = self._msg(
+            "#claude approve cl-ak-123#", source_chat_id="approver-chan"
+        )
         results = async_to_sync(process_inbound_message)(
             CommandContext(
                 service="web",

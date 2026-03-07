@@ -48,7 +48,9 @@ class TasksPagesManagementTests(TestCase):
         self.assertEqual(200, response.status_code)
         project = TaskProject.objects.get(user=self.user, name="Ops")
         self.assertIsNotNone(project)
-        self.assertFalse(ChatTaskSource.objects.filter(user=self.user, project=project).exists())
+        self.assertFalse(
+            ChatTaskSource.objects.filter(user=self.user, project=project).exists()
+        )
 
     def test_tasks_hub_can_map_identifier_to_selected_project(self):
         project = TaskProject.objects.create(user=self.user, name="Mapped")
@@ -108,7 +110,9 @@ class TasksPagesManagementTests(TestCase):
             follow=True,
         )
         self.assertEqual(200, delete_response.status_code)
-        self.assertFalse(TaskEpic.objects.filter(project=project, name="Phase 1").exists())
+        self.assertFalse(
+            TaskEpic.objects.filter(project=project, name="Phase 1").exists()
+        )
 
     def test_project_page_can_assign_and_clear_task_epic(self):
         project = TaskProject.objects.create(user=self.user, name="Roadmap")
@@ -179,9 +183,13 @@ class TasksPagesManagementTests(TestCase):
             follow=True,
         )
         self.assertEqual(200, response.status_code)
-        self.assertTrue(TaskEpic.objects.filter(project=project, name="Phase 2").exists())
+        self.assertTrue(
+            TaskEpic.objects.filter(project=project, name="Phase 2").exists()
+        )
         self.assertTrue(mocked_send.await_count >= 1)
-        payloads = [str(call.kwargs.get("text") or "") for call in mocked_send.await_args_list]
+        payloads = [
+            str(call.kwargs.get("text") or "") for call in mocked_send.await_args_list
+        ]
         self.assertTrue(any("whatsapp usage" in row.lower() for row in payloads))
         self.assertTrue(any("add task to epic" in row.lower() for row in payloads))
 
@@ -266,7 +274,9 @@ class TasksPagesManagementTests(TestCase):
             reference_code="2",
             status_snapshot="open",
         )
-        response = self.client.get(reverse("tasks_project", kwargs={"project_id": str(project.id)}))
+        response = self.client.get(
+            reverse("tasks_project", kwargs={"project_id": str(project.id)})
+        )
         self.assertEqual(200, response.status_code)
         self.assertContains(
             response,
@@ -302,7 +312,9 @@ class TasksPagesManagementTests(TestCase):
             payload={"source": "signal", "emoji": "❤️", "reason": "heart_reaction"},
         )
 
-        response = self.client.get(reverse("tasks_task", kwargs={"task_id": str(task.id)}))
+        response = self.client.get(
+            reverse("tasks_task", kwargs={"task_id": str(task.id)})
+        )
         self.assertEqual(200, response.status_code)
         self.assertContains(response, "View payload JSON")
         self.assertContains(response, "<strong>source</strong>: signal", html=True)

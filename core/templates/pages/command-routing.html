@@ -393,7 +393,10 @@
       {% endfor %}
 
       <article class="box" id="bp-documents">
-        <h2 class="title is-6">Business Plan Documents</h2>
+        <div class="is-flex is-justify-content-space-between is-align-items-center mb-2">
+          <h2 class="title is-6 mb-0">Recent Business Plan Documents</h2>
+          <a class="button is-small is-link is-light" href="{% url 'business_plan_inbox' %}">Open Business Plan Inbox</a>
+        </div>
         <table class="table is-fullwidth is-striped is-size-7">
           <thead>
             <tr><th scope="col">Title</th><th scope="col">Status</th><th scope="col">Source</th><th scope="col">Updated</th><th scope="col">Actions</th></tr>

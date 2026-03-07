@@ -13,7 +13,9 @@ class ComposeReactTests(TestCase):
         self.user = User.objects.create_user("compose-react", "react@example.com", "pw")
         self.client.force_login(self.user)
 
-    def _build_message(self, *, service: str, identifier: str, source_message_id: str = ""):
+    def _build_message(
+        self, *, service: str, identifier: str, source_message_id: str = ""
+    ):
         person = Person.objects.create(user=self.user, name=f"{service} person")
         person_identifier = PersonIdentifier.objects.create(
             user=self.user,

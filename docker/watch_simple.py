@@ -14,6 +14,7 @@ Example:
 Touching a file under the watched path will trigger a restart of the target
 container; e.g. `touch /code/core/__restart__` will cause the watcher to act.
 """
+
 import os
 import subprocess
 import sys

@@ -12,7 +12,7 @@
 
     <div class="is-flex is-justify-content-space-between is-align-items-center" style="margin-bottom: 0.75rem; gap: 0.5rem; flex-wrap: wrap;">
       <div>
-        <h3 class="title is-6" style="margin-bottom: 0.15rem;">Outgoing Queue</h3>
+        <h3 class="title is-6" style="margin-bottom: 0.15rem;">Approvals Queue</h3>
         <p class="is-size-7">Review queued drafts and approve or reject each message.</p>
       </div>
       <span class="tag is-dark is-medium">{{ object_list|length }} pending</span>
@@ -57,7 +57,7 @@
               </div>
 
               <div class="is-flex is-justify-content-space-between is-align-items-center" style="gap: 0.5rem; flex-wrap: wrap;">
-                <small class="has-text-grey">Queue ID: {{ item.id }}</small>
+                <small class="has-text-grey">Approval ID: {{ item.id }}</small>
                 <div class="buttons are-small" style="margin: 0;">
                   <button
                     hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'
@@ -92,7 +92,7 @@
       </div>
     {% else %}
       <article class="box" style="padding: 0.8rem; border: 1px dashed rgba(0, 0, 0, 0.25); box-shadow: none;">
-        <p class="is-size-7 has-text-grey">Queue is empty.</p>
+        <p class="is-size-7 has-text-grey">Approvals Queue is empty.</p>
       </article>
     {% endif %}
   </div>

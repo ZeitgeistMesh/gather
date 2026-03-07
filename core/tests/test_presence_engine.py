@@ -21,7 +21,9 @@ from core.presence.inference import now_ms
 
 class PresenceEngineTests(TestCase):
     def setUp(self):
-        self.user = User.objects.create_user("presence-user", "presence@example.com", "x")
+        self.user = User.objects.create_user(
+            "presence-user", "presence@example.com", "x"
+        )
         self.person = Person.objects.create(user=self.user, name="Presence Person")
         self.identifier = PersonIdentifier.objects.create(
             user=self.user,
@@ -57,7 +59,9 @@ class PresenceEngineTests(TestCase):
             )
         )
         self.assertIsNotNone(event)
-        self.assertEqual(1, ContactAvailabilityEvent.objects.filter(user=self.user).count())
+        self.assertEqual(
+            1, ContactAvailabilityEvent.objects.filter(user=self.user).count()
+        )
         self.assertEqual("available", event.availability_state)
 
     def test_inactivity_transitions_to_fading(self):
@@ -106,7 +110,9 @@ class PresenceEngineTests(TestCase):
             at_ts=base_ts + 60_000,
         )
         self.assertIsNone(fade_event)
-        self.assertEqual(1, ContactAvailabilityEvent.objects.filter(user=self.user).count())
+        self.assertEqual(
+            1, ContactAvailabilityEvent.objects.filter(user=self.user).count()
+        )
 
     def test_adjacent_same_state_events_extend_single_span(self):
         ts0 = now_ms()
@@ -134,7 +140,9 @@ class PresenceEngineTests(TestCase):
                 ts=ts0 + 5_000,
             )
         )
-        spans = list(ContactAvailabilitySpan.objects.filter(user=self.user).order_by("start_ts"))
+        spans = list(
+            ContactAvailabilitySpan.objects.filter(user=self.user).order_by("start_ts")
+        )
         self.assertEqual(1, len(spans))
         self.assertEqual(ts0, spans[0].start_ts)
         self.assertEqual(ts0 + 5_000, spans[0].end_ts)

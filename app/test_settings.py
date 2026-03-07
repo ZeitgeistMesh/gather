@@ -1,4 +1,5 @@
 """Test-only settings overrides — used via DJANGO_SETTINGS_MODULE=app.test_settings."""
+
 from app.settings import *  # noqa: F401, F403
 
 CACHES = {

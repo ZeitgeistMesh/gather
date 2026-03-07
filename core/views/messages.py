@@ -1,10 +1,10 @@
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.db import IntegrityError
-from mixins.views import AbortSave, ObjectCreate, ObjectDelete, ObjectList, ObjectUpdate
 
 from core.forms import MessageForm
 from core.models import Message
 from core.util import logs
+from mixins.views import AbortSave, ObjectCreate, ObjectDelete, ObjectList, ObjectUpdate
 
 log = logs.get_logger(__name__)
 

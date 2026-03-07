@@ -3,10 +3,10 @@
     <div class="column is-12-mobile is-12-tablet">
       <div
         style="
-          margin-bottom: 0.75rem;
-          padding: 0.5rem 0.25rem;
-          border-bottom: 1px solid rgba(0, 0, 0, 0.12);
-        ">
+               margin-bottom: 0.75rem;
+               padding: 0.5rem 0.25rem;
+               border-bottom: 1px solid rgba(0, 0, 0, 0.12);
+              ">
         <p class="is-size-7 has-text-weight-semibold">Manual Workspace</p>
         <h3 class="title is-6" style="margin-bottom: 0.5rem;">Choose A Contact</h3>
         <p class="is-size-7">
@@ -17,10 +17,10 @@
       <form
         id="compose-workspace-window-form"
         style="
-          margin-bottom: 0.75rem;
-          padding: 0.5rem 0.25rem;
-          border-bottom: 1px solid rgba(0, 0, 0, 0.12);
-        ">
+               margin-bottom: 0.75rem;
+               padding: 0.5rem 0.25rem;
+               border-bottom: 1px solid rgba(0, 0, 0, 0.12);
+              ">
         <label class="label is-small" for="compose-workspace-limit">Window</label>
         <div class="select is-fullwidth is-small">
           <select id="compose-workspace-limit" name="limit">
@@ -43,12 +43,12 @@
               <button
                 class="button is-fullwidth"
                 style="
-                  border-radius: 8px;
-                  border: 0;
-                  background: transparent;
-                  box-shadow: none;
-                  padding: 0;
-                "
+                       border-radius: 8px;
+                       border: 0;
+                       background: transparent;
+                       box-shadow: none;
+                       padding: 0;
+                      "
                 hx-get="{{ row.compose_widget_url }}"
                 hx-include="#compose-workspace-window-form"
                 hx-target="#widgets-here"
@@ -56,42 +56,42 @@
                 <span
                   class="tags has-addons"
                   style="
-                    display: inline-flex;
-                    width: 100%;
-                    margin: 0;
-                    white-space: nowrap;
-                  ">
+                         display: inline-flex;
+                         width: 100%;
+                         margin: 0;
+                         white-space: nowrap;
+                        ">
                   <span
                     class="tag is-white"
                     style="
-                      flex: 1;
-                      display: inline-flex;
-                      align-items: center;
-                      justify-content: space-between;
-                      gap: 0.75rem;
-                      padding-left: 0.7rem;
-                      padding-right: 0.7rem;
-                      border: 1px solid rgba(0, 0, 0, 0.2);
-                      min-width: 0;
-                    ">
+                           flex: 1;
+                           display: inline-flex;
+                           align-items: center;
+                           justify-content: space-between;
+                           gap: 0.75rem;
+                           padding-left: 0.7rem;
+                           padding-right: 0.7rem;
+                           border: 1px solid rgba(0, 0, 0, 0.2);
+                           min-width: 0;
+                          ">
                     <span
                       style="
-                        display: inline-flex;
-                        align-items: baseline;
-                        gap: 0.45rem;
-                        min-width: 0;
-                      ">
+                             display: inline-flex;
+                             align-items: baseline;
+                             gap: 0.45rem;
+                             min-width: 0;
+                            ">
                       <strong>{{ row.person_name }}</strong>
                       <small class="has-text-grey">{{ row.service|title }}</small>
                     </span>
                     <small
                       class="has-text-grey"
                       style="
-                        min-width: 0;
-                        overflow-wrap: anywhere;
-                        word-break: break-all;
-                        text-align: right;
-                      ">
+                             min-width: 0;
+                             overflow-wrap: anywhere;
+                             word-break: break-all;
+                             text-align: right;
+                            ">
                       {{ row.identifier }}
                     </small>
                   </span>

@@ -67,7 +67,9 @@ def _compute_payload(rows, identifier_values):
     pending_out_ts = None
     first_ts = int(rows[0]["ts"] or 0)
     last_ts = int(rows[-1]["ts"] or 0)
-    latest_service = str(rows[-1].get("session__identifier__service") or "").strip().lower()
+    latest_service = (
+        str(rows[-1].get("session__identifier__service") or "").strip().lower()
+    )
 
     for row in rows:
         ts = int(row.get("ts") or 0)
@@ -162,18 +164,18 @@ def _compute_payload(rows, identifier_values):
     payload = {
         "source_event_ts": last_ts,
         "stability_state": stability_state,
-        "stability_score": float(stability_score_value)
-        if stability_score_value is not None
-        else None,
+        "stability_score": (
+            float(stability_score_value) if stability_score_value is not None else None
+        ),
         "stability_confidence": round(confidence, 3),
         "stability_sample_messages": message_count,
         "stability_sample_days": sample_days,
-        "commitment_inbound_score": float(commitment_in_value)
-        if commitment_in_value is not None
-        else None,
-        "commitment_outbound_score": float(commitment_out_value)
-        if commitment_out_value is not None
-        else None,
+        "commitment_inbound_score": (
+            float(commitment_in_value) if commitment_in_value is not None else None
+        ),
+        "commitment_outbound_score": (
+            float(commitment_out_value) if commitment_out_value is not None else None
+        ),
         "commitment_confidence": round(confidence, 3),
         "inbound_messages": inbound_count,
         "outbound_messages": outbound_count,
@@ -232,15 +234,17 @@ class Command(BaseCommand):
         dry_run = bool(options.get("dry_run"))
         reset = not bool(options.get("no_reset"))
         compact_enabled = not bool(options.get("skip_compact"))
-        today_start = dj_timezone.now().astimezone(timezone.utc).replace(
-            hour=0,
-            minute=0,
-            second=0,
-            microsecond=0,
+        today_start = (
+            dj_timezone.now()
+            .astimezone(timezone.utc)
+            .replace(
+                hour=0,
+                minute=0,
+                second=0,
+                microsecond=0,
+            )
         )
-        cutoff_ts = int(
-            (today_start.timestamp() * 1000) - (days * 24 * 60 * 60 * 1000)
-        )
+        cutoff_ts = int((today_start.timestamp() * 1000) - (days * 24 * 60 * 60 * 1000))
 
         people_qs = Person.objects.all()
         if user_id:
@@ -256,14 +260,18 @@ class Command(BaseCommand):
         compacted_deleted = 0
 
         for person in people:
-            identifiers_qs = PersonIdentifier.objects.filter(user=person.user, person=person)
+            identifiers_qs = PersonIdentifier.objects.filter(
+                user=person.user, person=person
+            )
             if service:
                 identifiers_qs = identifiers_qs.filter(service=service)
             identifiers = list(identifiers_qs)
             if not identifiers:
                 continue
             identifier_values = {
-                str(row.identifier or "").strip() for row in identifiers if row.identifier
+                str(row.identifier or "").strip()
+                for row in identifiers
+                if row.identifier
             }
             if not identifier_values:
                 continue
@@ -350,7 +358,9 @@ class Command(BaseCommand):
                 snapshots_created += 1
                 if dry_run:
                     continue
-                WorkspaceMetricSnapshot.objects.create(conversation=conversation, **payload)
+                WorkspaceMetricSnapshot.objects.create(
+                    conversation=conversation, **payload
+                )
                 existing_signatures.add(signature)
 
             if not latest_payload:
@@ -368,7 +378,9 @@ class Command(BaseCommand):
                 "updated_at": dj_timezone.now().isoformat(),
             }
             if not dry_run:
-                conversation.platform_type = latest_service or conversation.platform_type
+                conversation.platform_type = (
+                    latest_service or conversation.platform_type
+                )
                 conversation.last_event_ts = latest_payload.get("source_event_ts")
                 conversation.stability_state = str(
                     latest_payload.get("stability_state")
@@ -416,7 +428,9 @@ class Command(BaseCommand):
                 )
                 if compact_enabled:
                     snapshot_rows = list(
-                        WorkspaceMetricSnapshot.objects.filter(conversation=conversation)
+                        WorkspaceMetricSnapshot.objects.filter(
+                            conversation=conversation
+                        )
                         .order_by("computed_at", "id")
                         .values("id", "computed_at", "source_event_ts")
                     )
@@ -428,7 +442,9 @@ class Command(BaseCommand):
                     )
                     if keep_ids:
                         compacted_deleted += (
-                            WorkspaceMetricSnapshot.objects.filter(conversation=conversation)
+                            WorkspaceMetricSnapshot.objects.filter(
+                                conversation=conversation
+                            )
                             .exclude(id__in=list(keep_ids))
                             .delete()[0]
                         )

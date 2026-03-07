@@ -8,10 +8,10 @@ from core.commands.engine import process_inbound_message
 from core.commands.handlers.codex import parse_codex_command
 from core.models import (
     ChatSession,
-    CommandChannelBinding,
-    CommandProfile,
     CodexPermissionRequest,
     CodexRun,
+    CommandChannelBinding,
+    CommandProfile,
     DerivedTask,
     ExternalSyncEvent,
     Message,
@@ -41,7 +41,9 @@ class CodexCommandParserTests(TestCase):
 
 class CodexCommandExecutionTests(TestCase):
     def setUp(self):
-        self.user = User.objects.create_user("codex-cmd-user", "codex-cmd@example.com", "x")
+        self.user = User.objects.create_user(
+            "codex-cmd-user", "codex-cmd@example.com", "x"
+        )
         self.person = Person.objects.create(user=self.user, name="Codex Cmd")
         self.identifier = PersonIdentifier.objects.create(
             user=self.user,
@@ -49,7 +51,9 @@ class CodexCommandExecutionTests(TestCase):
             service="web",
             identifier="web-chan-1",
         )
-        self.session = ChatSession.objects.create(user=self.user, identifier=self.identifier)
+        self.session = ChatSession.objects.create(
+            user=self.user, identifier=self.identifier
+        )
         self.project = TaskProject.objects.create(user=self.user, name="Project A")
         self.task = DerivedTask.objects.create(
             user=self.user,
@@ -126,7 +130,10 @@ class CodexCommandExecutionTests(TestCase):
         self.assertEqual("waiting_approval", run.status)
         event = ExternalSyncEvent.objects.order_by("-created_at").first()
         self.assertEqual("waiting_approval", event.status)
-        self.assertEqual("default", str((event.payload or {}).get("provider_payload", {}).get("mode") or ""))
+        self.assertEqual(
+            "default",
+            str((event.payload or {}).get("provider_payload", {}).get("mode") or ""),
+        )
         self.assertTrue(
             CodexPermissionRequest.objects.filter(
                 user=self.user,
@@ -167,7 +174,10 @@ class CodexCommandExecutionTests(TestCase):
             source_service="web",
             source_channel="web-chan-1",
             status="waiting_approval",
-            request_payload={"action": "append_update", "provider_payload": {"task_id": str(self.task.id)}},
+            request_payload={
+                "action": "append_update",
+                "provider_payload": {"task_id": str(self.task.id)},
+            },
             result_payload={},
         )
         req = CodexPermissionRequest.objects.create(
@@ -207,7 +217,9 @@ class CodexCommandExecutionTests(TestCase):
         self.assertEqual("approved_waiting_resume", run.status)
         self.assertEqual("ok", waiting_event.status)
         self.assertTrue(
-            ExternalSyncEvent.objects.filter(idempotency_key="codex_approval:ak-123:approved", status="pending").exists()
+            ExternalSyncEvent.objects.filter(
+                idempotency_key="codex_approval:ak-123:approved", status="pending"
+            ).exists()
         )
 
     def test_approve_pre_submit_request_queues_original_action(self):
@@ -226,7 +238,10 @@ class CodexCommandExecutionTests(TestCase):
             source_service="web",
             source_channel="web-chan-1",
             status="waiting_approval",
-            request_payload={"action": "append_update", "provider_payload": {"task_id": str(self.task.id)}},
+            request_payload={
+                "action": "append_update",
+                "provider_payload": {"task_id": str(self.task.id)},
+            },
             result_payload={},
         )
         CodexPermissionRequest.objects.create(
@@ -264,7 +279,11 @@ class CodexCommandExecutionTests(TestCase):
         )
         self.assertEqual(1, len(results))
         self.assertTrue(results[0].ok)
-        resume = ExternalSyncEvent.objects.filter(idempotency_key="codex_cmd:resume:1").first()
+        resume = ExternalSyncEvent.objects.filter(
+            idempotency_key="codex_cmd:resume:1"
+        ).first()
         self.assertIsNotNone(resume)
         self.assertEqual("pending", resume.status)
-        self.assertEqual("append_update", str((resume.payload or {}).get("action") or ""))
+        self.assertEqual(
+            "append_update", str((resume.payload or {}).get("action") or "")
+        )

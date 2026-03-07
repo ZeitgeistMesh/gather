@@ -1,13 +1,10 @@
 from __future__ import annotations
 
-from collections import defaultdict
-
 from django.core.management.base import BaseCommand
 
 from core.models import ContactAvailabilityEvent, ContactAvailabilitySpan, Message
 from core.presence import AvailabilitySignal, record_native_signal
 from core.presence.inference import now_ms
-
 
 _SOURCE_ORDER = {
     "message_in": 10,
@@ -51,9 +48,14 @@ class Command(BaseCommand):
             if not identifier or not person or not user:
                 continue
 
-            service = str(
-                getattr(msg, "source_service", "") or getattr(identifier, "service", "")
-            ).strip().lower()
+            service = (
+                str(
+                    getattr(msg, "source_service", "")
+                    or getattr(identifier, "service", "")
+                )
+                .strip()
+                .lower()
+            )
             if not service:
                 continue
 
@@ -95,12 +97,16 @@ class Command(BaseCommand):
                             "origin": "recalculate_contact_availability",
                             "message_id": str(msg.id),
                             "inferred_from": "read_receipt",
-                            "read_by": str(getattr(msg, "read_by_identifier", "") or ""),
+                            "read_by": str(
+                                getattr(msg, "read_by_identifier", "") or ""
+                            ),
                         },
                     }
                 )
 
-            reactions = list((getattr(msg, "receipt_payload", {}) or {}).get("reactions") or [])
+            reactions = list(
+                (getattr(msg, "receipt_payload", {}) or {}).get("reactions") or []
+            )
             for reaction in reactions:
                 item = dict(reaction or {})
                 if bool(item.get("removed")):
@@ -124,7 +130,9 @@ class Command(BaseCommand):
                             "inferred_from": "reaction",
                             "emoji": str(item.get("emoji") or ""),
                             "actor": str(item.get("actor") or ""),
-                            "source_service": str(item.get("source_service") or service),
+                            "source_service": str(
+                                item.get("source_service") or service
+                            ),
                         },
                     }
                 )

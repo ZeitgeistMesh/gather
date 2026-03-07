@@ -62,12 +62,21 @@ class ReactionNormalizationTests(TestCase):
         self.assertEqual(str(exact_message.id), str(updated.id))
         exact_message.refresh_from_db()
         near_message.refresh_from_db()
-        self.assertEqual(1, len((exact_message.receipt_payload or {}).get("reactions") or []))
+        self.assertEqual(
+            1, len((exact_message.receipt_payload or {}).get("reactions") or [])
+        )
         self.assertEqual(
             "exact_source_message_id_ts",
-            str((exact_message.receipt_payload or {}).get("reaction_last_match_strategy") or ""),
+            str(
+                (exact_message.receipt_payload or {}).get(
+                    "reaction_last_match_strategy"
+                )
+                or ""
+            ),
         )
-        self.assertEqual(0, len((near_message.receipt_payload or {}).get("reactions") or []))
+        self.assertEqual(
+            0, len((near_message.receipt_payload or {}).get("reactions") or [])
+        )
 
     def test_remove_without_emoji_is_audited_not_active(self):
         message = Message.objects.create(

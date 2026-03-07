@@ -6,6 +6,7 @@ Signal coverage is in test_signal_reply_send.py.  This file fills the gaps
 for WhatsApp and XMPP, and verifies the shared reply_sync infrastructure
 works correctly for both services.
 """
+
 from __future__ import annotations
 
 import xml.etree.ElementTree as ET
@@ -25,10 +26,10 @@ from core.messaging import history, reply_sync
 from core.models import ChatSession, Message, Person, PersonIdentifier, User
 from core.presence.inference import now_ms
 
-
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
 
 def _fake_stanza(xml_text: str) -> SimpleNamespace:
     """Minimal stanza-like object with an .xml attribute."""
@@ -38,6 +39,7 @@ def _fake_stanza(xml_text: str) -> SimpleNamespace:
 # ---------------------------------------------------------------------------
 # WhatsApp — reply extraction (pure, no DB)
 # ---------------------------------------------------------------------------
+
 
 class WhatsAppReplyExtractionTests(SimpleTestCase):
     def test_extract_reply_ref_from_contextinfo_stanza_id(self):
@@ -86,6 +88,7 @@ class WhatsAppReplyExtractionTests(SimpleTestCase):
 # ---------------------------------------------------------------------------
 # WhatsApp — reply resolution (requires DB)
 # ---------------------------------------------------------------------------
+
 
 class WhatsAppReplyResolutionTests(TestCase):
     def setUp(self):
@@ -178,13 +181,16 @@ class WhatsAppReplyResolutionTests(TestCase):
         )
         self.anchor.refresh_from_db()
         reactions = list((self.anchor.receipt_payload or {}).get("reactions") or [])
-        removed = [r for r in reactions if r.get("emoji") == "👍" and not r.get("removed")]
+        removed = [
+            r for r in reactions if r.get("emoji") == "👍" and not r.get("removed")
+        ]
         self.assertEqual(0, len(removed))
 
 
 # ---------------------------------------------------------------------------
 # WhatsApp — outbound reply metadata
 # ---------------------------------------------------------------------------
+
 
 class WhatsAppOutboundReplyTests(TestCase):
     def test_transport_passes_reply_metadata_to_whatsapp_api(self):
@@ -221,6 +227,7 @@ class WhatsAppOutboundReplyTests(TestCase):
 # ---------------------------------------------------------------------------
 # XMPP — reaction extraction (pure, no DB)
 # ---------------------------------------------------------------------------
+
 
 class XMPPReactionExtractionTests(SimpleTestCase):
     def test_extract_xep_0444_reaction(self):
@@ -276,6 +283,7 @@ class XMPPReactionExtractionTests(SimpleTestCase):
 # XMPP — reply extraction (pure, no DB)
 # ---------------------------------------------------------------------------
 
+
 class XMPPReplyExtractionTests(SimpleTestCase):
     def test_extract_reply_target_id_from_xep_0461_stanza(self):
         stanza = _fake_stanza(
@@ -304,13 +312,16 @@ class XMPPReplyExtractionTests(SimpleTestCase):
         self.assertEqual("user@zm.is/mobile", ref.get("reply_source_chat_id"))
 
     def test_extract_reply_ref_returns_empty_for_missing_id(self):
-        ref = reply_sync.extract_reply_ref("xmpp", {"reply_source_chat_id": "user@zm.is"})
+        ref = reply_sync.extract_reply_ref(
+            "xmpp", {"reply_source_chat_id": "user@zm.is"}
+        )
         self.assertEqual({}, ref)
 
 
 # ---------------------------------------------------------------------------
 # XMPP — reply resolution (requires DB)
 # ---------------------------------------------------------------------------
+
 
 class XMPPReplyResolutionTests(TestCase):
     def setUp(self):

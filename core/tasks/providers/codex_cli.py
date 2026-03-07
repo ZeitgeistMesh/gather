@@ -46,7 +46,9 @@ class CodexCLITaskProvider(TaskProvider):
             return True
         return False
 
-    def _builtin_stub_result(self, op: str, payload: dict, stderr: str) -> ProviderResult:
+    def _builtin_stub_result(
+        self, op: str, payload: dict, stderr: str
+    ) -> ProviderResult:
         mode = str(payload.get("mode") or "default").strip().lower()
         external_key = (
             str(payload.get("external_key") or "").strip()
@@ -117,7 +119,10 @@ class CodexCLITaskProvider(TaskProvider):
                 cwd=workspace if workspace else None,
             )
             stderr_probe = str(completed.stderr or "").lower()
-            if completed.returncode != 0 and "unexpected argument '--op'" in stderr_probe:
+            if (
+                completed.returncode != 0
+                and "unexpected argument '--op'" in stderr_probe
+            ):
                 completed = subprocess.run(
                     fallback_cmd,
                     capture_output=True,
@@ -133,7 +138,9 @@ class CodexCLITaskProvider(TaskProvider):
                 payload={"op": op, "timeout_seconds": command_timeout},
             )
         except Exception as exc:
-            return ProviderResult(ok=False, error=f"codex_cli_exec_error:{exc}", payload={"op": op})
+            return ProviderResult(
+                ok=False, error=f"codex_cli_exec_error:{exc}", payload={"op": op}
+            )
 
         stdout = str(completed.stdout or "").strip()
         stderr = str(completed.stderr or "").strip()
@@ -172,7 +179,12 @@ class CodexCLITaskProvider(TaskProvider):
         out_payload.update(parsed)
         if (not ok) and self._is_task_sync_contract_mismatch(stderr):
             return self._builtin_stub_result(op, dict(payload or {}), stderr)
-        return ProviderResult(ok=ok, external_key=ext, error=("" if ok else stderr[:4000]), payload=out_payload)
+        return ProviderResult(
+            ok=ok,
+            external_key=ext,
+            error=("" if ok else stderr[:4000]),
+            payload=out_payload,
+        )
 
     def healthcheck(self, config: dict) -> ProviderResult:
         command = self._command(config)
@@ -193,7 +205,11 @@ class CodexCLITaskProvider(TaskProvider):
                 "stdout": str(completed.stdout or "").strip()[:1000],
                 "stderr": str(completed.stderr or "").strip()[:1000],
             },
-            error=("" if completed.returncode == 0 else str(completed.stderr or "").strip()[:1000]),
+            error=(
+                ""
+                if completed.returncode == 0
+                else str(completed.stderr or "").strip()[:1000]
+            ),
         )
 
     def create_task(self, config: dict, payload: dict) -> ProviderResult:

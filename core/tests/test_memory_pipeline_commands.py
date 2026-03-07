@@ -7,7 +7,13 @@ from django.core.management import call_command
 from django.test import TestCase
 from django.utils import timezone
 
-from core.models import MemoryChangeRequest, MemoryItem, MessageEvent, User, WorkspaceConversation
+from core.models import (
+    MemoryChangeRequest,
+    MemoryItem,
+    MessageEvent,
+    User,
+    WorkspaceConversation,
+)
 
 
 class MemoryPipelineCommandTests(TestCase):
@@ -46,7 +52,9 @@ class MemoryPipelineCommandTests(TestCase):
         self.assertIn("memory-suggest-from-messages", rendered)
         self.assertGreaterEqual(MemoryItem.objects.filter(user=self.user).count(), 1)
         self.assertGreaterEqual(
-            MemoryChangeRequest.objects.filter(user=self.user, status="pending").count(),
+            MemoryChangeRequest.objects.filter(
+                user=self.user, status="pending"
+            ).count(),
             1,
         )
 

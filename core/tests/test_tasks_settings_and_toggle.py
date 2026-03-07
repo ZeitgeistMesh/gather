@@ -3,8 +3,8 @@ from __future__ import annotations
 from unittest.mock import AsyncMock, patch
 
 from asgiref.sync import async_to_sync
-from django.urls import reverse
 from django.test import TestCase, override_settings
+from django.urls import reverse
 
 from core.models import (
     ChatSession,
@@ -12,24 +12,32 @@ from core.models import (
     CodexPermissionRequest,
     CodexRun,
     DerivedTask,
-    ExternalSyncEvent,
     ExternalChatLink,
+    ExternalSyncEvent,
     Message,
     Person,
     PersonIdentifier,
     TaskCompletionPattern,
-    TaskProviderConfig,
     TaskProject,
+    TaskProviderConfig,
     User,
 )
 from core.tasks.engine import process_inbound_task_intelligence
-from core.views.compose import _command_options_for_channel, _toggle_task_announce_for_channel
-from core.views.tasks import _apply_safe_defaults_for_user, _ensure_default_completion_patterns
+from core.views.compose import (
+    _command_options_for_channel,
+    _toggle_task_announce_for_channel,
+)
+from core.views.tasks import (
+    _apply_safe_defaults_for_user,
+    _ensure_default_completion_patterns,
+)
 
 
 class TaskSettingsBackfillTests(TestCase):
     def setUp(self):
-        self.user = User.objects.create_user("defaults-user", "defaults@example.com", "x")
+        self.user = User.objects.create_user(
+            "defaults-user", "defaults@example.com", "x"
+        )
         self.person = Person.objects.create(user=self.user, name="Defaults Person")
         self.identifier = PersonIdentifier.objects.create(
             user=self.user,
@@ -67,7 +75,9 @@ class TaskSettingsBackfillTests(TestCase):
         self.source.refresh_from_db()
         self.assertEqual("strict", self.project.settings.get("match_mode"))
         self.assertTrue(bool(self.project.settings.get("require_prefix")))
-        self.assertEqual(["task:", "todo:"], self.project.settings.get("allowed_prefixes"))
+        self.assertEqual(
+            ["task:", "todo:"], self.project.settings.get("allowed_prefixes")
+        )
         self.assertFalse(bool(self.project.settings.get("announce_task_id")))
         self.assertEqual("strict", self.source.settings.get("match_mode"))
         self.assertTrue(bool(self.source.settings.get("require_prefix")))
@@ -75,7 +85,9 @@ class TaskSettingsBackfillTests(TestCase):
     def test_default_completion_phrases_seeded(self):
         _ensure_default_completion_patterns(self.user)
         phrases = set(
-            TaskCompletionPattern.objects.filter(user=self.user).values_list("phrase", flat=True)
+            TaskCompletionPattern.objects.filter(user=self.user).values_list(
+                "phrase", flat=True
+            )
         )
         self.assertTrue({"done", "completed", "fixed"}.issubset(phrases))
 
@@ -136,8 +148,12 @@ class TaskAnnounceRuntimeTests(TestCase):
             service="whatsapp",
             identifier="120363402761690215@g.us",
         )
-        self.session = ChatSession.objects.create(user=self.user, identifier=self.identifier)
-        self.project = TaskProject.objects.create(user=self.user, name="Runtime Project")
+        self.session = ChatSession.objects.create(
+            user=self.user, identifier=self.identifier
+        )
+        self.project = TaskProject.objects.create(
+            user=self.user, name="Runtime Project"
+        )
 
     def _seed_source(self, announce_enabled: bool):
         return ChatTaskSource.objects.create(
@@ -167,22 +183,32 @@ class TaskAnnounceRuntimeTests(TestCase):
 
     def test_no_announce_send_when_disabled(self):
         self._seed_source(False)
-        with patch("core.tasks.engine.send_message_raw", new=AsyncMock()) as mocked_send:
-            async_to_sync(process_inbound_task_intelligence)(self._msg("task: rotate secrets"))
+        with patch(
+            "core.tasks.engine.send_message_raw", new=AsyncMock()
+        ) as mocked_send:
+            async_to_sync(process_inbound_task_intelligence)(
+                self._msg("task: rotate secrets")
+            )
         self.assertTrue(DerivedTask.objects.exists())
         mocked_send.assert_not_awaited()
 
     def test_announce_send_when_enabled(self):
         self._seed_source(True)
-        with patch("core.tasks.engine.send_message_raw", new=AsyncMock(return_value=True)) as mocked_send:
-            async_to_sync(process_inbound_task_intelligence)(self._msg("task: rotate secrets"))
+        with patch(
+            "core.tasks.engine.send_message_raw", new=AsyncMock(return_value=True)
+        ) as mocked_send:
+            async_to_sync(process_inbound_task_intelligence)(
+                self._msg("task: rotate secrets")
+            )
         self.assertTrue(DerivedTask.objects.exists())
         mocked_send.assert_awaited()
 
 
 class TaskSettingsViewActionsTests(TestCase):
     def setUp(self):
-        self.user = User.objects.create_user("task-settings-user", "ts@example.com", "x")
+        self.user = User.objects.create_user(
+            "task-settings-user", "ts@example.com", "x"
+        )
         self.client.force_login(self.user)
         self.project = TaskProject.objects.create(user=self.user, name="Project A")
         self.source = ChatTaskSource.objects.create(
@@ -214,7 +240,9 @@ class TaskSettingsViewActionsTests(TestCase):
 @override_settings(TASK_DERIVATION_USE_AI=False)
 class TaskAutoBootstrapTests(TestCase):
     def setUp(self):
-        self.user = User.objects.create_user("task-auto-user", "task-auto@example.com", "x")
+        self.user = User.objects.create_user(
+            "task-auto-user", "task-auto@example.com", "x"
+        )
         self.person = Person.objects.create(user=self.user, name="Bootstrap Chat")
         self.identifier = PersonIdentifier.objects.create(
             user=self.user,
@@ -222,7 +250,9 @@ class TaskAutoBootstrapTests(TestCase):
             service="whatsapp",
             identifier="120363402761690215@g.us",
         )
-        self.session = ChatSession.objects.create(user=self.user, identifier=self.identifier)
+        self.session = ChatSession.objects.create(
+            user=self.user, identifier=self.identifier
+        )
 
     def test_task_message_auto_creates_project_and_source(self):
         msg = Message.objects.create(
@@ -243,13 +273,17 @@ class TaskAutoBootstrapTests(TestCase):
             enabled=True,
         ).first()
         self.assertIsNotNone(source)
-        self.assertTrue(TaskProject.objects.filter(user=self.user, id=source.project_id).exists())
+        self.assertTrue(
+            TaskProject.objects.filter(user=self.user, id=source.project_id).exists()
+        )
         self.assertEqual(1, DerivedTask.objects.filter(user=self.user).count())
 
 
 class TaskProjectDeleteGuardTests(TestCase):
     def setUp(self):
-        self.user = User.objects.create_user("task-delete-user", "task-delete@example.com", "x")
+        self.user = User.objects.create_user(
+            "task-delete-user", "task-delete@example.com", "x"
+        )
         self.client.force_login(self.user)
         self.project = TaskProject.objects.create(user=self.user, name="Delete Me")
         self.source = ChatTaskSource.objects.create(
@@ -271,7 +305,9 @@ class TaskProjectDeleteGuardTests(TestCase):
             follow=True,
         )
         self.assertEqual(200, response.status_code)
-        self.assertTrue(TaskProject.objects.filter(id=self.project.id, user=self.user).exists())
+        self.assertTrue(
+            TaskProject.objects.filter(id=self.project.id, user=self.user).exists()
+        )
 
     def test_project_delete_reseeds_default_mapping(self):
         response = self.client.post(
@@ -284,7 +320,9 @@ class TaskProjectDeleteGuardTests(TestCase):
             follow=True,
         )
         self.assertEqual(200, response.status_code)
-        self.assertFalse(TaskProject.objects.filter(id=self.project.id, user=self.user).exists())
+        self.assertFalse(
+            TaskProject.objects.filter(id=self.project.id, user=self.user).exists()
+        )
         self.assertTrue(
             ChatTaskSource.objects.filter(
                 user=self.user,
@@ -297,7 +335,9 @@ class TaskProjectDeleteGuardTests(TestCase):
 
 class TaskHubEmptyProjectVisibilityTests(TestCase):
     def setUp(self):
-        self.user = User.objects.create_user("task-hub-user", "task-hub@example.com", "x")
+        self.user = User.objects.create_user(
+            "task-hub-user", "task-hub@example.com", "x"
+        )
         self.client.force_login(self.user)
         self.empty = TaskProject.objects.create(user=self.user, name="Empty")
         self.used = TaskProject.objects.create(user=self.user, name="Used")
@@ -326,7 +366,9 @@ class TaskHubEmptyProjectVisibilityTests(TestCase):
 
 class TaskSettingsExternalChatLinkScopeTests(TestCase):
     def setUp(self):
-        self.user = User.objects.create_user("task-link-user", "task-link@example.com", "x")
+        self.user = User.objects.create_user(
+            "task-link-user", "task-link@example.com", "x"
+        )
         self.client.force_login(self.user)
         self.group_person = Person.objects.create(user=self.user, name="Scoped Group")
         self.group_identifier = PersonIdentifier.objects.create(
@@ -390,7 +432,9 @@ class TaskSettingsExternalChatLinkScopeTests(TestCase):
 
 class CodexSettingsAndSubmitTests(TestCase):
     def setUp(self):
-        self.user = User.objects.create_user("codex-settings-user", "codex-settings@example.com", "x")
+        self.user = User.objects.create_user(
+            "codex-settings-user", "codex-settings@example.com", "x"
+        )
         self.client.force_login(self.user)
         self.project = TaskProject.objects.create(user=self.user, name="Codex Project")
         self.task = DerivedTask.objects.create(
@@ -426,7 +470,9 @@ class CodexSettingsAndSubmitTests(TestCase):
         self.assertTrue(cfg.enabled)
         self.assertEqual("team-a", str(cfg.settings.get("instance_label") or ""))
         self.assertEqual("web", str(cfg.settings.get("approver_service") or ""))
-        self.assertEqual("approver-chan", str(cfg.settings.get("approver_identifier") or ""))
+        self.assertEqual(
+            "approver-chan", str(cfg.settings.get("approver_identifier") or "")
+        )
 
     def test_task_submit_endpoint_creates_codex_run_and_event(self):
         TaskProviderConfig.objects.create(
@@ -444,10 +490,20 @@ class CodexSettingsAndSubmitTests(TestCase):
             follow=True,
         )
         self.assertEqual(200, response.status_code)
-        run = CodexRun.objects.filter(user=self.user, task=self.task).order_by("-created_at").first()
+        run = (
+            CodexRun.objects.filter(user=self.user, task=self.task)
+            .order_by("-created_at")
+            .first()
+        )
         self.assertIsNotNone(run)
         self.assertEqual("waiting_approval", str(getattr(run, "status", "")))
-        event = ExternalSyncEvent.objects.filter(user=self.user, task=self.task, provider="codex_cli").order_by("-created_at").first()
+        event = (
+            ExternalSyncEvent.objects.filter(
+                user=self.user, task=self.task, provider="codex_cli"
+            )
+            .order_by("-created_at")
+            .first()
+        )
         self.assertIsNotNone(event)
         self.assertEqual("waiting_approval", str(getattr(event, "status", "")))
         self.assertTrue(
@@ -474,7 +530,10 @@ class CodexSettingsAndSubmitTests(TestCase):
             source_service="web",
             source_channel="web-chan-1",
             status="waiting_approval",
-            request_payload={"action": "append_update", "provider_payload": {"task_id": str(self.task.id)}},
+            request_payload={
+                "action": "append_update",
+                "provider_payload": {"task_id": str(self.task.id)},
+            },
             result_payload={},
         )
         req = CodexPermissionRequest.objects.create(

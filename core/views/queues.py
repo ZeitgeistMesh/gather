@@ -5,13 +5,13 @@ from django.contrib.auth.mixins import LoginRequiredMixin
 from django.db import transaction
 from django.http import HttpResponse
 from django.utils import timezone as dj_timezone
-from mixins.views import ObjectCreate, ObjectDelete, ObjectList, ObjectUpdate
 from rest_framework import status
 from rest_framework.views import APIView
 
 from core.forms import QueueForm
 from core.models import Message, QueuedMessage
 from core.util import logs
+from mixins.views import ObjectCreate, ObjectDelete, ObjectList, ObjectUpdate
 
 log = logs.get_logger("queue")
 _INLINE_TARGET_RE = re.compile(r"^#queue-inline-editor-[A-Za-z0-9_-]+$")
@@ -77,7 +77,7 @@ class RejectMessageAPI(LoginRequiredMixin, APIView):
 class QueueList(LoginRequiredMixin, ObjectList):
     list_template = "partials/queue-list.html"
     model = QueuedMessage
-    page_title = "Queue"
+    page_title = "Approvals Queue"
 
     list_url_name = "queues"
     list_url_args = ["type"]

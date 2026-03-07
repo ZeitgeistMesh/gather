@@ -22,16 +22,16 @@
           <li>
             {{ phone.generate_challenge_button_title }}
             <form method="post" action="{% url 'two_factor:phone_delete' phone.id %}"
-              onsubmit="return confirm({% trans 'Are you sure?' %})">
+                  onsubmit="return confirm({% trans 'Are you sure?' %})">
               {% csrf_token %}
               <button class="button is-warning"
-                type="submit">{% trans "Unregister" %}</button>
+                      type="submit">{% trans "Unregister" %}</button>
             </form>
           </li>
         {% endfor %}
       </ul>
       <p class="subtitle"><a href="{% url 'two_factor:phone_create' %}"
-        class="button">{% trans "Add Phone Number" %}</a></p>
+                             class="button">{% trans "Add Phone Number" %}</a></p>
     {% endif %}
 
     <h2 class="title is-4">{% trans "Backup Tokens" %}</h2>
@@ -45,7 +45,7 @@
       {% endblocktrans %}
     </p>
     <p class="subtitle"><a href="{% url 'two_factor:backup_tokens' %}"
-      class="button">{% trans "Show Codes" %}</a></p>
+                           class="button">{% trans "Show Codes" %}</a></p>
 
     <h3 class="title is-5">{% trans "Disable Two-Factor Authentication" %}</h3>
     <p class="subtitle">{% blocktrans trimmed %}However we strongly discourage you to do so, you can

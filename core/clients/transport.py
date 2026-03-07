@@ -927,7 +927,11 @@ async def send_reaction(
     service_key = _service_key(service)
     if _capability_checks_enabled() and not supports(service_key, "reactions"):
         reason = unsupported_reason(service_key, "reactions")
-        log.warning("capability-check failed service=%s feature=reactions: %s", service_key, reason)
+        log.warning(
+            "capability-check failed service=%s feature=reactions: %s",
+            service_key,
+            reason,
+        )
         return False
     if not str(emoji or "").strip() and not remove:
         return False

@@ -1,10 +1,10 @@
 from django.contrib.auth.mixins import LoginRequiredMixin
-from mixins.views import ObjectCreate, ObjectDelete, ObjectUpdate
 
 from core.forms import ManipulationForm
 from core.models import Manipulation
 from core.util import logs
 from core.views.osint import OSINTListBase
+from mixins.views import ObjectCreate, ObjectDelete, ObjectUpdate
 
 log = logs.get_logger(__name__)
 

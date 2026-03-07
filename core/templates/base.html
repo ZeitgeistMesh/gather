@@ -342,7 +342,7 @@
                 hx-trigger="click"
                 hx-swap="innerHTML">
                 <span class="icon is-small"><i class="fa-solid fa-paper-plane"></i></span>
-                <span style="margin-left: 0.35rem;">Message</span>
+                <span style="margin-left: 0.35rem;">Compose</span>
               </a>
               <div class="navbar-dropdown" id="nav-compose-contacts">
                 <a
@@ -350,55 +350,20 @@
                   hx-get="{% url 'compose_contacts_dropdown' %}?all=1"
                   hx-target="#nav-compose-contacts"
                   hx-swap="innerHTML">
-                  Fetch Contacts
+                  Open Contacts
                 </a>
               </div>
             </div>
             <a class="navbar-item" href="{% url 'tasks_hub' %}">
-              Tasks
+              Task Inbox
             </a>
             <a class="navbar-item" href="{% url 'ai_workspace' %}">
               AI
             </a>
-            <div class="navbar-item has-dropdown is-hoverable">
-              <a class="navbar-link">
-                Security
-              </a>
-              <div class="navbar-dropdown">
-                <a
-                  class="navbar-item{% if request.resolver_match.url_name == 'encryption_settings' or request.resolver_match.url_name == 'security_settings' %} is-current-route{% endif %}"
-                  href="{% url 'encryption_settings' %}"
-                >
-                  Encryption
-                </a>
-                <a
-                  class="navbar-item{% if request.resolver_match.url_name == 'permission_settings' %} is-current-route{% endif %}"
-                  href="{% url 'permission_settings' %}"
-                >
-                  Permission
-                </a>
-                <a
-                  class="navbar-item{% if request.resolver_match.url_name == 'security_2fa' or request.resolver_match.namespace == 'two_factor' %} is-current-route{% endif %}"
-                  href="{% url 'security_2fa' %}"
-                >
-                  2FA
-                </a>
-              </div>
-            </div>
             <a class="navbar-item" href="{% url 'osint_search' type='page' %}">
               Search
             </a>
-            <a class="navbar-item" href="{% url 'queues' type='page' %}">
-              Queue
-            </a>
-
-            <a class="navbar-item" href="{% url 'osint_workspace' %}">
-              OSINT
-            </a>
           {% endif %}
-          <a class="navbar-item add-button">
-            Install
-          </a>
         </div>
 
         <div class="navbar-end">
@@ -423,15 +388,15 @@
 
             <div class="navbar-item has-dropdown is-hoverable">
               <a class="navbar-link">
-                Storage
+                Data
               </a>
 
               <div class="navbar-dropdown">
                 <a class="navbar-item" href="{% url 'sessions' type='page' %}">
                   Sessions
                 </a>
-                <a class="navbar-item" href="{% url 'command_routing' %}#bp-documents">
-                  Documents
+                <a class="navbar-item{% if request.resolver_match.url_name == 'business_plan_inbox' or request.resolver_match.url_name == 'business_plan_editor' %} is-current-route{% endif %}" href="{% url 'business_plan_inbox' %}">
+                  Business Plans
                 </a>
               </div>
             </div>
@@ -455,6 +420,19 @@
                 {% endif %}
                 <hr class="navbar-divider">
                 <div class="navbar-item has-text-weight-semibold is-size-7 has-text-grey">
+                  Security
+                </div>
+                <a class="navbar-item{% if request.resolver_match.url_name == 'encryption_settings' or request.resolver_match.url_name == 'security_settings' %} is-current-route{% endif %}" href="{% url 'encryption_settings' %}">
+                  Encryption
+                </a>
+                <a class="navbar-item{% if request.resolver_match.url_name == 'permission_settings' %} is-current-route{% endif %}" href="{% url 'permission_settings' %}">
+                  Permissions
+                </a>
+                <a class="navbar-item{% if request.resolver_match.url_name == 'security_2fa' or request.resolver_match.namespace == 'two_factor' %} is-current-route{% endif %}" href="{% url 'security_2fa' %}">
+                  2FA
+                </a>
+                <hr class="navbar-divider">
+                <div class="navbar-item has-text-weight-semibold is-size-7 has-text-grey">
                   AI
                 </div>
                 <a class="navbar-item{% if request.resolver_match.url_name == 'ai_models' or request.resolver_match.url_name == 'ais' %} is-current-route{% endif %}" href="{% url 'ai_models' %}">
@@ -470,14 +448,27 @@
                 <a class="navbar-item{% if request.resolver_match.url_name == 'command_routing' %} is-current-route{% endif %}" href="{% url 'command_routing' %}">
                   Commands
                 </a>
+                <a class="navbar-item{% if request.resolver_match.url_name == 'business_plan_inbox' or request.resolver_match.url_name == 'business_plan_editor' %} is-current-route{% endif %}" href="{% url 'business_plan_inbox' %}">
+                  Business Plans
+                </a>
                 <a class="navbar-item{% if request.resolver_match.url_name == 'tasks_settings' %} is-current-route{% endif %}" href="{% url 'tasks_settings' %}">
-                  Tasks
+                  Task Automation
                 </a>
                 <a class="navbar-item{% if request.resolver_match.url_name == 'translation_settings' %} is-current-route{% endif %}" href="{% url 'translation_settings' %}">
                   Translation
                 </a>
                 <a class="navbar-item{% if request.resolver_match.url_name == 'availability_settings' %} is-current-route{% endif %}" href="{% url 'availability_settings' %}">
                   Availability
+                </a>
+                <hr class="navbar-divider">
+                <div class="navbar-item has-text-weight-semibold is-size-7 has-text-grey">
+                  Automation
+                </div>
+                <a class="navbar-item{% if request.resolver_match.url_name == 'queues' %} is-current-route{% endif %}" href="{% url 'queues' type='page' %}">
+                  Approvals Queue
+                </a>
+                <a class="navbar-item{% if request.resolver_match.url_name == 'osint_workspace' %} is-current-route{% endif %}" href="{% url 'osint_workspace' %}">
+                  OSINT Workspace
                 </a>
                 <hr class="navbar-divider">
                 <a class="navbar-item{% if request.resolver_match.url_name == 'accessibility_settings' %} is-current-route{% endif %}" href="{% url 'accessibility_settings' %}">
@@ -499,6 +490,7 @@
               {% endif %}
 
               {% if user.is_authenticated %}
+                <button class="button is-light add-button" type="button" style="display:none;">Install App</button>
                 <a class="button is-dark" href="{% url 'logout' %}">Logout</a>
               {% endif %}
 
@@ -510,8 +502,13 @@
     <script>
       let deferredPrompt;
       const addBtn = document.querySelector('.add-button');
-      addBtn.style.display = 'none';
+      if (addBtn) {
+        addBtn.style.display = 'none';
+      }
       window.addEventListener('beforeinstallprompt', (e) => {
+        if (!addBtn) {
+          return;
+        }
         // Prevent Chrome 67 and earlier from automatically showing the prompt
         e.preventDefault();
         // Stash the event so it can be triggered later.

@@ -22,7 +22,7 @@
 
   <form method="post">{% csrf_token %}{{ form }}
     <a href="{% url 'security_2fa' %}"
-      class="float-right button">{% trans "Back to Account Security" %}</a>
+       class="float-right button">{% trans "Back to Account Security" %}</a>
     <button class="button" type="submit">{% trans "Generate Tokens" %}</button>
   </form>
 {% endblock %}

@@ -89,7 +89,9 @@ class CommandSecurityPolicyTests(TestCase):
         )
         self.assertEqual(1, len(results))
         self.assertEqual("skipped", results[0].status)
-        self.assertTrue(str(results[0].error).startswith("policy_denied:service_not_allowed"))
+        self.assertTrue(
+            str(results[0].error).startswith("policy_denied:service_not_allowed")
+        )
 
     def test_gateway_scope_can_require_trusted_omemo_key(self):
         CommandSecurityPolicy.objects.create(
@@ -120,7 +122,9 @@ class CommandSecurityPolicyTests(TestCase):
                 channel_identifier="policy-user@zm.is",
                 sender_identifier="policy-user@zm.is/phone",
                 message_text=".tasks list",
-                message_meta={"xmpp": {"omemo_status": "detected", "omemo_client_key": "sid:abc"}},
+                message_meta={
+                    "xmpp": {"omemo_status": "detected", "omemo_client_key": "sid:abc"}
+                },
                 payload={},
             ),
             routes=[

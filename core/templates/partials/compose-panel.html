@@ -2323,8 +2323,8 @@
         glanceState && glanceState.gap ? glanceState.gap.lag_ms : 0
       );
       const baselineMs = baselineFromGapMs > 0
-      ? baselineFromGapMs
-      : toInt(snapshot.counterpartBaselineMs);
+        ? baselineFromGapMs
+        : toInt(snapshot.counterpartBaselineMs);
       if (!baselineMs) {
         replyTimingState = {
           sinceLabel: sinceLabel,
@@ -2758,13 +2758,13 @@
       const safe = Array.isArray(items) ? items.slice(0, 3) : [];
       const ordered = safe
         .filter(function (item) {
-        return /^delay$/i.test(String(item && item.label ? item.label : ""));
-      })
-        .concat(
-        safe.filter(function (item) {
-          return !/^delay$/i.test(String(item && item.label ? item.label : ""));
+          return /^delay$/i.test(String(item && item.label ? item.label : ""));
         })
-      );
+        .concat(
+          safe.filter(function (item) {
+            return !/^delay$/i.test(String(item && item.label ? item.label : ""));
+          })
+        );
       glanceNode.innerHTML = "";
       ordered.forEach(function (item) {
         const url = String(item.url || "").trim();
@@ -3326,11 +3326,11 @@
         bubble.appendChild(blockGap);
       }
       const imageCandidatesFromPayload = Array.isArray(msg.image_urls) && msg.image_urls.length
-      ? msg.image_urls
-      : (msg.image_url ? [msg.image_url] : []);
+        ? msg.image_urls
+        : (msg.image_url ? [msg.image_url] : []);
       const imageCandidates = imageCandidatesFromPayload.length
-      ? imageCandidatesFromPayload
-      : extractUrlCandidates(msg.text || msg.display_text || "");
+        ? imageCandidatesFromPayload
+        : extractUrlCandidates(msg.text || msg.display_text || "");
       appendImageCandidates(bubble, imageCandidates);
 
       if (!msg.hide_text) {
@@ -3376,8 +3376,8 @@
         const deletedFlag = document.createElement("span");
         deletedFlag.className = "compose-msg-flag is-deleted";
         deletedFlag.title = "Deleted"
-          + (msg.deleted_display ? (" at " + String(msg.deleted_display)) : "")
-          + (msg.deleted_actor ? (" by " + String(msg.deleted_actor)) : "");
+        + (msg.deleted_display ? (" at " + String(msg.deleted_display)) : "")
+        + (msg.deleted_actor ? (" by " + String(msg.deleted_actor)) : "");
         deletedFlag.textContent = "deleted";
         meta.appendChild(deletedFlag);
       }
@@ -5184,7 +5184,7 @@
       } catch (err) {
         setCardLoading(card, false);
         card.querySelector(".compose-ai-content").textContent =
-        "Failed to load quick insights.";
+          "Failed to load quick insights.";
       }
     };
 
@@ -5203,8 +5203,8 @@
       const customText = card.querySelector(".engage-custom-text");
       const selectedSource = (
         preferredSource !== undefined
-        ? preferredSource
-        : (sourceSelect ? sourceSelect.value : "")
+          ? preferredSource
+          : (sourceSelect ? sourceSelect.value : "")
       );
       const customValue = customText ? String(customText.value || "").trim() : "";
       const showCustom = selectedSource === "custom";
@@ -5382,8 +5382,8 @@
         const selectedPerson = selected.dataset.person || thread.dataset.person || "";
         const selectedPageUrl = (
           renderMode === "page"
-          ? selected.dataset.pageUrl
-          : selected.dataset.widgetUrl
+            ? selected.dataset.pageUrl
+            : selected.dataset.widgetUrl
         ) || "";
         switchThreadContext(
           selectedService,
@@ -5412,8 +5412,8 @@
         const selectedPerson = selected.dataset.person || "";
         let selectedPageUrl = (
           renderMode === "page"
-          ? selected.dataset[servicePageUrlKey]
-          : selected.dataset[serviceWidgetUrlKey]
+            ? selected.dataset[servicePageUrlKey]
+            : selected.dataset[serviceWidgetUrlKey]
         ) || "";
         if (!selectedIdentifier) {
           selectedService = selected.dataset.service || selectedService;
@@ -5422,8 +5422,8 @@
         if (!selectedPageUrl) {
           selectedPageUrl = (
             renderMode === "page"
-            ? selected.dataset.pageUrl
-            : selected.dataset.widgetUrl
+              ? selected.dataset.pageUrl
+              : selected.dataset.widgetUrl
           ) || "";
         }
         switchThreadContext(

@@ -1,8 +1,8 @@
 from django.contrib.auth.mixins import LoginRequiredMixin
-from mixins.views import ObjectUpdate
 
 from core.forms import NotificationSettingsForm
 from core.models import NotificationSettings
+from mixins.views import ObjectUpdate
 
 
 # Notifications - we create a new notification settings object if there isn't one

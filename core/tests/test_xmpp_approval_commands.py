@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 from asgiref.sync import async_to_sync
@@ -32,8 +31,12 @@ class _ApprovalProbe:
 
 class XMPPGatewayApprovalCommandTests(TestCase):
     def setUp(self):
-        self.user = User.objects.create_user("xmpp-approval-user", "xmpp-approval@example.com", "x")
-        self.project = TaskProject.objects.create(user=self.user, name="Approval Project")
+        self.user = User.objects.create_user(
+            "xmpp-approval-user", "xmpp-approval@example.com", "x"
+        )
+        self.project = TaskProject.objects.create(
+            user=self.user, name="Approval Project"
+        )
         self.task = DerivedTask.objects.create(
             user=self.user,
             project=self.project,
@@ -59,7 +62,10 @@ class XMPPGatewayApprovalCommandTests(TestCase):
             source_service="xmpp",
             source_channel="jews.zm.is",
             status="waiting_approval",
-            request_payload={"action": "append_update", "provider_payload": {"task_id": str(self.task.id)}},
+            request_payload={
+                "action": "append_update",
+                "provider_payload": {"task_id": str(self.task.id)},
+            },
             result_payload={},
         )
         self.request = CodexPermissionRequest.objects.create(
@@ -124,7 +130,9 @@ class XMPPGatewayApprovalCommandTests(TestCase):
 
 class XMPPGatewayTasksCommandTests(TestCase):
     def setUp(self):
-        self.user = User.objects.create_user("xmpp-task-user", "xmpp-task@example.com", "x")
+        self.user = User.objects.create_user(
+            "xmpp-task-user", "xmpp-task@example.com", "x"
+        )
         self.project = TaskProject.objects.create(user=self.user, name="Task Project")
         self.task = DerivedTask.objects.create(
             user=self.user,

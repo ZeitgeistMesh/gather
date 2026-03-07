@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from datetime import date, datetime, timezone as dt_timezone
-from decimal import Decimal, InvalidOperation
 import re
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from datetime import timezone as dt_timezone
+from decimal import Decimal, InvalidOperation
 from typing import Any, Callable
 from urllib.parse import urlencode
 
@@ -17,9 +18,9 @@ from django.shortcuts import render
 from django.urls import reverse
 from django.utils import timezone
 from django.views import View
-from mixins.views import ObjectList
 
-from core.models import Group, Manipulation, Message, Person, PersonIdentifier, Persona
+from core.models import Group, Manipulation, Message, Person, Persona, PersonIdentifier
+from mixins.views import ObjectList
 
 _QUERY_MAX_LEN = 400
 _QUERY_ALLOWED_PATTERN = re.compile(r"[\w\s@\-\+\.:,#/]+", re.UNICODE)
@@ -907,7 +908,9 @@ class OSINTSearch(LoginRequiredMixin, View):
             reverse=_safe_query_param(request, "reverse", "") in {"1", "true", "on"},
         )
 
-    def _parse_date_boundaries(self, plan: "OSINTSearch.SearchPlan") -> tuple[datetime | None, datetime | None]:
+    def _parse_date_boundaries(
+        self, plan: "OSINTSearch.SearchPlan"
+    ) -> tuple[datetime | None, datetime | None]:
         parsed_from = None
         parsed_to = None
         if plan.date_from:
@@ -921,7 +924,9 @@ class OSINTSearch(LoginRequiredMixin, View):
             except ValueError:
                 parsed_to = None
         if parsed_to is not None:
-            parsed_to = parsed_to.replace(hour=23, minute=59, second=59, microsecond=999999)
+            parsed_to = parsed_to.replace(
+                hour=23, minute=59, second=59, microsecond=999999
+            )
         return parsed_from, parsed_to
 
     def _score_hit(self, query: str, primary: str, secondary: str) -> int:
@@ -1138,7 +1143,9 @@ class OSINTSearch(LoginRequiredMixin, View):
             elif scope_key == "identifiers":
                 queryset = queryset.filter(service=plan.source)
             elif scope_key == "people":
-                queryset = queryset.filter(personidentifier__service=plan.source).distinct()
+                queryset = queryset.filter(
+                    personidentifier__service=plan.source
+                ).distinct()
 
         if scope_key == "messages":
             if date_from is not None:
@@ -1195,7 +1202,9 @@ class OSINTSearch(LoginRequiredMixin, View):
                     | Q(likes__icontains=query)
                     | Q(dislikes__icontains=query)
                 )
-            for item in people_qs.order_by("-last_interaction", "name")[:per_scope_limit]:
+            for item in people_qs.order_by("-last_interaction", "name")[
+                :per_scope_limit
+            ]:
                 secondary = self._snippet(
                     f"{item.summary or ''} {item.profile or ''}".strip(),
                     query if plan.annotate else "",
@@ -1208,13 +1217,17 @@ class OSINTSearch(LoginRequiredMixin, View):
                         "secondary": secondary or (item.timezone or ""),
                         "service": "-",
                         "when": item.last_interaction,
-                        "score": self._score_hit(query, item.name or "", secondary or ""),
+                        "score": self._score_hit(
+                            query, item.name or "", secondary or ""
+                        ),
                     }
                 )
 
         if "identifiers" in allowed_scopes:
             identifiers_qs = self._apply_common_filters(
-                PersonIdentifier.objects.filter(user=request.user).select_related("person"),
+                PersonIdentifier.objects.filter(user=request.user).select_related(
+                    "person"
+                ),
                 "identifiers",
                 plan,
             )
@@ -1224,7 +1237,9 @@ class OSINTSearch(LoginRequiredMixin, View):
                     | Q(person__name__icontains=query)
                     | Q(service__icontains=query)
                 )
-            for item in identifiers_qs.order_by("person__name", "identifier")[:per_scope_limit]:
+            for item in identifiers_qs.order_by("person__name", "identifier")[
+                :per_scope_limit
+            ]:
                 primary = item.person.name if item.person_id else item.identifier
                 secondary = item.identifier if item.person_id else ""
                 base_score = self._score_hit(query, primary or "", secondary or "")
@@ -1261,8 +1276,14 @@ class OSINTSearch(LoginRequiredMixin, View):
                     continue
                 if date_to and when_dt and when_dt > date_to:
                     continue
-                primary = item.custom_author or item.sender_uuid or (item.source_chat_id or "Message")
-                secondary = self._snippet(item.text or "", query if plan.annotate else "")
+                primary = (
+                    item.custom_author
+                    or item.sender_uuid
+                    or (item.source_chat_id or "Message")
+                )
+                secondary = self._snippet(
+                    item.text or "", query if plan.annotate else ""
+                )
                 base_score = self._score_hit(query, primary or "", item.text or "")
                 recency_boost = self._message_recency_boost(when_dt)
                 rows.append(
@@ -1458,11 +1479,41 @@ class OSINTSearch(LoginRequiredMixin, View):
             page_obj = paginator.get_page(request.GET.get("page"))
 
             column_context = [
-                {"key": "scope", "field_name": "scope", "label": "Type", "sortable": False, "kind": "text"},
-                {"key": "primary", "field_name": "primary", "label": "Primary", "sortable": False, "kind": "text"},
-                {"key": "secondary", "field_name": "secondary", "label": "Details", "sortable": False, "kind": "text"},
-                {"key": "service", "field_name": "service", "label": "Service", "sortable": False, "kind": "text"},
-                {"key": "when", "field_name": "when", "label": "When", "sortable": False, "kind": "datetime"},
+                {
+                    "key": "scope",
+                    "field_name": "scope",
+                    "label": "Type",
+                    "sortable": False,
+                    "kind": "text",
+                },
+                {
+                    "key": "primary",
+                    "field_name": "primary",
+                    "label": "Primary",
+                    "sortable": False,
+                    "kind": "text",
+                },
+                {
+                    "key": "secondary",
+                    "field_name": "secondary",
+                    "label": "Details",
+                    "sortable": False,
+                    "kind": "text",
+                },
+                {
+                    "key": "service",
+                    "field_name": "service",
+                    "label": "Service",
+                    "sortable": False,
+                    "kind": "text",
+                },
+                {
+                    "key": "when",
+                    "field_name": "when",
+                    "label": "When",
+                    "sortable": False,
+                    "kind": "datetime",
+                },
             ]
             rows = []
             for item in list(page_obj.object_list):

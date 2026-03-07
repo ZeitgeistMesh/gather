@@ -90,7 +90,9 @@ def project_session_from_events(session: ChatSession) -> list[dict]:
                 order.append(message_id)
             state.ts = _safe_int(payload.get("message_ts"), _safe_int(event.ts))
             state.text = str(payload.get("text") or state.text or "")
-            delivered_default = _safe_int(payload.get("delivered_ts"), _safe_int(event.ts))
+            delivered_default = _safe_int(
+                payload.get("delivered_ts"), _safe_int(event.ts)
+            )
             if state.delivered_ts is None:
                 state.delivered_ts = delivered_default or None
             continue
@@ -111,7 +113,11 @@ def project_session_from_events(session: ChatSession) -> list[dict]:
             continue
 
         if event_type in {"reaction_added", "reaction_removed"}:
-            source_service = str(payload.get("source_service") or event.origin_transport or "").strip().lower()
+            source_service = (
+                str(payload.get("source_service") or event.origin_transport or "")
+                .strip()
+                .lower()
+            )
             actor = str(payload.get("actor") or event.actor_identifier or "").strip()
             emoji = str(payload.get("emoji") or "").strip()
             if not source_service and not actor and not emoji:
@@ -121,7 +127,9 @@ def project_session_from_events(session: ChatSession) -> list[dict]:
                 "source_service": source_service,
                 "actor": actor,
                 "emoji": emoji,
-                "removed": bool(event_type == "reaction_removed" or payload.get("remove")),
+                "removed": bool(
+                    event_type == "reaction_removed" or payload.get("remove")
+                ),
             }
 
     output = []
@@ -135,12 +143,12 @@ def project_session_from_events(session: ChatSession) -> list[dict]:
                 "ts": int(state.ts or 0),
                 "text": str(state.text or ""),
                 "delivered_ts": (
-                    int(state.delivered_ts)
-                    if state.delivered_ts is not None
-                    else None
+                    int(state.delivered_ts) if state.delivered_ts is not None else None
                 ),
                 "read_ts": int(state.read_ts) if state.read_ts is not None else None,
-                "reactions": _normalize_reactions(list((state.reactions or {}).values())),
+                "reactions": _normalize_reactions(
+                    list((state.reactions or {}).values())
+                ),
             }
         )
     return output
@@ -182,7 +190,9 @@ def shadow_compare_session(session: ChatSession, detail_limit: int = 50) -> dict
     cause_samples = {key: [] for key in cause_counts.keys()}
     cause_sample_limit = min(5, max(0, int(detail_limit)))
 
-    def _record_detail(message_id: str, issue: str, cause: str, extra: dict | None = None):
+    def _record_detail(
+        message_id: str, issue: str, cause: str, extra: dict | None = None
+    ):
         if cause in cause_counts:
             cause_counts[cause] += 1
         row = {"message_id": message_id, "issue": issue, "cause": cause}
@@ -224,13 +234,10 @@ def shadow_compare_session(session: ChatSession, detail_limit: int = 50) -> dict
 
         db_delivered_ts = db_row.get("delivered_ts")
         projected_delivered_ts = projected.get("delivered_ts")
-        if (
-            (db_delivered_ts is None) != (projected_delivered_ts is None)
-            or (
-                db_delivered_ts is not None
-                and projected_delivered_ts is not None
-                and int(db_delivered_ts) != int(projected_delivered_ts)
-            )
+        if (db_delivered_ts is None) != (projected_delivered_ts is None) or (
+            db_delivered_ts is not None
+            and projected_delivered_ts is not None
+            and int(db_delivered_ts) != int(projected_delivered_ts)
         ):
             counters["delivered_ts_mismatch"] += 1
             _record_detail(
@@ -245,13 +252,10 @@ def shadow_compare_session(session: ChatSession, detail_limit: int = 50) -> dict
 
         db_read_ts = db_row.get("read_ts")
         projected_read_ts = projected.get("read_ts")
-        if (
-            (db_read_ts is None) != (projected_read_ts is None)
-            or (
-                db_read_ts is not None
-                and projected_read_ts is not None
-                and int(db_read_ts) != int(projected_read_ts)
-            )
+        if (db_read_ts is None) != (projected_read_ts is None) or (
+            db_read_ts is not None
+            and projected_read_ts is not None
+            and int(db_read_ts) != int(projected_read_ts)
         ):
             counters["read_ts_mismatch"] += 1
             _record_detail(
@@ -264,12 +268,19 @@ def shadow_compare_session(session: ChatSession, detail_limit: int = 50) -> dict
         db_reactions = _normalize_reactions(
             list((db_row.get("receipt_payload") or {}).get("reactions") or [])
         )
-        projected_reactions = _normalize_reactions(list(projected.get("reactions") or []))
+        projected_reactions = _normalize_reactions(
+            list(projected.get("reactions") or [])
+        )
         if db_reactions != projected_reactions:
             counters["reactions_mismatch"] += 1
             cause = "payload_normalization_gap"
             strategy = str(
-                ((db_row.get("receipt_payload") or {}).get("reaction_last_match_strategy") or "")
+                (
+                    (db_row.get("receipt_payload") or {}).get(
+                        "reaction_last_match_strategy"
+                    )
+                    or ""
+                )
             ).strip()
             if strategy == "nearest_ts_window":
                 cause = "ambiguous_reaction_target"

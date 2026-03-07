@@ -3,9 +3,9 @@
   <div class="tabs is-boxed is-small mb-4 security-page-tabs">
     <ul>
       {% for tab in settings_nav.tabs %}
-      <li class="{% if tab.active %}is-active{% endif %}">
-        <a href="{{ tab.href }}">{{ tab.label }}</a>
-      </li>
+        <li class="{% if tab.active %}is-active{% endif %}">
+          <a href="{{ tab.href }}">{{ tab.label }}</a>
+        </li>
       {% endfor %}
     </ul>
   </div>

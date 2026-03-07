@@ -536,8 +536,8 @@
       showOperationPane(operation);
       const activeTab = tabKey || (
         operation === "artifacts"
-        ? ((window.giaWorkspaceState[personId] || {}).currentMitigationTab || "plan_board")
-        : operation
+          ? ((window.giaWorkspaceState[personId] || {}).currentMitigationTab || "plan_board")
+          : operation
       );
       setTopCapsuleActive(activeTab);
       const hydrated = hydrateCachedIfAvailable(operation);
@@ -573,8 +573,8 @@
       const currentState = window.giaWorkspaceState[personId] || {};
       const targetTabKey = currentState.pendingTabKey || (
         operation === "artifacts"
-        ? (currentState.currentMitigationTab || "plan_board")
-        : operation
+          ? (currentState.currentMitigationTab || "plan_board")
+          : operation
       );
       if (!forceRefresh && currentState.current === operation && pane.dataset.loaded === "1") {
         window.giaWorkspaceShowTab(personId, operation, targetTabKey);
@@ -622,38 +622,38 @@
       fetch(url, { method: "GET" })
         .then(function(resp) { return resp.text(); })
         .then(function(html) {
-        pane.innerHTML = html;
-        pane.dataset.loaded = "1";
-        executeInlineScripts(pane);
-        pane.classList.remove("ai-animate-in");
-        void pane.offsetWidth;
-        pane.classList.add("ai-animate-in");
-        if (cacheAllowed) {
-          window.giaWorkspaceCache[key] = {
-            html: html,
-            ts: Date.now(),
-          };
-          persistCache();
-          setCachedIndicator(true, window.giaWorkspaceCache[key].ts);
-        } else {
-          setCachedIndicator(false, null);
-        }
-        if (window.htmx) {
-          window.htmx.process(pane);
-        }
-        if (operation === "draft_reply" && typeof window.giaWorkspaceUseDraft === "function") {
-          window.giaWorkspaceUseDraft(personId, operation, 0);
-        }
-        if (operation === "artifacts") {
-          applyMitigationTabSelection();
-        }
-        if (window.giaWorkspaceState[personId]) {
-          window.giaWorkspaceState[personId].pendingTabKey = "";
-        }
-      })
+          pane.innerHTML = html;
+          pane.dataset.loaded = "1";
+          executeInlineScripts(pane);
+          pane.classList.remove("ai-animate-in");
+          void pane.offsetWidth;
+          pane.classList.add("ai-animate-in");
+          if (cacheAllowed) {
+            window.giaWorkspaceCache[key] = {
+              html: html,
+              ts: Date.now(),
+            };
+            persistCache();
+            setCachedIndicator(true, window.giaWorkspaceCache[key].ts);
+          } else {
+            setCachedIndicator(false, null);
+          }
+          if (window.htmx) {
+            window.htmx.process(pane);
+          }
+          if (operation === "draft_reply" && typeof window.giaWorkspaceUseDraft === "function") {
+            window.giaWorkspaceUseDraft(personId, operation, 0);
+          }
+          if (operation === "artifacts") {
+            applyMitigationTabSelection();
+          }
+          if (window.giaWorkspaceState[personId]) {
+            window.giaWorkspaceState[personId].pendingTabKey = "";
+          }
+        })
         .catch(function() {
-        pane.innerHTML = '<div class="notification is-danger is-light ai-animate-in">Failed to load AI response.</div>';
-      });
+          pane.innerHTML = '<div class="notification is-danger is-light ai-animate-in">Failed to load AI response.</div>';
+        });
     };
 
     window.giaWorkspaceRefresh = function(pid) {
@@ -663,8 +663,8 @@
       const state = window.giaWorkspaceState[personId] || {};
       const currentTab = state.currentTab || (
         state.current === "artifacts"
-        ? (state.currentMitigationTab || "plan_board")
-        : (state.current || "plan_board")
+          ? (state.currentMitigationTab || "plan_board")
+          : (state.current || "plan_board")
       );
       window.giaWorkspaceOpenTab(personId, currentTab, true);
     };
@@ -754,15 +754,15 @@
       })
         .then(function(resp) { return resp.text(); })
         .then(function(html) {
-        if (statusHost) {
-          statusHost.innerHTML = html;
-        }
-      })
+          if (statusHost) {
+            statusHost.innerHTML = html;
+          }
+        })
         .catch(function() {
-        if (statusHost) {
-          statusHost.innerHTML = '<div class="notification is-danger is-light" style="padding: 0.45rem 0.6rem;">Failed to queue draft.</div>';
-        }
-      });
+          if (statusHost) {
+            statusHost.innerHTML = '<div class="notification is-danger is-light" style="padding: 0.45rem 0.6rem;">Failed to queue draft.</div>';
+          }
+        });
     };
 
     function getSelectedTargetId() {
@@ -841,92 +841,92 @@
     };
 
     defineGlobal("giaMitigationShowTab", function(pid, tabName) {
-        const names = ["plan_board", "corrections", "engage", "fundamentals", "ask_ai"];
-        names.forEach(function(name) {
-          const pane = document.getElementById("mitigation-tab-" + pid + "-" + name);
-          const tab = document.getElementById("mitigation-tab-btn-" + pid + "-" + name);
-          if (!pane) {
-            return;
-          }
-          const active = (name === tabName);
-          pane.style.display = active ? "block" : "none";
-          if (tab) {
-            tab.classList.toggle("is-active", active);
-          }
-        });
-        const shell = document.getElementById("mitigation-shell-" + pid);
-        if (!shell) {
+      const names = ["plan_board", "corrections", "engage", "fundamentals", "ask_ai"];
+      names.forEach(function(name) {
+        const pane = document.getElementById("mitigation-tab-" + pid + "-" + name);
+        const tab = document.getElementById("mitigation-tab-btn-" + pid + "-" + name);
+        if (!pane) {
           return;
         }
-        shell.querySelectorAll('input[name="active_tab"]').forEach(function(input) {
-          input.value = tabName;
-        });
+        const active = (name === tabName);
+        pane.style.display = active ? "block" : "none";
+        if (tab) {
+          tab.classList.toggle("is-active", active);
+        }
       });
+      const shell = document.getElementById("mitigation-shell-" + pid);
+      if (!shell) {
+        return;
+      }
+      shell.querySelectorAll('input[name="active_tab"]').forEach(function(input) {
+        input.value = tabName;
+      });
+    });
 
     defineGlobal("giaMitigationToggleEdit", function(button) {
-        const form = button ? button.closest("form") : null;
-        if (!form) {
-          return;
+      const form = button ? button.closest("form") : null;
+      if (!form) {
+        return;
+      }
+      const card = form.closest(".mitigation-artifact-card");
+      const editing = button.dataset.editState === "edit";
+      const fields = form.querySelectorAll('[data-editable="1"]');
+      const toggles = form.querySelectorAll('[data-editable-toggle="1"]');
+      if (!editing) {
+        fields.forEach(function(field) {
+          field.removeAttribute("readonly");
+        });
+        toggles.forEach(function(field) {
+          field.removeAttribute("disabled");
+        });
+        if (card) {
+          card.classList.add("is-editing");
         }
-        const card = form.closest(".mitigation-artifact-card");
-        const editing = button.dataset.editState === "edit";
-        const fields = form.querySelectorAll('[data-editable="1"]');
-        const toggles = form.querySelectorAll('[data-editable-toggle="1"]');
-        if (!editing) {
-          fields.forEach(function(field) {
-            field.removeAttribute("readonly");
-          });
-          toggles.forEach(function(field) {
-            field.removeAttribute("disabled");
-          });
-          if (card) {
-            card.classList.add("is-editing");
-          }
-          button.dataset.editState = "edit";
-          button.classList.remove("is-light");
-          button.title = "Save";
-          button.innerHTML = '<span class="icon is-small"><i class="fa-solid fa-check"></i></span>';
-        } else {
-          form.requestSubmit();
-        }
-      });
+        button.dataset.editState = "edit";
+        button.classList.remove("is-light");
+        button.title = "Save";
+        button.innerHTML = '<span class="icon is-small"><i class="fa-solid fa-check"></i></span>';
+      } else {
+        form.requestSubmit();
+      }
+    });
 
     defineGlobal("giaEngageSetAction", function(pid, action) {
-        const actionInput = document.getElementById("engage-action-input-" + pid);
-        if (actionInput) {
-          actionInput.value = action;
-        }
-      });
+      const actionInput = document.getElementById("engage-action-input-" + pid);
+      if (actionInput) {
+        actionInput.value = action;
+      }
+    });
 
     defineGlobal("giaEngageAutoPreview", function(pid) {
-        const form = document.getElementById("engage-form-" + pid);
-        if (!form) {
-          return;
-        }
-        window.giaEngageSetAction(pid, "preview");
-        form.requestSubmit();
-      });
+      const form = document.getElementById("engage-form-" + pid);
+      if (!form) {
+        return;
+      }
+      window.giaEngageSetAction(pid, "preview");
+      form.requestSubmit();
+    });
 
     defineGlobal("giaEngageSelect", function(pid, kind, value, node) {
-        let inputId = "";
-        if (kind === "share") {
-          inputId = "engage-share-input-" + pid;
-        } else if (kind === "framing") {
-          inputId = "engage-framing-input-" + pid;
-        }
-        const input = inputId ? document.getElementById(inputId) : null;
-        if (input) {
-          input.value = value;
-        }
-        const li = node && node.closest ? node.closest("li") : null;
-        if (li && li.parentElement) {
-          Array.from(li.parentElement.children).forEach(function(child) {
-            child.classList.remove("is-active");
-          });
-          li.classList.add("is-active");
-        }
-        window.giaEngageAutoPreview(pid);
-      });
+      let inputId = "";
+      if (kind === "share") {
+        inputId = "engage-share-input-" + pid;
+      } else if (kind === "framing") {
+        inputId = "engage-framing-input-" + pid;
+      }
+      const input = inputId ? document.getElementById(inputId) : null;
+      if (input) {
+        input.value = value;
+      }
+      const li = node && node.closest ? node.closest("li") : null;
+      if (li && li.parentElement) {
+        Array.from(li.parentElement.children).forEach(function(child) {
+          child.classList.remove("is-active");
+        });
+        li.classList.add("is-active");
+      }
+      window.giaEngageAutoPreview(pid);
+    });
 
     window.giaWorkspaceOpenTab(personId, "plan_board", false);
     syncTargetInputs();

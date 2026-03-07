@@ -28,7 +28,9 @@ class ReconcileWorkspaceMetricHistoryCommandTests(TestCase):
             service="whatsapp",
             identifier="15551230000@s.whatsapp.net",
         )
-        self.session = ChatSession.objects.create(user=self.user, identifier=self.identifier)
+        self.session = ChatSession.objects.create(
+            user=self.user, identifier=self.identifier
+        )
         base_ts = 1_700_000_000_000
         for idx in range(10):
             inbound = idx % 2 == 0

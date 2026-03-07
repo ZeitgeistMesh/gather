@@ -49,7 +49,9 @@ class WhatsAppReactionHandlingTests(TestCase):
             service="whatsapp",
             identifier="15551234567@s.whatsapp.net",
         )
-        self.session = ChatSession.objects.create(user=self.user, identifier=self.identifier)
+        self.session = ChatSession.objects.create(
+            user=self.user, identifier=self.identifier
+        )
         self.base_ts = now_ms()
         self.target = Message.objects.create(
             user=self.user,
@@ -84,7 +86,9 @@ class WhatsAppReactionHandlingTests(TestCase):
         parsed = self.client._extract_reaction_event(message_obj)
         self.assertIsNotNone(parsed)
         self.assertEqual("wa-target-1", str(parsed.get("target_message_id") or ""))
-        before_count = Message.objects.filter(user=self.user, session=self.session).count()
+        before_count = Message.objects.filter(
+            user=self.user, session=self.session
+        ).count()
         async_to_sync(history.apply_reaction)(
             self.user,
             self.identifier,
@@ -96,7 +100,9 @@ class WhatsAppReactionHandlingTests(TestCase):
             remove=False,
             payload={"event": "reaction"},
         )
-        after_count = Message.objects.filter(user=self.user, session=self.session).count()
+        after_count = Message.objects.filter(
+            user=self.user, session=self.session
+        ).count()
         self.assertEqual(before_count, after_count)
 
         self.target.refresh_from_db()
@@ -127,7 +133,9 @@ class RecalculateContactAvailabilityTests(TestCase):
             service="whatsapp",
             identifier="15557654321@s.whatsapp.net",
         )
-        self.session = ChatSession.objects.create(user=self.user, identifier=self.identifier)
+        self.session = ChatSession.objects.create(
+            user=self.user, identifier=self.identifier
+        )
         self.base_ts = now_ms()
 
         Message.objects.create(
@@ -168,19 +176,25 @@ class RecalculateContactAvailabilityTests(TestCase):
         return events, spans
 
     def test_recalculate_is_deterministic_and_no_skew_on_rerun(self):
-        call_command("recalculate_contact_availability", "--days", "36500", "--limit", "500")
+        call_command(
+            "recalculate_contact_availability", "--days", "36500", "--limit", "500"
+        )
         first_events, first_spans = self._projection()
         self.assertTrue(first_events)
         self.assertTrue(first_spans)
 
-        call_command("recalculate_contact_availability", "--days", "36500", "--limit", "500")
+        call_command(
+            "recalculate_contact_availability", "--days", "36500", "--limit", "500"
+        )
         second_events, second_spans = self._projection()
 
         self.assertEqual(first_events, second_events)
         self.assertEqual(first_spans, second_spans)
 
     def test_recalculate_no_reset_does_not_duplicate(self):
-        call_command("recalculate_contact_availability", "--days", "36500", "--limit", "500")
+        call_command(
+            "recalculate_contact_availability", "--days", "36500", "--limit", "500"
+        )
         events_before = ContactAvailabilityEvent.objects.filter(user=self.user).count()
         spans_before = ContactAvailabilitySpan.objects.filter(user=self.user).count()
 

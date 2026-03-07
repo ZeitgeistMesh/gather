@@ -5,13 +5,22 @@ from unittest.mock import patch
 from django.test import TestCase
 
 from core.management.commands.codex_worker import Command as CodexWorkerCommand
-from core.models import CodexPermissionRequest, CodexRun, ExternalSyncEvent, TaskProject, TaskProviderConfig, User
+from core.models import (
+    CodexPermissionRequest,
+    CodexRun,
+    ExternalSyncEvent,
+    TaskProject,
+    TaskProviderConfig,
+    User,
+)
 from core.tasks.providers.base import ProviderResult
 
 
 class CodexWorkerPhase1Tests(TestCase):
     def setUp(self):
-        self.user = User.objects.create_user("codex-worker-user", "codex-worker@example.com", "x")
+        self.user = User.objects.create_user(
+            "codex-worker-user", "codex-worker@example.com", "x"
+        )
         self.project = TaskProject.objects.create(user=self.user, name="Worker Project")
         self.cfg = TaskProviderConfig.objects.create(
             user=self.user,
@@ -57,7 +66,9 @@ class CodexWorkerPhase1Tests(TestCase):
             run_in_worker = True
 
             def append_update(self, config, payload):
-                return ProviderResult(ok=True, payload={"status": "ok", "summary": "done"})
+                return ProviderResult(
+                    ok=True, payload={"status": "ok", "summary": "done"}
+                )
 
             create_task = mark_complete = link_task = append_update
 
@@ -71,7 +82,9 @@ class CodexWorkerPhase1Tests(TestCase):
         self.assertEqual("done", str(run.result_payload.get("summary") or ""))
 
     @patch("core.management.commands.codex_worker.get_provider")
-    def test_requires_approval_moves_to_waiting_and_creates_permission_request(self, get_provider_mock):
+    def test_requires_approval_moves_to_waiting_and_creates_permission_request(
+        self, get_provider_mock
+    ):
         run = CodexRun.objects.create(
             user=self.user,
             project=self.project,
@@ -128,7 +141,10 @@ class CodexWorkerPhase1Tests(TestCase):
             user=self.user,
             provider="codex_cli",
             status="waiting_approval",
-            payload={"action": "append_update", "provider_payload": {"mode": "default"}},
+            payload={
+                "action": "append_update",
+                "provider_payload": {"mode": "default"},
+            },
             error="",
         )
         run = CodexRun.objects.create(
@@ -169,7 +185,9 @@ class CodexWorkerPhase1Tests(TestCase):
             run_in_worker = True
 
             def append_update(self, config, payload):
-                return ProviderResult(ok=True, payload={"status": "ok", "summary": "resumed"})
+                return ProviderResult(
+                    ok=True, payload={"status": "ok", "summary": "resumed"}
+                )
 
             create_task = mark_complete = link_task = append_update
 

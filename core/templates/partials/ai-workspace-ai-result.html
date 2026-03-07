@@ -129,7 +129,7 @@
                 class="button is-small is-info is-light"
                 onclick="giaWorkspaceQueueSelectedDraft('{{ person.id }}'); return false;">
                 <span class="icon is-small"><i class="fa-solid fa-inbox-in"></i></span>
-                <span>Add To Queue</span>
+                <span>Queue For Approval</span>
               </button>
             </div>
           </div>
@@ -399,8 +399,8 @@
       return String(value || "")
         .split(",")
         .map(function (item) {
-        return item.trim();
-      })
+          return item.trim();
+        })
         .filter(Boolean);
     };
 

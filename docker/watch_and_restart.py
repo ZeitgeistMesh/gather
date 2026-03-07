@@ -23,6 +23,7 @@ management command), you can "touch" any file under the watched path:
 
 The watcher ignores `__pycache__`, `.pyc` files and `.git` paths.
 """
+
 import os
 import subprocess
 import time

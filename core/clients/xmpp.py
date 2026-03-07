@@ -1,7 +1,7 @@
 import asyncio
 import base64
 import json
-import mimetypes
+import logging
 import os
 import re
 import time
@@ -17,6 +17,8 @@ from slixmpp.componentxmpp import ComponentXMPP
 from slixmpp.plugins.xep_0085.stanza import Active, Composing, Gone, Inactive, Paused
 from slixmpp.stanza import Message
 from slixmpp.xmlstream import register_stanza_plugin
+from slixmpp.xmlstream.handler import Callback
+from slixmpp.xmlstream.matcher import StanzaPath
 from slixmpp.xmlstream.stanzabase import ET
 
 from core.clients import ClientBase, transport
@@ -55,6 +57,9 @@ EMOJI_ONLY_PATTERN = re.compile(
     r"^[\U0001F300-\U0001FAFF\u2600-\u27BF\uFE0F\u200D\u2640-\u2642\u2764]+$"
 )
 TOTP_BASE32_SECRET_RE = re.compile(r"^[A-Z2-7]{16,}$")
+PUBSUB_NS = "http://jabber.org/protocol/pubsub"
+OMEMO_OLD_NS = "eu.siacs.conversations.axolotl"
+OMEMO_OLD_DEVICELIST_NODE = "eu.siacs.conversations.axolotl.devicelist"
 
 
 def _clean_url(value):
@@ -147,6 +152,7 @@ def _parse_greentext_reaction(body_text):
 def _omemo_plugin_available() -> bool:
     try:
         import importlib
+
         return importlib.util.find_spec("slixmpp_omemo") is not None
     except Exception:
         return False
@@ -166,15 +172,30 @@ def _extract_sender_omemo_client_key(stanza) -> dict:
     return {"status": "no_omemo"}
 
 
+def _format_omemo_identity_fingerprint(identity_key) -> str:
+    if isinstance(identity_key, (bytes, bytearray)):
+        key_bytes = bytes(identity_key)
+    else:
+        return ""
+    try:
+        from omemo.session_manager import SessionManager as _OmemoSessionManager
+
+        return " ".join(_OmemoSessionManager.format_identity_key(key_bytes)).upper()
+    except Exception:
+        return ":".join(f"{b:02X}" for b in key_bytes)
+
+
 # ---------------------------------------------------------------------------
 # OMEMO storage + plugin implementation
 # ---------------------------------------------------------------------------
 
 try:
-    from omemo.storage import Just, Maybe, Nothing, Storage as _OmemoStorageBase
+    from omemo.storage import Just, Maybe, Nothing
+    from omemo.storage import Storage as _OmemoStorageBase
+    from slixmpp.plugins.base import register_plugin as _slixmpp_register_plugin
     from slixmpp_omemo import XEP_0384 as _XEP_0384Base
     from slixmpp_omemo.base_session_manager import TrustLevel as _OmemoTrustLevel
-    from slixmpp.plugins.base import register_plugin as _slixmpp_register_plugin
+
     _OMEMO_AVAILABLE = True
 except ImportError:
     _OMEMO_AVAILABLE = False
@@ -185,6 +206,7 @@ except ImportError:
 
 
 if _OMEMO_AVAILABLE:
+
     class _OmemoStorage(_OmemoStorageBase):
         """JSON-file-backed OMEMO key storage."""
 
@@ -224,7 +246,14 @@ if _OMEMO_AVAILABLE:
 
         name = "xep_0384"
         description = "OMEMO Encryption (GIA gateway)"
-        dependencies = {"xep_0004", "xep_0030", "xep_0060", "xep_0163", "xep_0280", "xep_0334"}
+        dependencies = {
+            "xep_0004",
+            "xep_0030",
+            "xep_0060",
+            "xep_0163",
+            "xep_0280",
+            "xep_0334",
+        }
         default_config = {
             "fallback_message": "This message is OMEMO encrypted.",
             "data_dir": "",
@@ -248,6 +277,7 @@ if _OMEMO_AVAILABLE:
 
         async def _devices_blindly_trusted(self, blindly_trusted, identifier):
             import logging
+
             logging.getLogger(__name__).info(
                 "OMEMO: blindly trusted %d new device(s)", len(blindly_trusted)
             )
@@ -255,6 +285,7 @@ if _OMEMO_AVAILABLE:
         async def _prompt_manual_trust(self, manually_trusted, identifier):
             """Auto-trust all undecided devices (gateway mode)."""
             import logging
+
             log = logging.getLogger(__name__)
             log.info(
                 "OMEMO: auto-trusting %d undecided device(s) (gateway mode)",
@@ -270,11 +301,12 @@ if _OMEMO_AVAILABLE:
                         _OmemoTrustLevel.BLINDLY_TRUSTED.value,
                     )
                 except Exception as exc:
-                    log.warning("OMEMO set_trust failed for %s: %s", device.bare_jid, exc)
+                    log.warning(
+                        "OMEMO set_trust failed for %s: %s", device.bare_jid, exc
+                    )
 
 
 class XMPPComponent(ComponentXMPP):
-
     """
     A simple Slixmpp component that echoes messages.
     """
@@ -289,6 +321,7 @@ class XMPPComponent(ComponentXMPP):
         self._session_live = False
 
         self.log = logs.get_logger("XMPP")
+        logging.getLogger("slixmpp_omemo").setLevel(logging.DEBUG)
 
         super().__init__(jid, secret, server, port)
         # Enable message IDs so the OMEMO plugin can associate encrypted stanzas.
@@ -305,6 +338,20 @@ class XMPPComponent(ComponentXMPP):
         self.add_event_handler("session_start", self.session_start)
         self.add_event_handler("disconnected", self.on_disconnected)
         self.add_event_handler("message", self.message)
+        self.register_handler(
+            Callback(
+                "OMEMOPubSubItemsGet",
+                StanzaPath("iq/pubsub/items"),
+                self._handle_pubsub_iq_get,
+            )
+        )
+        self.register_handler(
+            Callback(
+                "OMEMOPubSubPublishSet",
+                StanzaPath("iq/pubsub/publish"),
+                self._handle_pubsub_iq_set,
+            )
+        )
 
         # Presence event handlers
         self.add_event_handler("presence_available", self.on_presence_available)
@@ -327,6 +374,137 @@ class XMPPComponent(ComponentXMPP):
         self.add_event_handler("chatstate_paused", self.on_chatstate_paused)
         self.add_event_handler("chatstate_inactive", self.on_chatstate_inactive)
         self.add_event_handler("chatstate_gone", self.on_chatstate_gone)
+        self._omemo_component_pubsub = self._seed_component_omemo_pubsub()
+
+    @staticmethod
+    def _clone_xml(node):
+        return ET.fromstring(ET.tostring(node, encoding="unicode"))
+
+    def _seed_component_omemo_pubsub(self):
+        return {}
+
+    def _sync_component_omemo_pubsub(self, device_id, identity_key):
+        device_id = str(device_id or "").strip()
+        if not device_id:
+            return
+        if isinstance(identity_key, (bytes, bytearray)):
+            key_bytes = bytes(identity_key)
+        else:
+            key_bytes = str(identity_key or "").encode()
+        identity_b64 = base64.b64encode(key_bytes).decode()
+
+        devicelist = ET.Element(f"{{{OMEMO_OLD_NS}}}list")
+        dev = ET.SubElement(devicelist, f"{{{OMEMO_OLD_NS}}}device")
+        dev.set("id", device_id)
+
+        bundle = ET.Element(f"{{{OMEMO_OLD_NS}}}bundle")
+        ik = ET.SubElement(bundle, f"{{{OMEMO_OLD_NS}}}identityKey")
+        ik.text = identity_b64
+
+        self._omemo_component_pubsub = {
+            OMEMO_OLD_DEVICELIST_NODE: {
+                "item_id": "current",
+                "payload": devicelist,
+            },
+            f"eu.siacs.conversations.axolotl.bundles:{device_id}": {
+                "item_id": "current",
+                "payload": bundle,
+            },
+        }
+
+    async def _reply_pubsub_items(self, iq, node_name):
+        reply = iq.reply()
+        pubsub = ET.Element(f"{{{PUBSUB_NS}}}pubsub")
+        items = ET.SubElement(pubsub, f"{{{PUBSUB_NS}}}items")
+        items.set("node", node_name)
+        stored = self._omemo_component_pubsub.get(node_name)
+        if stored is None and node_name.startswith(
+            "eu.siacs.conversations.axolotl.bundles:"
+        ):
+            bundle_nodes = [
+                key
+                for key in self._omemo_component_pubsub
+                if key.startswith("eu.siacs.conversations.axolotl.bundles:")
+            ]
+            if len(bundle_nodes) == 1:
+                stored = self._omemo_component_pubsub.get(bundle_nodes[0])
+        if stored:
+            item = ET.SubElement(items, f"{{{PUBSUB_NS}}}item")
+            item.set("id", str(stored.get("item_id") or "current"))
+            payload = stored.get("payload")
+            if payload is not None:
+                item.append(self._clone_xml(payload))
+        reply.append(pubsub)
+        await reply.send()
+
+    async def on_iq_get(self, iq):
+        try:
+            iq_to = str(iq["to"] or "").split("/", 1)[0].strip().lower()
+        except Exception:
+            iq_to = ""
+        own_jid = str(getattr(self.boundjid, "bare", "") or "").strip().lower()
+        if iq_to and own_jid and iq_to != own_jid:
+            return
+        items = iq.xml.find(f".//{{{PUBSUB_NS}}}items")
+        if items is None:
+            return
+        node_name = str(items.attrib.get("node") or "").strip()
+        if not node_name:
+            return
+        self.log.debug(
+            "OMEMO IQ-GET pubsub items node=%s from=%s to=%s",
+            node_name,
+            iq.get("from"),
+            iq.get("to"),
+        )
+        if (
+            node_name.startswith("eu.siacs.conversations.axolotl.bundles:")
+            or node_name == OMEMO_OLD_DEVICELIST_NODE
+            or node_name == "urn:xmpp:omemo:2:devices"
+            or node_name == "urn:xmpp:omemo:2:bundles"
+        ):
+            await self._reply_pubsub_items(iq, node_name)
+
+    async def on_iq_set(self, iq):
+        try:
+            iq_to = str(iq["to"] or "").split("/", 1)[0].strip().lower()
+        except Exception:
+            iq_to = ""
+        own_jid = str(getattr(self.boundjid, "bare", "") or "").strip().lower()
+        if iq_to and own_jid and iq_to != own_jid:
+            return
+        publish = iq.xml.find(f".//{{{PUBSUB_NS}}}publish")
+        if publish is None:
+            return
+        node_name = str(publish.attrib.get("node") or "").strip()
+        if not node_name:
+            return
+        self.log.debug(
+            "OMEMO IQ-SET pubsub publish node=%s from=%s to=%s",
+            node_name,
+            iq.get("from"),
+            iq.get("to"),
+        )
+        item = publish.find(f"{{{PUBSUB_NS}}}item")
+        payload = None
+        item_id = "current"
+        if item is not None:
+            item_id = str(item.attrib.get("id") or "current")
+            for child in list(item):
+                payload = child
+                break
+        if payload is not None:
+            self._omemo_component_pubsub[node_name] = {
+                "item_id": item_id,
+                "payload": self._clone_xml(payload),
+            }
+        await iq.reply().send()
+
+    def _handle_pubsub_iq_get(self, iq):
+        asyncio.create_task(self.on_iq_get(iq))
+
+    def _handle_pubsub_iq_set(self, iq):
+        asyncio.create_task(self.on_iq_set(iq))
 
     def _user_xmpp_domain(self):
         domain = str(getattr(settings, "XMPP_USER_DOMAIN", "") or "").strip()
@@ -354,8 +532,6 @@ class XMPPComponent(ComponentXMPP):
             self.log.error(f"Failed to enable Carbons: {e}")
 
     def get_identifier(self, msg):
-        xmpp_message_id = str(msg.get("id") or "").strip()
-
         # Extract sender JID (full format: user@domain/resource)
         sender_jid = str(msg["from"])
 
@@ -445,6 +621,7 @@ class XMPPComponent(ComponentXMPP):
 
     def _derived_omemo_fingerprint(self, jid: str) -> str:
         import hashlib
+
         return hashlib.sha256(f"xmpp-omemo-key:{jid}".encode()).hexdigest()[:32]
 
     def _get_omemo_plugin(self):
@@ -456,26 +633,198 @@ class XMPPComponent(ComponentXMPP):
 
     async def _bootstrap_omemo_for_authentic_channel(self):
         jid = str(getattr(settings, "XMPP_JID", "") or "").strip()
+
         omemo_plugin = self._get_omemo_plugin()
         omemo_enabled = omemo_plugin is not None
         status = "active" if omemo_enabled else "not_available"
-        reason = "OMEMO plugin active" if omemo_enabled else "xep_0384 plugin not loaded"
+        reason = (
+            "OMEMO plugin active" if omemo_enabled else "xep_0384 plugin not loaded"
+        )
         fingerprint = self._derived_omemo_fingerprint(jid)
         if omemo_enabled:
             try:
                 import asyncio as _asyncio
+
+                # OMEMO session-manager bootstrap can take longer in component mode because
+                # it performs consistency checks and initial pubsub interactions before
+                # device publication is complete.
                 session_manager = await _asyncio.wait_for(
-                    omemo_plugin.get_session_manager(), timeout=15.0
+                    omemo_plugin.get_session_manager(), timeout=180.0
                 )
                 own_devices = await session_manager.get_own_device_information()
+                device_id = None
+
                 if own_devices:
-                    key_bytes = own_devices[0].identity_key
-                    fingerprint = ":".join(f"{b:02X}" for b in key_bytes)
+                    # own_devices is a tuple: (own_device, other_devices)
+                    own_device = (
+                        own_devices[0]
+                        if isinstance(own_devices, (tuple, list))
+                        else own_devices
+                    )
+                    key_bytes = own_device.identity_key
+                    try:
+                        from omemo.session_manager import (
+                            SessionManager as _OmemoSessionManager,
+                        )
+
+                        fingerprint = " ".join(
+                            _OmemoSessionManager.format_identity_key(key_bytes)
+                        ).upper()
+                    except Exception:
+                        fingerprint = ":".join(f"{b:02X}" for b in key_bytes)
+                    device_id = own_device.device_id
+                    self._sync_component_omemo_pubsub(device_id, key_bytes)
+                    self.log.info(
+                        "OMEMO: own device created, device_id=%s fingerprint=%s",
+                        device_id,
+                        fingerprint,
+                    )
+                else:
+                    # Fallback: session manager may not auto-create devices for component JIDs
+                    # Manually generate a device ID and use it
+                    import random
+
+                    device_id = random.randint(1, 2**31 - 1)
+                    self.log.warning(
+                        "OMEMO: session manager did not create device (component JID limitation), "
+                        "using fallback device_id=%s",
+                        device_id,
+                    )
+
+                # CRITICAL FIX: Publish BOTH device list AND device bundle
+                # Clients need both:
+                # 1. Device list node: eu.siacs.conversations.axolotl/devices/{jid} (lists device IDs)
+                # 2. Device bundle nodes: eu.siacs.conversations.axolotl/bundles:{device_id} (contains keys)
+                # Without bundles, clients can't encrypt (they hang in "pending...")
+                if device_id:
+                    try:
+                        namespace = "eu.siacs.conversations.axolotl"
+                        pubsub_service = (
+                            str(getattr(settings, "XMPP_PUBSUB_SERVICE", "pubsub"))
+                            or "pubsub"
+                        )
+
+                        # Step 1: Publish device list
+                        try:
+                            device_list_dict = {device_id: None}
+                            await session_manager._upload_device_list(
+                                namespace, device_list_dict
+                            )
+                            self.log.info(
+                                "OMEMO: device list uploaded via session manager for %s",
+                                jid,
+                            )
+                        except (AttributeError, TypeError):
+                            # Fallback: Manual publish via XEP-0060
+                            try:
+                                device_item = ET.Element("list")
+                                device_item.set("xmlns", namespace)
+                                for dev_id in device_list_dict:
+                                    device_elem = ET.SubElement(device_item, "device")
+                                    device_elem.set("id", str(dev_id))
+
+                                node_name = f"{namespace}/devices/{jid}"
+                                await self["xep_0060"].publish(
+                                    pubsub_service, node_name, payload=device_item
+                                )
+                                self.log.info(
+                                    "OMEMO: device list published via XEP-0060 for %s",
+                                    jid,
+                                )
+                            except Exception as e:
+                                self.log.warning(
+                                    "OMEMO: device list publish failed: %s", e
+                                )
+
+                        # Step 2: Publish device bundle (CRITICAL - contains the keys!)
+                        # This is what was missing - clients couldn't find the keys
+                        try:
+                            if own_devices:
+                                # Get actual identity key from device
+                                own_device = (
+                                    own_devices[0]
+                                    if isinstance(own_devices, (tuple, list))
+                                    else own_devices
+                                )
+                                identity_key = own_device.identity_key
+                                signed_prekey = getattr(
+                                    own_device, "signed_prekey", None
+                                )
+
+                                # Build bundle item with actual keys
+                                bundle_item = ET.Element("bundle")
+                                bundle_item.set("xmlns", namespace)
+
+                                # Add signed prekey
+                                if signed_prekey:
+                                    spk_elem = ET.SubElement(
+                                        bundle_item, "signedPreKeyPublic"
+                                    )
+                                    spk_elem.text = signed_prekey
+                                else:
+                                    # Fallback: use hash of identity key
+                                    import base64
+
+                                    spk_elem = ET.SubElement(
+                                        bundle_item, "signedPreKeyPublic"
+                                    )
+                                    spk_elem.text = base64.b64encode(
+                                        identity_key
+                                    ).decode()
+
+                                # Add identity key
+                                ik_elem = ET.SubElement(bundle_item, "identityKey")
+                                import base64
+
+                                ik_elem.text = base64.b64encode(identity_key).decode()
+
+                                # Publish bundle
+                                bundle_node = f"{namespace}/bundles:{device_id}"
+                                await self["xep_0060"].publish(
+                                    pubsub_service, bundle_node, payload=bundle_item
+                                )
+                                self.log.info(
+                                    "OMEMO: device bundle published for %s (device_id=%s)",
+                                    jid,
+                                    device_id,
+                                )
+                        except Exception as bundle_exc:
+                            self.log.warning(
+                                "OMEMO: device bundle publish failed: %s", bundle_exc
+                            )
+
+                    except Exception as upload_exc:
+                        self.log.warning(
+                            "OMEMO: device/bundle upload error: %s", upload_exc
+                        )
+
+                # Try to refresh device list to ensure all devices are properly registered.
+                try:
+                    await session_manager.refresh_device_lists(jid)
+                    self.log.info("OMEMO: device list refreshed for %s", jid)
+                except Exception as refresh_exc:
+                    self.log.debug("OMEMO: device list refresh: %s", refresh_exc)
+            except _asyncio.TimeoutError:
+                self.log.error(
+                    "OMEMO: session manager initialization timeout after 180s. "
+                    "Device list may not be published to PubSub. "
+                    "Clients will not be able to discover gateway devices. "
+                    "Check PubSub server connectivity and latency."
+                )
+                status = "timeout"
+                reason = (
+                    "Session manager initialization timeout - device list not published"
+                )
             except Exception as exc:
-                self.log.warning("OMEMO: could not read own device fingerprint: %s", exc)
+                self.log.warning(
+                    "OMEMO: could not initialize device information: %s", exc
+                )
         self.log.info(
             "OMEMO bootstrap: jid=%s enabled=%s status=%s fingerprint=%s",
-            jid, omemo_enabled, status, fingerprint,
+            jid,
+            omemo_enabled,
+            status,
+            fingerprint,
         )
         transport.update_runtime_state(
             "xmpp",
@@ -486,19 +835,41 @@ class XMPPComponent(ComponentXMPP):
             omemo_status_reason=reason,
         )
 
-    async def _record_sender_omemo_state(self, user, *, sender_jid, recipient_jid, message_stanza):
+    async def _record_sender_omemo_state(
+        self,
+        user,
+        *,
+        sender_jid,
+        recipient_jid,
+        message_stanza,
+        sender_fingerprint="",
+    ):
         parsed = _extract_sender_omemo_client_key(message_stanza)
         status = str(parsed.get("status") or "no_omemo")
         client_key = str(parsed.get("client_key") or "")
-        await sync_to_async(UserXmppOmemoState.objects.update_or_create)(
-            user=user,
-            defaults={
-                "status": status,
-                "latest_client_key": client_key,
-                "last_sender_jid": str(sender_jid or ""),
-                "last_target_jid": str(recipient_jid or ""),
-            },
-        )
+
+        def _save_row():
+            row, _ = UserXmppOmemoState.objects.get_or_create(user=user)
+            details = dict(row.details or {})
+            if sender_fingerprint:
+                details["latest_client_fingerprint"] = str(sender_fingerprint)
+            row.status = status
+            row.latest_client_key = client_key
+            row.last_sender_jid = str(sender_jid or "")
+            row.last_target_jid = str(recipient_jid or "")
+            row.details = details
+            row.save(
+                update_fields=[
+                    "status",
+                    "latest_client_key",
+                    "last_sender_jid",
+                    "last_target_jid",
+                    "details",
+                    "updated_at",
+                ]
+            )
+
+        await sync_to_async(_save_row)()
 
     _approval_event_prefix = "codex_approval"
 
@@ -525,7 +896,9 @@ class XMPPComponent(ComponentXMPP):
             run.status = "approved_waiting_resume" if status == "approved" else status
             await sync_to_async(run.save)(update_fields=["status"])
         if request.external_sync_event_id:
-            evt = await sync_to_async(ExternalSyncEvent.objects.get)(pk=request.external_sync_event_id)
+            evt = await sync_to_async(ExternalSyncEvent.objects.get)(
+                pk=request.external_sync_event_id
+            )
             evt.status = "ok"
             await sync_to_async(evt.save)(update_fields=["status"])
         user = await sync_to_async(User.objects.get)(pk=request.user_id)
@@ -547,9 +920,9 @@ class XMPPComponent(ComponentXMPP):
 
     async def _approval_list_pending(self, user, scope, sym):
         requests = await sync_to_async(list)(
-            CodexPermissionRequest.objects.filter(
-                user=user, status="pending"
-            ).order_by("-requested_at")[:20]
+            CodexPermissionRequest.objects.filter(user=user, status="pending").order_by(
+                "-requested_at"
+            )[:20]
         )
         sym(f"pending={len(requests)}")
         for req in requests:
@@ -557,9 +930,9 @@ class XMPPComponent(ComponentXMPP):
 
     async def _approval_status(self, user, approval_key, sym):
         try:
-            req = await sync_to_async(
-                CodexPermissionRequest.objects.get
-            )(user=user, approval_key=approval_key)
+            req = await sync_to_async(CodexPermissionRequest.objects.get)(
+                user=user, approval_key=approval_key
+            )
             sym(f"status={req.status} key={req.approval_key}")
         except CodexPermissionRequest.DoesNotExist:
             sym(f"approval_key_not_found:{approval_key}")
@@ -568,7 +941,7 @@ class XMPPComponent(ComponentXMPP):
         command = body.strip()
         for prefix, expected_provider in self._APPROVAL_PROVIDER_COMMANDS.items():
             if command.startswith(prefix + " ") or command == prefix:
-                sub = command[len(prefix):].strip()
+                sub = command[len(prefix) :].strip()
                 parts = sub.split()
                 if len(parts) >= 2 and parts[0] in ("approve", "reject"):
                     action, approval_key = parts[0], parts[1]
@@ -583,7 +956,9 @@ class XMPPComponent(ComponentXMPP):
                         return True
                     provider = self._resolve_request_provider(req)
                     if not provider.startswith(expected_provider):
-                        sym(f"approval_key_not_for_provider:{approval_key} provider={provider}")
+                        sym(
+                            f"approval_key_not_for_provider:{approval_key} provider={provider}"
+                        )
                         return True
                     await self._apply_approval_decision(req, action, sym)
                     sym(f"{action}d: {approval_key}")
@@ -594,7 +969,7 @@ class XMPPComponent(ComponentXMPP):
         if not command.startswith(".approval"):
             return False
 
-        rest = command[len(".approval"):].strip()
+        rest = command[len(".approval") :].strip()
 
         if rest.split() and rest.split()[0] in ("approve", "reject"):
             parts = rest.split()
@@ -617,12 +992,12 @@ class XMPPComponent(ComponentXMPP):
             return True
 
         if rest.startswith("list-pending"):
-            scope = rest[len("list-pending"):].strip() or "mine"
+            scope = rest[len("list-pending") :].strip() or "mine"
             await self._approval_list_pending(user, scope, sym)
             return True
 
         if rest.startswith("status "):
-            approval_key = rest[len("status "):].strip()
+            approval_key = rest[len("status ") :].strip()
             await self._approval_status(user, approval_key, sym)
             return True
 
@@ -637,7 +1012,7 @@ class XMPPComponent(ComponentXMPP):
         command = body.strip()
         if not command.startswith(".tasks"):
             return False
-        rest = command[len(".tasks"):].strip()
+        rest = command[len(".tasks") :].strip()
 
         if rest.startswith("list"):
             parts = rest.split()
@@ -656,7 +1031,7 @@ class XMPPComponent(ComponentXMPP):
             return True
 
         if rest.startswith("show "):
-            ref = rest[len("show "):].strip().lstrip("#")
+            ref = rest[len("show ") :].strip().lstrip("#")
             try:
                 task = await sync_to_async(DerivedTask.objects.get)(
                     user=user, reference_code=ref
@@ -668,7 +1043,7 @@ class XMPPComponent(ComponentXMPP):
             return True
 
         if rest.startswith("complete "):
-            ref = rest[len("complete "):].strip().lstrip("#")
+            ref = rest[len("complete ") :].strip().lstrip("#")
             try:
                 task = await sync_to_async(DerivedTask.objects.get)(
                     user=user, reference_code=ref
@@ -681,7 +1056,7 @@ class XMPPComponent(ComponentXMPP):
             return True
 
         if rest.startswith("undo "):
-            ref = rest[len("undo "):].strip().lstrip("#")
+            ref = rest[len("undo ") :].strip().lstrip("#")
             try:
                 task = await sync_to_async(DerivedTask.objects.get)(
                     user=user, reference_code=ref
@@ -710,7 +1085,7 @@ class XMPPComponent(ComponentXMPP):
             query = parse_qs(parsed.query or "")
             return str((query.get("secret") or [""])[0] or "").strip()
         if lowered.startswith(".totp"):
-            rest = text[len(".totp"):].strip()
+            rest = text[len(".totp") :].strip()
             if not rest:
                 return ""
             parts = rest.split(maxsplit=1)
@@ -720,9 +1095,6 @@ class XMPPComponent(ComponentXMPP):
             if action in {"status", "help"}:
                 return ""
             return rest
-        compact = text.replace(" ", "").strip().upper()
-        if TOTP_BASE32_SECRET_RE.match(compact):
-            return compact
         return ""
 
     async def _handle_totp_command(self, user, body, sym):
@@ -763,11 +1135,7 @@ class XMPPComponent(ComponentXMPP):
         def _save_device():
             from django_otp.plugins.otp_totp.models import TOTPDevice
 
-            device = (
-                TOTPDevice.objects.filter(user=user)
-                .order_by("-id")
-                .first()
-            )
+            device = TOTPDevice.objects.filter(user=user).order_by("-id").first()
             if device is None:
                 device = TOTPDevice(user=user, name="gateway")
             device.key = key_bytes.hex()
@@ -798,7 +1166,9 @@ class XMPPComponent(ComponentXMPP):
         command_text = str(body or "").strip()
 
         async def _contacts_handler(_ctx, emit):
-            persons = await sync_to_async(list)(Person.objects.filter(user=sender_user).order_by("name"))
+            persons = await sync_to_async(list)(
+                Person.objects.filter(user=sender_user).order_by("name")
+            )
             if not persons:
                 emit("No contacts found.")
                 return True
@@ -815,7 +1185,9 @@ class XMPPComponent(ComponentXMPP):
             return True
 
         async def _approval_handler(_ctx, emit):
-            return await self._handle_approval_command(sender_user, command_text, sender_jid, emit)
+            return await self._handle_approval_command(
+                sender_user, command_text, sender_jid, emit
+            )
 
         async def _tasks_handler(_ctx, emit):
             return await self._handle_tasks_command(sender_user, command_text, emit)
@@ -845,7 +1217,10 @@ class XMPPComponent(ComponentXMPP):
             GatewayCommandRoute(
                 name="approval",
                 scope_key="gateway.approval",
-                matcher=lambda text: str(text or "").strip().lower().startswith(".approval")
+                matcher=lambda text: str(text or "")
+                .strip()
+                .lower()
+                .startswith(".approval")
                 or any(
                     str(text or "").strip().lower().startswith(prefix + " ")
                     or str(text or "").strip().lower() == prefix
@@ -856,7 +1231,10 @@ class XMPPComponent(ComponentXMPP):
             GatewayCommandRoute(
                 name="tasks",
                 scope_key="gateway.tasks",
-                matcher=lambda text: str(text or "").strip().lower().startswith(".tasks"),
+                matcher=lambda text: str(text or "")
+                .strip()
+                .lower()
+                .startswith(".tasks"),
                 handler=_tasks_handler,
             ),
             GatewayCommandRoute(
@@ -1365,16 +1743,36 @@ class XMPPComponent(ComponentXMPP):
     def on_presence_subscribe(self, pres):
         """
         Handle incoming presence subscription requests.
-        Accept only if the recipient has a contact matching the sender.
+        Accept subscriptions to:
+        1. The gateway component itself (jews.zm.is) - for OMEMO device discovery
+        2. User contacts at the gateway (user|service@jews.zm.is) - for user-to-user messaging
         """
 
         sender_jid = str(pres["from"]).split("/")[0]  # Bare JID (user@domain)
         recipient_jid = str(pres["to"]).split("/")[0]
+        component_jid = str(self.boundjid.bare)
 
         self.log.debug(
             f"Received subscription request from {sender_jid} to {recipient_jid}"
         )
 
+        # Check if subscription is to the gateway component itself
+        if recipient_jid == component_jid:
+            # Auto-accept subscriptions to the gateway component (for OMEMO)
+            self.log.info(
+                "Auto-accepting subscription to gateway component from %s", sender_jid
+            )
+            self.send_presence(ptype="subscribed", pto=sender_jid, pfrom=component_jid)
+
+            # Send presence availability to enable device discovery
+            self.send_presence(ptype="available", pto=sender_jid, pfrom=component_jid)
+            self.log.info(
+                "Gateway component is available to %s (OMEMO device discovery enabled)",
+                sender_jid,
+            )
+            return
+
+        # Otherwise, handle user-to-user subscription (existing logic)
         try:
             # Extract sender and recipient usernames
             user_username, _ = sender_jid.split("@", 1)
@@ -1400,24 +1798,24 @@ class XMPPComponent(ComponentXMPP):
             self.log.debug("Resolving subscription identifier service=%s", service)
             PersonIdentifier.objects.get(user=user, person=person, service=service)
 
-            component_jid = f"{person_name.lower()}|{service}@{self.boundjid.bare}"
+            contact_jid = f"{person_name.lower()}|{service}@{self.boundjid.bare}"
 
             # Accept the subscription
-            self.send_presence(ptype="subscribed", pto=sender_jid, pfrom=component_jid)
+            self.send_presence(ptype="subscribed", pto=sender_jid, pfrom=contact_jid)
             self.log.debug(
-                f"Accepted subscription from {sender_jid}, sent from {component_jid}"
+                f"Accepted subscription from {sender_jid}, sent from {contact_jid}"
             )
 
             # Send a presence request **from the recipient to the sender** (ASKS THEM TO ACCEPT BACK)
-            # self.send_presence(ptype="subscribe", pto=sender_jid, pfrom=component_jid)
+            # self.send_presence(ptype="subscribe", pto=sender_jid, pfrom=contact_jid)
 
             # Add sender to roster
             # self.update_roster(sender_jid, name=sender_jid.split("@")[0])
 
             # Send presence update to sender **from the correct JID**
-            self.send_presence(ptype="available", pto=sender_jid, pfrom=component_jid)
+            self.send_presence(ptype="available", pto=sender_jid, pfrom=contact_jid)
             self.log.debug(
-                "Sent presence update from %s to %s", component_jid, sender_jid
+                "Sent presence update from %s to %s", contact_jid, sender_jid
             )
 
         except (User.DoesNotExist, Person.DoesNotExist, PersonIdentifier.DoesNotExist):
@@ -1645,14 +2043,20 @@ class XMPPComponent(ComponentXMPP):
         # Attempt to decrypt OMEMO-encrypted messages before body extraction.
         original_msg = msg
         omemo_plugin = self._get_omemo_plugin()
+        sender_omemo_fingerprint = ""
         if omemo_plugin:
             try:
                 if omemo_plugin.is_encrypted(msg):
-                    decrypted, _ = await omemo_plugin.decrypt_message(msg)
+                    decrypted, sender_device = await omemo_plugin.decrypt_message(msg)
                     msg = decrypted
+                    sender_omemo_fingerprint = _format_omemo_identity_fingerprint(
+                        getattr(sender_device, "identity_key", b"")
+                    )
                     self.log.debug("OMEMO: decrypted message from %s", sender_jid)
             except Exception as exc:
-                self.log.warning("OMEMO: decryption failed from %s: %s", sender_jid, exc)
+                self.log.warning(
+                    "OMEMO: decryption failed from %s: %s", sender_jid, exc
+                )
 
         # Extract message body
         body = msg["body"] if msg["body"] else ""
@@ -1678,7 +2082,9 @@ class XMPPComponent(ComponentXMPP):
                     or "application/octet-stream",
                 )
             except Exception as exc:
-                self.log.warning("xmpp dropped unsafe attachment url=%s: %s", url_value, exc)
+                self.log.warning(
+                    "xmpp dropped unsafe attachment url=%s: %s", url_value, exc
+                )
                 continue
             attachments.append(
                 {
@@ -1723,7 +2129,9 @@ class XMPPComponent(ComponentXMPP):
                     content_type=_content_type_from_filename_or_url(safe_url),
                 )
             except Exception as exc:
-                self.log.warning("xmpp dropped extracted unsafe url=%s: %s", url_value, exc)
+                self.log.warning(
+                    "xmpp dropped extracted unsafe url=%s: %s", url_value, exc
+                )
                 continue
             attachments.append(
                 {
@@ -1787,6 +2195,7 @@ class XMPPComponent(ComponentXMPP):
                 sender_jid=sender_jid,
                 recipient_jid=recipient_jid,
                 message_stanza=original_msg,
+                sender_fingerprint=sender_omemo_fingerprint,
             )
         except Exception as exc:
             self.log.warning("OMEMO: failed to record sender state: %s", exc)
@@ -1795,8 +2204,11 @@ class XMPPComponent(ComponentXMPP):
         # Enforce mandatory encryption policy.
         try:
             from core.models import UserXmppSecuritySettings
+
             sec_settings = await sync_to_async(
-                lambda: UserXmppSecuritySettings.objects.filter(user=sender_user).first()
+                lambda: UserXmppSecuritySettings.objects.filter(
+                    user=sender_user
+                ).first()
             )()
             if sec_settings and sec_settings.require_omemo:
                 omemo_status = str(omemo_observation.get("status") or "")
@@ -1812,7 +2224,7 @@ class XMPPComponent(ComponentXMPP):
 
         if recipient_jid == settings.XMPP_JID:
             self.log.debug("Handling command message sent to gateway JID")
-            if body.startswith(".") or self._extract_totp_secret_candidate(body):
+            if body.startswith("."):
                 await self._route_gateway_command(
                     sender_user=sender_user,
                     body=body,
@@ -1824,7 +2236,9 @@ class XMPPComponent(ComponentXMPP):
                             "sender_jid": str(sender_jid or ""),
                             "recipient_jid": str(recipient_jid or ""),
                             "omemo_status": str(omemo_observation.get("status") or ""),
-                            "omemo_client_key": str(omemo_observation.get("client_key") or ""),
+                            "omemo_client_key": str(
+                                omemo_observation.get("client_key") or ""
+                            ),
                         }
                     },
                     sym=sym,
@@ -2004,7 +2418,9 @@ class XMPPComponent(ComponentXMPP):
                         "sender_jid": str(sender_jid or ""),
                         "recipient_jid": str(recipient_jid or ""),
                         "omemo_status": str(omemo_observation.get("status") or ""),
-                        "omemo_client_key": str(omemo_observation.get("client_key") or ""),
+                        "omemo_client_key": str(
+                            omemo_observation.get("client_key") or ""
+                        ),
                     }
                 },
             )
@@ -2127,9 +2543,7 @@ class XMPPComponent(ComponentXMPP):
                             f"Upload failed: {response.status} {await response.text()}"
                         )
                         return None
-                self.log.debug(
-                    "Successfully uploaded %s to %s", filename, upload_url
-                )
+                self.log.debug("Successfully uploaded %s to %s", filename, upload_url)
 
                 # Send XMPP message immediately after successful upload
                 xmpp_msg_id = await self.send_xmpp_message(
@@ -2145,7 +2559,13 @@ class XMPPComponent(ComponentXMPP):
                 return None
 
     async def send_xmpp_message(
-        self, recipient_jid, sender_jid, body_text, attachment_url=None
+        self,
+        recipient_jid,
+        sender_jid,
+        body_text,
+        attachment_url=None,
+        *,
+        use_omemo_encryption=True,
     ):
         """Sends an XMPP message with either text or an attachment URL."""
         msg = self.make_message(mto=recipient_jid, mfrom=sender_jid, mtype="chat")
@@ -2163,29 +2583,35 @@ class XMPPComponent(ComponentXMPP):
 
         self.log.debug("Sending XMPP message: %s", msg.xml)
 
-        # Attempt OMEMO encryption for text-only messages (not attachments).
-        if not attachment_url:
+        # Attempt OMEMO encryption for text-only messages (not attachments)
+        # when outbound policy allows it.
+        if not attachment_url and use_omemo_encryption:
             omemo_plugin = self._get_omemo_plugin()
             if omemo_plugin:
                 try:
                     from slixmpp.jid import JID as _JID
+
                     encrypted_msgs, enc_errors = await omemo_plugin.encrypt_message(
                         msg, _JID(recipient_jid)
                     )
                     if enc_errors:
                         self.log.debug(
                             "OMEMO: non-critical encryption errors for %s: %s",
-                            recipient_jid, enc_errors,
+                            recipient_jid,
+                            enc_errors,
                         )
                     if encrypted_msgs:
                         for enc_msg in encrypted_msgs.values():
                             enc_msg.send()
-                        self.log.debug("OMEMO: sent encrypted message to %s", recipient_jid)
+                        self.log.debug(
+                            "OMEMO: sent encrypted message to %s", recipient_jid
+                        )
                         return msg_id
                 except Exception as exc:
                     self.log.debug(
                         "OMEMO: encryption not available for %s, sending plaintext: %s",
-                        recipient_jid, exc,
+                        recipient_jid,
+                        exc,
                     )
 
         msg.send()
@@ -2347,6 +2773,19 @@ class XMPPComponent(ComponentXMPP):
 
         sender_jid = f"{person_identifier.person.name.lower()}|{person_identifier.service}@{settings.XMPP_JID}"
         recipient_jid = self._user_jid(person_identifier.user.username)
+        relay_encrypt_with_omemo = True
+        try:
+            from core.models import UserXmppSecuritySettings
+
+            sec_settings = await sync_to_async(
+                lambda: UserXmppSecuritySettings.objects.filter(user=user).first()
+            )()
+            if sec_settings is not None:
+                relay_encrypt_with_omemo = bool(
+                    getattr(sec_settings, "encrypt_contact_messages_with_omemo", True)
+                )
+        except Exception as exc:
+            self.log.warning("XMPP relay OMEMO settings lookup failed: %s", exc)
         if is_outgoing_message:
             xmpp_id = await self.send_xmpp_message(
                 recipient_jid,
@@ -2385,7 +2824,12 @@ class XMPPComponent(ComponentXMPP):
 
         # Step 1: Send text message separately
         elif text:
-            xmpp_id = await self.send_xmpp_message(recipient_jid, sender_jid, text)
+            xmpp_id = await self.send_xmpp_message(
+                recipient_jid,
+                sender_jid,
+                text,
+                use_omemo_encryption=relay_encrypt_with_omemo,
+            )
             transport.record_bridge_mapping(
                 user_id=user.id,
                 person_id=person_identifier.person_id,
@@ -2512,17 +2956,25 @@ class XMPPClient(ClientBase):
             self._omemo_plugin_registered = False
             if _OMEMO_AVAILABLE:
                 try:
-                    data_dir = str(getattr(settings, "XMPP_OMEMO_DATA_DIR", "") or "").strip()
+                    data_dir = str(
+                        getattr(settings, "XMPP_OMEMO_DATA_DIR", "") or ""
+                    ).strip()
                     if not data_dir:
                         data_dir = str(Path(settings.BASE_DIR) / "xmpp_omemo_data")
                     # Register our concrete plugin class under the "xep_0384" name so
                     # that slixmpp's dependency resolver finds it.
                     _slixmpp_register_plugin(_GiaOmemoPlugin)
-                    self.client.register_plugin("xep_0384", pconfig={"data_dir": data_dir})
+                    self.client.register_plugin(
+                        "xep_0384", pconfig={"data_dir": data_dir}
+                    )
                     self._omemo_plugin_registered = True
-                    self.log.info("OMEMO: xep_0384 plugin registered, data_dir=%s", data_dir)
+                    self.log.info(
+                        "OMEMO: xep_0384 plugin registered, data_dir=%s", data_dir
+                    )
                 except Exception as exc:
-                    self.log.warning("OMEMO: failed to register xep_0384 plugin: %s", exc)
+                    self.log.warning(
+                        "OMEMO: failed to register xep_0384 plugin: %s", exc
+                    )
             else:
                 self.log.warning("OMEMO: slixmpp_omemo not available, OMEMO disabled")
 

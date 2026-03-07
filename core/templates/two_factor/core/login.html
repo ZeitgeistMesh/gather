@@ -34,7 +34,7 @@
       <p class="subtitle">
         {% for other in other_devices %}
           <button name="challenge_device" value="{{ other.persistent_id }}"
-            class="button" type="submit">
+                  class="button" type="submit">
             {{ other.generate_challenge_button_title }}
           </button>
         {% endfor %}</p>
@@ -43,7 +43,7 @@
       <p class="subtitle">{% trans "As a last resort, you can use a backup token:" %}</p>
       <p class="subtitle">
         <button name="wizard_goto_step" type="submit" value="backup"
-          class="button">{% trans "Use Backup Token" %}</button>
+                class="button">{% trans "Use Backup Token" %}</button>
       </p>
     {% endif %}
 

@@ -57,7 +57,9 @@ def resolve_external_chat_id(*, user, provider: str, service: str, channel: str)
             provider=provider,
             enabled=True,
         )
-        .filter(Q(person_identifier=person_identifier) | Q(person=person_identifier.person))
+        .filter(
+            Q(person_identifier=person_identifier) | Q(person=person_identifier.person)
+        )
         .order_by("-updated_at", "-id")
         .first()
     )

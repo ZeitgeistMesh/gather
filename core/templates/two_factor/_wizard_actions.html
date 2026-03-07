@@ -3,12 +3,12 @@
 <div class="buttons">
   {% if cancel_url %}
     <a href="{{ cancel_url }}"
-      class="button">{% trans "Cancel" %}</a>
+       class="button">{% trans "Cancel" %}</a>
   {% endif %}
   {% if wizard.steps.prev %}
     <button name="wizard_goto_step" type="submit"
-      value="{{ wizard.steps.prev }}"
-      class="button">{% trans "Back" %}</button>
+            value="{{ wizard.steps.prev }}"
+            class="button">{% trans "Back" %}</button>
   {% else %}
     <button disabled name="" type="button" class="button">{% trans "Back" %}</button>
   {% endif %}

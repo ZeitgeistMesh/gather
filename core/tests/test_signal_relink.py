@@ -1,7 +1,7 @@
 from unittest.mock import patch
 
-from django.urls import reverse
 from django.test import TestCase
+from django.urls import reverse
 
 from core.models import User
 
