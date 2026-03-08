@@ -236,6 +236,44 @@ class TaskSettingsViewActionsTests(TestCase):
             ChatTaskSource.objects.filter(id=self.source.id, user=self.user).exists()
         )
 
+    def test_source_create_updates_existing_signal_mapping_instead_of_duplicating(self):
+        signal_project = TaskProject.objects.create(user=self.user, name="Signal A")
+        signal_source = ChatTaskSource.objects.create(
+            user=self.user,
+            service="signal",
+            channel_identifier="group.c0VHQTlGMEhRL2V5TGdtdkt4MjNoaGE5VnA3bURSaHBxMjMvcm9WU1piST0=",
+            project=signal_project,
+            settings={"match_mode": "strict"},
+            enabled=True,
+        )
+        target_project = TaskProject.objects.create(user=self.user, name="Signal B")
+        response = self.client.post(
+            reverse("tasks_settings"),
+            {
+                "action": "source_create",
+                "service": "signal",
+                "channel_identifier": "group.c0VHQTlGMEhRL2V5TGdtdkt4MjNoaGE5VnA3bURSaHBxMjMvcm9WU1piST0=",
+                "project_id": str(target_project.id),
+                "source_match_mode": "strict",
+                "source_require_prefix": "1",
+                "source_derive_enabled": "1",
+                "source_completion_enabled": "1",
+                "source_ai_title_enabled": "1",
+            },
+            follow=True,
+        )
+        self.assertEqual(200, response.status_code)
+        self.assertEqual(
+            1,
+            ChatTaskSource.objects.filter(
+                user=self.user,
+                service="signal",
+                channel_identifier="group.c0VHQTlGMEhRL2V5TGdtdkt4MjNoaGE5VnA3bURSaHBxMjMvcm9WU1piST0=",
+            ).count(),
+        )
+        signal_source.refresh_from_db()
+        self.assertEqual(target_project.id, signal_source.project_id)
+
 
 @override_settings(TASK_DERIVATION_USE_AI=False)
 class TaskAutoBootstrapTests(TestCase):
