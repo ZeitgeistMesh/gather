@@ -7,7 +7,7 @@ from django.core.management import call_command
 from django.test import TestCase
 
 from core.clients.whatsapp import WhatsAppClient
-from core.messaging import history
+from core.messaging import history, media_bridge
 from core.models import (
     ChatSession,
     ContactAvailabilityEvent,
@@ -23,6 +23,16 @@ from core.presence.inference import now_ms
 class _DummyXMPPClient:
     async def apply_external_reaction(self, *args, **kwargs):
         return None
+
+
+class _DummyDownloadClient:
+    def __init__(self, payload: bytes):
+        self.payload = payload
+        self.calls = []
+
+    async def download_any(self, message):
+        self.calls.append(message)
+        return self.payload
 
 
 class _DummyUR:
@@ -121,6 +131,49 @@ class WhatsAppReactionHandlingTests(TestCase):
         payload = self.ur.presence_calls[-1][1].get("payload") or {}
         self.assertEqual("offline", payload.get("presence"))
         self.assertTrue(int(payload.get("last_seen_ts") or 0) > 0)
+
+    def test_download_event_media_unwraps_device_sent_image(self):
+        downloader = _DummyDownloadClient(b"png-bytes")
+        self.client._client = downloader
+        event = {
+            "message": {
+                "deviceSentMessage": {
+                    "message": {
+                        "imageMessage": {
+                            "caption": "wrapped image",
+                            "mimetype": "image/png",
+                        }
+                    }
+                }
+            }
+        }
+
+        attachments = async_to_sync(self.client._download_event_media)(event)
+
+        self.assertEqual(1, len(attachments))
+        self.assertEqual(1, len(downloader.calls))
+        self.assertEqual(
+            {"imageMessage": {"caption": "wrapped image", "mimetype": "image/png"}},
+            downloader.calls[0],
+        )
+        blob = media_bridge.get_blob(attachments[0]["blob_key"])
+        self.assertIsNotNone(blob)
+        self.assertEqual(b"png-bytes", blob["content"])
+        self.assertEqual("image/png", blob["content_type"])
+
+    def test_message_text_unwraps_device_sent_caption(self):
+        text = self.client._message_text(
+            {
+                "deviceSentMessage": {
+                    "message": {
+                        "imageMessage": {
+                            "caption": "caption from wrapper",
+                        }
+                    }
+                }
+            }
+        )
+        self.assertEqual("caption from wrapper", text)
 
 
 class RecalculateContactAvailabilityTests(TestCase):

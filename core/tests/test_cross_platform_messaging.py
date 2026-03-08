@@ -304,16 +304,16 @@ class XMPPReplyExtractionTests(SimpleTestCase):
             "xmpp",
             {
                 "reply_source_message_id": "xmpp-anchor-001",
-                "reply_source_chat_id": "user@zm.is/mobile",
+                "reply_source_chat_id": "user@example.test/mobile",
             },
         )
         self.assertEqual("xmpp-anchor-001", ref.get("reply_source_message_id"))
         self.assertEqual("xmpp", ref.get("reply_source_service"))
-        self.assertEqual("user@zm.is/mobile", ref.get("reply_source_chat_id"))
+        self.assertEqual("user@example.test/mobile", ref.get("reply_source_chat_id"))
 
     def test_extract_reply_ref_returns_empty_for_missing_id(self):
         ref = reply_sync.extract_reply_ref(
-            "xmpp", {"reply_source_chat_id": "user@zm.is"}
+            "xmpp", {"reply_source_chat_id": "user@example.test"}
         )
         self.assertEqual({}, ref)
 
@@ -333,7 +333,7 @@ class XMPPReplyResolutionTests(TestCase):
             user=self.user,
             person=self.person,
             service="xmpp",
-            identifier="contact@zm.is",
+            identifier="contact@example.test",
         )
         self.session = ChatSession.objects.create(
             user=self.user, identifier=self.identifier
@@ -345,8 +345,8 @@ class XMPPReplyResolutionTests(TestCase):
             text="xmpp anchor",
             source_service="xmpp",
             source_message_id="xmpp-anchor-001",
-            source_chat_id="contact@zm.is/mobile",
-            sender_uuid="contact@zm.is",
+            source_chat_id="contact@example.test/mobile",
+            sender_uuid="contact@example.test",
         )
 
     def test_resolve_reply_target_by_source_message_id(self):
@@ -354,7 +354,7 @@ class XMPPReplyResolutionTests(TestCase):
             "xmpp",
             {
                 "reply_source_message_id": "xmpp-anchor-001",
-                "reply_source_chat_id": "contact@zm.is/mobile",
+                "reply_source_chat_id": "contact@example.test/mobile",
             },
         )
         target = async_to_sync(reply_sync.resolve_reply_target)(
@@ -371,7 +371,7 @@ class XMPPReplyResolutionTests(TestCase):
             target_ts=int(self.anchor.ts),
             emoji="🔥",
             source_service="xmpp",
-            actor="contact@zm.is",
+            actor="contact@example.test",
             remove=False,
             payload={"target_xmpp_id": "xmpp-anchor-001"},
         )

@@ -9,7 +9,7 @@ from core.models import User, UserXmppOmemoState
 
 
 @override_settings(
-    XMPP_JID="jews.zm.is",
+    XMPP_JID="component.example.test",
     XMPP_SECRET="secret",
     XMPP_ADDRESS="127.0.0.1",
     XMPP_PORT=8888,
@@ -51,14 +51,14 @@ class XMPPOmemoObservationPersistenceTests(TestCase):
         async_to_sync(XMPPComponent._record_sender_omemo_state)(
             xmpp_component,
             user,
-            sender_jid="xmpp-omemo-user@zm.is/mobile",
-            recipient_jid="jews.zm.is",
+            sender_jid="xmpp-omemo-user@example.test/mobile",
+            recipient_jid="component.example.test",
             message_stanza=SimpleNamespace(xml=stanza_xml),
         )
         row = UserXmppOmemoState.objects.get(user=user)
         self.assertEqual("detected", row.status)
         self.assertEqual("sid:321,rid:654", row.latest_client_key)
-        self.assertEqual("jews.zm.is", row.last_target_jid)
+        self.assertEqual("component.example.test", row.last_target_jid)
 
 
 class XMPPOmemoEnforcementTests(TestCase):
@@ -78,7 +78,7 @@ class XMPPOmemoEnforcementTests(TestCase):
 
         # Create a plaintext message stanza (no OMEMO encryption)
         stanza_xml = ET.fromstring(
-            "<message from='sender@example.com' to='jews.zm.is'>"
+            "<message from='sender@example.com' to='component.example.test'>"
             "<body>Hello, world!</body>"
             "</message>"
         )
@@ -125,7 +125,7 @@ class XMPPOmemoEnforcementTests(TestCase):
 
         # Create an OMEMO-encrypted message stanza
         stanza_xml = ET.fromstring(
-            "<message from='sender@example.com' to='jews.zm.is'>"
+            "<message from='sender@example.com' to='component.example.test'>"
             "<encrypted xmlns='eu.siacs.conversations.axolotl'>"
             "<header sid='77'><key rid='88'>x</key></header>"
             "</encrypted>"
@@ -167,14 +167,14 @@ class XMPPOmemoDeviceDiscoveryTests(TestCase):
         # Create a mock XMPP component
         self.mock_component = MagicMock()
         self.mock_component.log = MagicMock()
-        self.mock_component.jid = "jews.zm.is"
+        self.mock_component.jid = "component.example.test"
 
     def test_gateway_publishes_device_list_to_pubsub(self):
         """Test that the gateway publishes its device list to PubSub (XEP-0060).
 
         This simulates the device discovery query that real XMPP clients perform.
         When a client wants to send an OMEMO message, it:
-        1. Queries the PubSub node: pubsub.example.com/eu.siacs.conversations.axolotl/devices/jews.zm.is
+        1. Queries the PubSub node: pubsub.example.com/eu.siacs.conversations.axolotl/devices/component.example.test
         2. Expects to receive a device list with at least one device
         3. Retrieves keys for those devices
         4. Encrypts the message
@@ -261,7 +261,7 @@ class XMPPOmemoDeviceDiscoveryTests(TestCase):
         """
         # Simulate an OMEMO-encrypted message from a client device
         client_stanza = ET.fromstring(
-            "<message from='testuser@example.com/mobile' to='jews.zm.is'>"
+            "<message from='testuser@example.com/mobile' to='component.example.test'>"
             "<encrypted xmlns='eu.siacs.conversations.axolotl'>"
             "<header sid='12345' schemeVersion='2'>"  # Device 12345
             "<key rid='67890'>encrypted_payload_1</key>"  # To recipient device 67890
@@ -289,7 +289,7 @@ class XMPPOmemoDeviceDiscoveryTests(TestCase):
 
         The OMEMO bootstrap must:
         1. Initialize the session manager (which auto-creates devices)
-        2. Publish device list to PubSub at: eu.siacs.conversations.axolotl/devices/jews.zm.is
+        2. Publish device list to PubSub at: eu.siacs.conversations.axolotl/devices/component.example.test
         3. Allow clients to discover and query those devices
 
         If PubSub is slow or unavailable, this times out and prevents
@@ -309,15 +309,15 @@ class XMPPOmemoDeviceDiscoveryTests(TestCase):
     def test_component_jid_device_discovery(self):
         """Test that component JIDs (without user@) can publish OMEMO devices.
 
-        A key issue with components: they use JIDs like 'jews.zm.is' instead of
-        'user@jews.zm.is'. This affects:
-        1. Device list node path: eu.siacs.conversations.axolotl/devices/jews.zm.is
+        A key issue with components: they use JIDs like 'component.example.test' instead of
+        'user@component.example.test'. This affects:
+        1. Device list node path: eu.siacs.conversations.axolotl/devices/component.example.test
         2. Device identity and trust establishment
         3. How clients discover and encrypt to the component
 
         The OMEMO plugin must handle component JIDs correctly.
         """
-        component_jid = "jews.zm.is"
+        component_jid = "component.example.test"
 
         # Component JID format (no user@ part)
         self.assertNotIn("@", component_jid)
@@ -325,21 +325,21 @@ class XMPPOmemoDeviceDiscoveryTests(TestCase):
         # But PubSub device node still follows standard format
         pubsub_node = f"eu.siacs.conversations.axolotl/devices/{component_jid}"
         self.assertEqual(
-            "eu.siacs.conversations.axolotl/devices/jews.zm.is", pubsub_node
+            "eu.siacs.conversations.axolotl/devices/component.example.test", pubsub_node
         )
 
     def test_gateway_accepts_presence_subscription_for_omemo(self):
         """Test that gateway auto-accepts presence subscriptions for OMEMO device discovery.
 
-        When a client subscribes to the gateway component (jews.zm.is) for OMEMO:
-        1. Client sends: <presence type="subscribe" from="user@example.com" to="jews.zm.is"/>
+        When a client subscribes to the gateway component JID for OMEMO:
+        1. Client sends: <presence type="subscribe" from="user@example.com" to="component.example.test"/>
         2. Gateway should auto-accept and send presence availability
         3. This allows the client to add the gateway to its roster
         4. Client can then query PubSub for device lists
         """
         # Simulate a client sending presence subscription to gateway
         client_jid = "testclient@example.com"
-        gateway_jid = "jews.zm.is"
+        gateway_jid = "component.example.test"
 
         # Create a mock XMPP component with the subscription handler
         mock_component = MagicMock()

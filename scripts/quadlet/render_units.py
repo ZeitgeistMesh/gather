@@ -186,7 +186,7 @@ Image=docker.io/bbernhard/signal-cli-rest-api:latest
 ContainerName={with_stack('signal')}
 Pod={pod_ref}
 Volume={signal_cli_dir}:/home/.local/share/signal-cli
-Environment=MODE=json-rpc
+Environment=MODE=native
 
 [Service]
 Restart=always

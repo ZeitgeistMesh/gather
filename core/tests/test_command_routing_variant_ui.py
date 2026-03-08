@@ -33,6 +33,7 @@ class CommandRoutingVariantUITests(TestCase):
         self.assertContains(response, "bp set range")
         self.assertContains(response, "Send status to egress")
         self.assertContains(response, "Codex (codex)")
+        self.assertContains(response, "Claude (claude)")
 
     def test_variant_policy_update_persists(self):
         response = self.client.post(

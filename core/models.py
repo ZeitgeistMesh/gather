@@ -2979,6 +2979,7 @@ class UserXmppSecuritySettings(models.Model):
         related_name="xmpp_security_settings",
     )
     require_omemo = models.BooleanField(default=False)
+    encrypt_component_messages_with_omemo = models.BooleanField(default=True)
     encrypt_contact_messages_with_omemo = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)

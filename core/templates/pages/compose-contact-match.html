@@ -190,13 +190,22 @@
                           data-person="{{ row.linked_person_name|default:'-'|lower }}"
                           data-detected="{{ row.detected_name|default:'-'|lower }}"
                           data-identifier="{{ row.identifier|lower }}"
-                          data-search="{{ row.linked_person_name|default:'-'|lower }} {{ row.detected_name|default:'-'|lower }} {{ row.service|lower }} {{ row.identifier|lower }}">
+                          data-search="{{ row.linked_person_name|default:'-'|lower }} {{ row.detected_name|default:'-'|lower }} {{ row.service|lower }} {{ row.identifier_search|default:row.identifier|lower }}">
                           <td data-discovered-col="0" class="discovered-col-0">{{ row.linked_person_name|default:"-" }}</td>
                           <td data-discovered-col="1" class="discovered-col-1">{{ row.detected_name|default:"-" }}</td>
                           <td data-discovered-col="2" class="discovered-col-2">
                             {{ row.service|title }}
                           </td>
-                          <td data-discovered-col="3" class="discovered-col-3"><code>{{ row.identifier }}</code></td>
+                          <td data-discovered-col="3" class="discovered-col-3">
+                            <code>{{ row.identifier }}</code>
+                            {% if row.identifier_aliases %}
+                              <div class="is-size-7 has-text-grey mt-1">
+                                {% for alias in row.identifier_aliases %}
+                                  <div><code>{{ alias }}</code></div>
+                                {% endfor %}
+                              </div>
+                            {% endif %}
+                          </td>
                           <td data-discovered-col="4" class="discovered-col-4">
                             {% if not row.linked_person %}
                               <div class="buttons are-small">

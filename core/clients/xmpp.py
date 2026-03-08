@@ -7,7 +7,7 @@ import re
 import time
 import uuid
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse, urlsplit
+from urllib.parse import urlsplit
 
 import aiohttp
 from asgiref.sync import sync_to_async
@@ -15,6 +15,7 @@ from django.conf import settings
 from django.utils.timezone import now
 from slixmpp.componentxmpp import ComponentXMPP
 from slixmpp.plugins.xep_0085.stanza import Active, Composing, Gone, Inactive, Paused
+from slixmpp.plugins.xep_0356.permissions import MessagePermission
 from slixmpp.stanza import Message
 from slixmpp.xmlstream import register_stanza_plugin
 from slixmpp.xmlstream.handler import Callback
@@ -22,18 +23,13 @@ from slixmpp.xmlstream.matcher import StanzaPath
 from slixmpp.xmlstream.stanzabase import ET
 
 from core.clients import ClientBase, transport
-from core.gateway.commands import (
-    GatewayCommandContext,
-    GatewayCommandRoute,
-    dispatch_gateway_command,
+from core.gateway.builtin import (
+    dispatch_builtin_gateway_command,
+    gateway_help_lines,
 )
 from core.messaging import ai, history, replies, reply_sync, utils
 from core.models import (
     ChatSession,
-    CodexPermissionRequest,
-    CodexRun,
-    DerivedTask,
-    ExternalSyncEvent,
     Manipulation,
     PatternMitigationAutoSettings,
     PatternMitigationCorrection,
@@ -53,6 +49,10 @@ from core.security.attachments import (
 from core.util import logs
 
 URL_PATTERN = re.compile(r"https?://[^\s<>'\"\\]+")
+SIGNAL_UUID_PATTERN = re.compile(
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+    re.IGNORECASE,
+)
 EMOJI_ONLY_PATTERN = re.compile(
     r"^[\U0001F300-\U0001FAFF\u2600-\u27BF\uFE0F\u200D\u2640-\u2642\u2764]+$"
 )
@@ -60,10 +60,112 @@ TOTP_BASE32_SECRET_RE = re.compile(r"^[A-Z2-7]{16,}$")
 PUBSUB_NS = "http://jabber.org/protocol/pubsub"
 OMEMO_OLD_NS = "eu.siacs.conversations.axolotl"
 OMEMO_OLD_DEVICELIST_NODE = "eu.siacs.conversations.axolotl.devicelist"
+XMPP_LOCALPART_ESCAPE_MAP = {
+    "\\": r"\5c",
+    " ": r"\20",
+    '"': r"\22",
+    "&": r"\26",
+    "'": r"\27",
+    "/": r"\2f",
+    ":": r"\3a",
+    "<": r"\3c",
+    ">": r"\3e",
+    "@": r"\40",
+    "|": r"\7c",
+}
+XMPP_LOCALPART_UNESCAPE_MAP = {
+    value: key for key, value in XMPP_LOCALPART_ESCAPE_MAP.items()
+}
+XMPP_LOCALPART_UNESCAPE_RE = re.compile(
+    "|".join(
+        sorted(
+            (re.escape(key) for key in XMPP_LOCALPART_UNESCAPE_MAP.keys()),
+            key=len,
+            reverse=True,
+        )
+    )
+)
 
 
 def _clean_url(value):
     return str(value or "").strip().rstrip(".,);:!?\"'")
+
+
+def _escape_xmpp_localpart(value):
+    return "".join(XMPP_LOCALPART_ESCAPE_MAP.get(ch, ch) for ch in str(value or ""))
+
+
+def _unescape_xmpp_localpart(value):
+    text = str(value or "")
+    if not text:
+        return ""
+    return XMPP_LOCALPART_UNESCAPE_RE.sub(
+        lambda match: XMPP_LOCALPART_UNESCAPE_MAP.get(match.group(0), match.group(0)),
+        text,
+    )
+
+
+def _normalized_person_lookup_token(value):
+    return re.sub(r"[^a-z0-9]+", "", str(value or "").strip().lower())
+
+
+def _resolve_person_from_xmpp_localpart(*, user, localpart_value):
+    raw_value = _unescape_xmpp_localpart(localpart_value).strip()
+    if not raw_value:
+        return None
+
+    # First try a straightforward case-insensitive name match.
+    person = Person.objects.filter(user=user, name__iexact=raw_value).first()
+    if person is not None:
+        return person
+
+    # Fall back to normalized matching so `test-account`, `test_account`,
+    # and `test account` can resolve the same contact.
+    normalized_target = _normalized_person_lookup_token(raw_value)
+    if not normalized_target:
+        return None
+    for candidate in Person.objects.filter(user=user).only("id", "name"):
+        if _normalized_person_lookup_token(candidate.name) == normalized_target:
+            return candidate
+    return None
+
+
+def _signal_identifier_rank(identifier_value):
+    identifier_text = str(identifier_value or "").strip()
+    if not identifier_text:
+        return 99
+    if identifier_text.startswith("group."):
+        return 0
+    if identifier_text.startswith("+"):
+        return 1
+    if SIGNAL_UUID_PATTERN.fullmatch(identifier_text):
+        return 2
+    return 3
+
+
+def _select_person_identifier(*, user, person, service=None):
+    rows = list(
+        PersonIdentifier.objects.filter(
+            user=user,
+            person=person,
+            **({"service": service} if service else {}),
+        ).order_by("id")
+    )
+    if not rows:
+        return None
+    if service == "signal" and len(rows) > 1:
+        rows.sort(key=lambda row: (_signal_identifier_rank(row.identifier), row.id))
+    chosen = rows[0]
+    if len(rows) > 1:
+        logging.getLogger(__name__).warning(
+            "Resolved multiple identifiers for user=%s person=%s service=%s; choosing %s from %s rows",
+            getattr(user, "id", None),
+            getattr(person, "id", None),
+            service or getattr(chosen, "service", ""),
+            getattr(chosen, "identifier", ""),
+            len(rows),
+        )
+    return chosen
 
 
 def _filename_from_url(url_value):
@@ -107,6 +209,34 @@ def _extract_xml_attachment_urls(message_stanza):
             _add(match)
 
     return urls
+
+
+def _attachment_rows_from_body_urls(body_text):
+    rows = []
+    seen = set()
+    for raw_line in str(body_text or "").splitlines():
+        candidate = _clean_url(raw_line)
+        if not candidate:
+            continue
+        try:
+            safe_url = validate_attachment_url(candidate)
+            filename, content_type = validate_attachment_metadata(
+                filename=_filename_from_url(safe_url),
+                content_type=_content_type_from_filename_or_url(safe_url),
+            )
+        except Exception:
+            continue
+        if safe_url in seen:
+            continue
+        seen.add(safe_url)
+        rows.append(
+            {
+                "url": safe_url,
+                "filename": filename,
+                "content_type": content_type,
+            }
+        )
+    return rows
 
 
 def _extract_xmpp_reaction(message_stanza):
@@ -367,6 +497,7 @@ class XMPPComponent(ComponentXMPP):
         self.add_event_handler(
             "roster_subscription_request", self.on_roster_subscription_request
         )
+        self.add_event_handler("privileges_advertised", self.on_privileges_advertised)
 
         # Chat state handlers
         self.add_event_handler("chatstate_active", self.on_chatstate_active)
@@ -438,6 +569,8 @@ class XMPPComponent(ComponentXMPP):
         await reply.send()
 
     async def on_iq_get(self, iq):
+        if iq["type"] != "get":
+            return
         try:
             iq_to = str(iq["to"] or "").split("/", 1)[0].strip().lower()
         except Exception:
@@ -466,6 +599,8 @@ class XMPPComponent(ComponentXMPP):
             await self._reply_pubsub_items(iq, node_name)
 
     async def on_iq_set(self, iq):
+        if iq["type"] != "set":
+            return
         try:
             iq_to = str(iq["to"] or "").split("/", 1)[0].strip().lower()
         except Exception:
@@ -521,6 +656,79 @@ class XMPPComponent(ComponentXMPP):
     def _user_jid(self, username):
         return f"{username}@{self._user_xmpp_domain()}"
 
+    def _contact_component_jid(self, person_name: str, service: str) -> str:
+        escaped_name = _escape_xmpp_localpart(str(person_name or "").strip().lower())
+        return f"{escaped_name}|{str(service or '').strip().lower()}@{self.boundjid.bare}"
+
+    def _build_privileged_outbound_message(
+        self, *, user_jid, contact_jid, body_text, attachment_url=None
+    ):
+        msg = self.make_message(mto=contact_jid, mfrom=user_jid, mtype="chat")
+        if not msg.get("id"):
+            msg["id"] = uuid.uuid4().hex
+        msg["body"] = str(body_text or "")
+        if attachment_url:
+            oob_element = ET.Element("{jabber:x:oob}x")
+            url_element = ET.SubElement(oob_element, "{jabber:x:oob}url")
+            url_element.text = str(attachment_url)
+            msg.xml.append(oob_element)
+        return msg
+
+    def _can_send_privileged_messages(self, user_jid: str) -> bool:
+        domain = str(user_jid.split("@", 1)[1] if "@" in user_jid else "").strip()
+        if not domain:
+            return False
+        configured_domain = self._user_xmpp_domain()
+        if configured_domain and domain == configured_domain:
+            return True
+        plugin = self.plugin.get("xep_0356", None)
+        if plugin is None:
+            return False
+        perms = plugin.granted_privileges.get(domain)
+        if perms is None:
+            return False
+        return perms.message == MessagePermission.OUTGOING
+
+    async def send_sent_carbon_copy(
+        self, *, user_jid, contact_jid, body_text, attachment_url=None
+    ) -> bool:
+        if not self._can_send_privileged_messages(user_jid):
+            self.log.debug(
+                "Skipping sent carbon copy for %s: outgoing message privilege unavailable",
+                user_jid,
+            )
+            return False
+        plugin = self.plugin.get("xep_0356", None)
+        if plugin is None:
+            return False
+        try:
+            msg = self._build_privileged_outbound_message(
+                user_jid=user_jid,
+                contact_jid=contact_jid,
+                body_text=body_text,
+                attachment_url=attachment_url,
+            )
+            domain = str(user_jid.split("@", 1)[1] if "@" in user_jid else "").strip()
+            perms = plugin.granted_privileges.get(domain) if domain else None
+            if perms is not None and perms.message == MessagePermission.OUTGOING:
+                plugin.send_privileged_message(msg)
+            else:
+                plugin._make_privileged_message(msg).send()
+            self.log.debug(
+                "Sent privileged carbon copy user=%s contact=%s",
+                user_jid,
+                contact_jid,
+            )
+            return True
+        except Exception as exc:
+            self.log.warning(
+                "Failed to send privileged carbon copy user=%s contact=%s: %s",
+                user_jid,
+                contact_jid,
+                exc,
+            )
+            return False
+
     async def enable_carbons(self):
         """Enable XMPP Message Carbons (XEP-0280)"""
         try:
@@ -549,10 +757,11 @@ class XMPPComponent(ComponentXMPP):
             recipient_username = recipient_jid
         # Parse recipient_name and recipient_service (e.g., "mark|signal")
         if "|" in recipient_username:
-            person_name, service = recipient_username.split("|")
-            person_name = person_name.title()  # Capitalize for consistency
+            person_name, service = recipient_username.split("|", 1)
+            person_name = person_name.strip()
+            service = service.strip().lower()
         else:
-            person_name = recipient_username.title()
+            person_name = recipient_username.strip()
             service = None
 
         try:
@@ -560,15 +769,31 @@ class XMPPComponent(ComponentXMPP):
             self.log.debug("Resolving XMPP sender user=%s", sender_username)
             user = User.objects.get(username=sender_username)
 
-            # Find Person object with name=person_name.lower()
-            self.log.debug("Resolving XMPP recipient person=%s", person_name.title())
-            person = Person.objects.get(user=user, name=person_name.title())
+            self.log.debug("Resolving XMPP recipient person=%s", person_name)
+            person = _resolve_person_from_xmpp_localpart(
+                user=user, localpart_value=person_name
+            )
+            if person is None:
+                raise Person.DoesNotExist(f"No person found for '{person_name}'")
 
             # Ensure a PersonIdentifier exists for this user, person, and service
             self.log.debug("Resolving XMPP identifier service=%s", service)
-            identifier = PersonIdentifier.objects.get(
-                user=user, person=person, service=service
-            )
+            if service:
+                identifier = _select_person_identifier(
+                    user=user,
+                    person=person,
+                    service=service,
+                )
+                if identifier is None:
+                    raise PersonIdentifier.DoesNotExist(
+                        f"No identifier found for person '{person_name}'"
+                    )
+            else:
+                identifier = _select_person_identifier(user=user, person=person)
+                if identifier is None:
+                    raise PersonIdentifier.DoesNotExist(
+                        f"No identifier found for person '{person_name}'"
+                    )
             return identifier
         except Exception as e:
             self.log.error(f"Failed to resolve identifier from XMPP message: {e}")
@@ -871,419 +1096,71 @@ class XMPPComponent(ComponentXMPP):
 
         await sync_to_async(_save_row)()
 
-    _approval_event_prefix = "codex_approval"
-
-    _APPROVAL_PROVIDER_COMMANDS = {
-        ".claude": "claude",
-        ".codex": "codex_cli",
-    }
-
-    def _resolve_request_provider(self, request):
-        event = getattr(request, "external_sync_event", None)
-        if event is None:
-            return ""
-        return str(getattr(event, "provider", "") or "").strip()
-
-    _ACTION_TO_STATUS = {"approve": "approved", "reject": "denied"}
-
-    async def _apply_approval_decision(self, request, decision, sym):
-        status = self._ACTION_TO_STATUS.get(decision, decision)
-        request.status = status
-        await sync_to_async(request.save)(update_fields=["status"])
-        run = None
-        if request.codex_run_id:
-            run = await sync_to_async(CodexRun.objects.get)(pk=request.codex_run_id)
-            run.status = "approved_waiting_resume" if status == "approved" else status
-            await sync_to_async(run.save)(update_fields=["status"])
-        if request.external_sync_event_id:
-            evt = await sync_to_async(ExternalSyncEvent.objects.get)(
-                pk=request.external_sync_event_id
-            )
-            evt.status = "ok"
-            await sync_to_async(evt.save)(update_fields=["status"])
-        user = await sync_to_async(User.objects.get)(pk=request.user_id)
-        task = None
-        if run is not None and run.task_id:
-            task = await sync_to_async(DerivedTask.objects.get)(pk=run.task_id)
-        ikey = f"{self._approval_event_prefix}:{request.approval_key}:{status}"
-        await sync_to_async(ExternalSyncEvent.objects.get_or_create)(
-            idempotency_key=ikey,
-            defaults={
-                "user": user,
-                "task": task,
-                "provider": "codex_cli",
-                "status": "pending",
-                "payload": {},
-                "error": "",
-            },
-        )
-
-    async def _approval_list_pending(self, user, scope, sym):
-        requests = await sync_to_async(list)(
-            CodexPermissionRequest.objects.filter(user=user, status="pending").order_by(
-                "-requested_at"
-            )[:20]
-        )
-        sym(f"pending={len(requests)}")
-        for req in requests:
-            sym(f"  {req.approval_key}: {req.summary}")
-
-    async def _approval_status(self, user, approval_key, sym):
-        try:
-            req = await sync_to_async(CodexPermissionRequest.objects.get)(
-                user=user, approval_key=approval_key
-            )
-            sym(f"status={req.status} key={req.approval_key}")
-        except CodexPermissionRequest.DoesNotExist:
-            sym(f"approval_key_not_found:{approval_key}")
-
-    async def _handle_approval_command(self, user, body, sender_jid, sym):
-        command = body.strip()
-        for prefix, expected_provider in self._APPROVAL_PROVIDER_COMMANDS.items():
-            if command.startswith(prefix + " ") or command == prefix:
-                sub = command[len(prefix) :].strip()
-                parts = sub.split()
-                if len(parts) >= 2 and parts[0] in ("approve", "reject"):
-                    action, approval_key = parts[0], parts[1]
-                    try:
-                        req = await sync_to_async(
-                            CodexPermissionRequest.objects.select_related(
-                                "external_sync_event"
-                            ).get
-                        )(user=user, approval_key=approval_key)
-                    except CodexPermissionRequest.DoesNotExist:
-                        sym(f"approval_key_not_found:{approval_key}")
-                        return True
-                    provider = self._resolve_request_provider(req)
-                    if not provider.startswith(expected_provider):
-                        sym(
-                            f"approval_key_not_for_provider:{approval_key} provider={provider}"
-                        )
-                        return True
-                    await self._apply_approval_decision(req, action, sym)
-                    sym(f"{action}d: {approval_key}")
-                    return True
-                sym(f"usage: {prefix} approve|reject <key>")
-                return True
-
-        if not command.startswith(".approval"):
-            return False
-
-        rest = command[len(".approval") :].strip()
-
-        if rest.split() and rest.split()[0] in ("approve", "reject"):
-            parts = rest.split()
-            action = parts[0]
-            approval_key = parts[1] if len(parts) > 1 else ""
-            if not approval_key:
-                sym("usage: .approval approve|reject <key>")
-                return True
-            try:
-                req = await sync_to_async(
-                    CodexPermissionRequest.objects.select_related(
-                        "external_sync_event"
-                    ).get
-                )(user=user, approval_key=approval_key)
-            except CodexPermissionRequest.DoesNotExist:
-                sym(f"approval_key_not_found:{approval_key}")
-                return True
-            await self._apply_approval_decision(req, action, sym)
-            sym(f"{action}d: {approval_key}")
-            return True
-
-        if rest.startswith("list-pending"):
-            scope = rest[len("list-pending") :].strip() or "mine"
-            await self._approval_list_pending(user, scope, sym)
-            return True
-
-        if rest.startswith("status "):
-            approval_key = rest[len("status ") :].strip()
-            await self._approval_status(user, approval_key, sym)
-            return True
-
-        sym(
-            "approval: .approval approve|reject <key> | "
-            ".approval list-pending [all] | "
-            ".approval status <key>"
-        )
-        return True
-
-    async def _handle_tasks_command(self, user, body, sym):
-        command = body.strip()
-        if not command.startswith(".tasks"):
-            return False
-        rest = command[len(".tasks") :].strip()
-
-        if rest.startswith("list"):
-            parts = rest.split()
-            status_filter = parts[1] if len(parts) > 1 else "open"
-            limit = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 10
-            tasks = await sync_to_async(list)(
-                DerivedTask.objects.filter(
-                    user=user, status_snapshot=status_filter
-                ).order_by("-id")[:limit]
-            )
-            if not tasks:
-                sym(f"no {status_filter} tasks")
-            else:
-                for t in tasks:
-                    sym(f"#{t.reference_code} [{t.status_snapshot}] {t.title}")
-            return True
-
-        if rest.startswith("show "):
-            ref = rest[len("show ") :].strip().lstrip("#")
-            try:
-                task = await sync_to_async(DerivedTask.objects.get)(
-                    user=user, reference_code=ref
-                )
-                sym(f"#{task.reference_code} {task.title}")
-                sym(f"status: {task.status_snapshot}")
-            except DerivedTask.DoesNotExist:
-                sym(f"task_not_found:#{ref}")
-            return True
-
-        if rest.startswith("complete "):
-            ref = rest[len("complete ") :].strip().lstrip("#")
-            try:
-                task = await sync_to_async(DerivedTask.objects.get)(
-                    user=user, reference_code=ref
-                )
-                task.status_snapshot = "completed"
-                await sync_to_async(task.save)(update_fields=["status_snapshot"])
-                sym(f"completed #{ref}")
-            except DerivedTask.DoesNotExist:
-                sym(f"task_not_found:#{ref}")
-            return True
-
-        if rest.startswith("undo "):
-            ref = rest[len("undo ") :].strip().lstrip("#")
-            try:
-                task = await sync_to_async(DerivedTask.objects.get)(
-                    user=user, reference_code=ref
-                )
-                await sync_to_async(task.delete)()
-                sym(f"removed #{ref}")
-            except DerivedTask.DoesNotExist:
-                sym(f"task_not_found:#{ref}")
-            return True
-
-        sym(
-            "tasks: .tasks list [status] [limit] | "
-            ".tasks show #<ref> | "
-            ".tasks complete #<ref> | "
-            ".tasks undo #<ref>"
-        )
-        return True
-
-    def _extract_totp_secret_candidate(self, command_text: str) -> str:
-        text = str(command_text or "").strip()
-        if not text:
-            return ""
-        lowered = text.lower()
-        if lowered.startswith("otpauth://"):
-            parsed = urlparse(text)
-            query = parse_qs(parsed.query or "")
-            return str((query.get("secret") or [""])[0] or "").strip()
-        if lowered.startswith(".totp"):
-            rest = text[len(".totp") :].strip()
-            if not rest:
-                return ""
-            parts = rest.split(maxsplit=1)
-            action = str(parts[0] or "").strip().lower()
-            if action in {"enroll", "set"} and len(parts) > 1:
-                return str(parts[1] or "").strip()
-            if action in {"status", "help"}:
-                return ""
-            return rest
-        return ""
-
-    async def _handle_totp_command(self, user, body, sym):
-        command = str(body or "").strip()
-        lowered = command.lower()
-        if lowered.startswith(".totp status"):
-            exists = await sync_to_async(
-                lambda: __import__(
-                    "django_otp.plugins.otp_totp.models",
-                    fromlist=["TOTPDevice"],
-                )
-                .TOTPDevice.objects.filter(user=user, confirmed=True)
-                .exists()
-            )()
-            sym("totp: configured" if exists else "totp: not configured")
-            return True
-        if lowered == ".totp help":
-            sym("totp: .totp enroll <base32-secret|otpauth-uri> | .totp status")
-            return True
-
-        secret_candidate = self._extract_totp_secret_candidate(command)
-        if not secret_candidate:
-            if lowered.startswith(".totp"):
-                sym("usage: .totp enroll <base32-secret|otpauth-uri>")
-                return True
-            return False
-
-        normalized = str(secret_candidate).replace(" ", "").strip().upper()
-        try:
-            key_bytes = base64.b32decode(normalized, casefold=True)
-        except Exception:
-            sym("totp: invalid secret format")
-            return True
-        if len(key_bytes) < 10:
-            sym("totp: secret too short")
-            return True
-
-        def _save_device():
-            from django_otp.plugins.otp_totp.models import TOTPDevice
-
-            device = TOTPDevice.objects.filter(user=user).order_by("-id").first()
-            if device is None:
-                device = TOTPDevice(user=user, name="gateway")
-            device.key = key_bytes.hex()
-            device.confirmed = True
-            device.step = 30
-            device.t0 = 0
-            device.digits = 6
-            device.tolerance = 1
-            device.drift = 0
-            device.save()
-            return device.name
-
-        device_name = await sync_to_async(_save_device)()
-        sym(f"totp: enrolled for user={user.username} device={device_name}")
-        return True
-
     async def _route_gateway_command(
         self,
         *,
         sender_user,
         body,
+        service,
+        channel_identifier,
+        sender_identifier,
         sender_jid,
         recipient_jid,
         local_message,
         message_meta,
         sym,
     ):
-        command_text = str(body or "").strip()
-
-        async def _contacts_handler(_ctx, emit):
-            persons = await sync_to_async(list)(
-                Person.objects.filter(user=sender_user).order_by("name")
-            )
-            if not persons:
-                emit("No contacts found.")
-                return True
-            emit("Contacts: " + ", ".join([p.name for p in persons]))
-            return True
-
-        async def _help_handler(_ctx, emit):
-            for line in self._gateway_help_lines():
-                emit(line)
-            return True
-
-        async def _whoami_handler(_ctx, emit):
-            emit(str(sender_user.__dict__))
-            return True
-
-        async def _approval_handler(_ctx, emit):
-            return await self._handle_approval_command(
-                sender_user, command_text, sender_jid, emit
-            )
-
-        async def _tasks_handler(_ctx, emit):
-            return await self._handle_tasks_command(sender_user, command_text, emit)
-
-        async def _totp_handler(_ctx, emit):
-            return await self._handle_totp_command(sender_user, command_text, emit)
-
-        routes = [
-            GatewayCommandRoute(
-                name="contacts",
-                scope_key="gateway.contacts",
-                matcher=lambda text: str(text or "").strip().lower() == ".contacts",
-                handler=_contacts_handler,
-            ),
-            GatewayCommandRoute(
-                name="help",
-                scope_key="gateway.help",
-                matcher=lambda text: str(text or "").strip().lower() == ".help",
-                handler=_help_handler,
-            ),
-            GatewayCommandRoute(
-                name="whoami",
-                scope_key="gateway.whoami",
-                matcher=lambda text: str(text or "").strip().lower() == ".whoami",
-                handler=_whoami_handler,
-            ),
-            GatewayCommandRoute(
-                name="approval",
-                scope_key="gateway.approval",
-                matcher=lambda text: str(text or "")
-                .strip()
-                .lower()
-                .startswith(".approval")
-                or any(
-                    str(text or "").strip().lower().startswith(prefix + " ")
-                    or str(text or "").strip().lower() == prefix
-                    for prefix in self._APPROVAL_PROVIDER_COMMANDS
-                ),
-                handler=_approval_handler,
-            ),
-            GatewayCommandRoute(
-                name="tasks",
-                scope_key="gateway.tasks",
-                matcher=lambda text: str(text or "")
-                .strip()
-                .lower()
-                .startswith(".tasks"),
-                handler=_tasks_handler,
-            ),
-            GatewayCommandRoute(
-                name="totp",
-                scope_key="gateway.totp",
-                matcher=lambda text: bool(self._extract_totp_secret_candidate(text)),
-                handler=_totp_handler,
-            ),
-        ]
-        handled = await dispatch_gateway_command(
-            context=GatewayCommandContext(
-                user=sender_user,
-                source_message=local_message,
-                service="xmpp",
-                channel_identifier=str(sender_jid or ""),
-                sender_identifier=str(sender_jid or ""),
-                message_text=command_text,
-                message_meta=dict(message_meta or {}),
-                payload={
-                    "sender_jid": str(sender_jid or ""),
-                    "recipient_jid": str(recipient_jid or ""),
-                },
-            ),
-            routes=routes,
+        return await dispatch_builtin_gateway_command(
+            user=sender_user,
+            command_text=str(body or "").strip(),
+            service=str(service or "xmpp"),
+            channel_identifier=str(channel_identifier or sender_jid or ""),
+            sender_identifier=str(sender_identifier or sender_jid or ""),
+            source_message=local_message,
+            message_meta=dict(message_meta or {}),
+            payload={
+                "sender_jid": str(sender_jid or ""),
+                "recipient_jid": str(recipient_jid or ""),
+            },
             emit=sym,
         )
-        if not handled and command_text.startswith("."):
-            sym("No such command")
-        return handled
+
+    async def execute_gateway_command(
+        self,
+        *,
+        sender_user,
+        body,
+        service,
+        channel_identifier,
+        sender_identifier,
+        local_message=None,
+        message_meta=None,
+        sender_jid="",
+        recipient_jid="",
+    ) -> list[str]:
+        captured_replies: list[str] = []
+
+        def _capture(value):
+            text_value = str(value or "").strip()
+            if text_value:
+                captured_replies.append(text_value)
+
+        await self._route_gateway_command(
+            sender_user=sender_user,
+            body=body,
+            service=service,
+            channel_identifier=channel_identifier,
+            sender_identifier=sender_identifier,
+            sender_jid=sender_jid,
+            recipient_jid=recipient_jid,
+            local_message=local_message,
+            message_meta=dict(message_meta or {}),
+            sym=_capture,
+        )
+        return captured_replies
 
     def _gateway_help_lines(self):
-        return [
-            "Gateway commands:",
-            "  .contacts — list contacts",
-            "  .whoami — show current user",
-            "  .help — show this help",
-            "  .totp enroll <secret|otpauth-uri> — enroll TOTP for this user",
-            "  .totp status — show whether TOTP is configured",
-            "Approval commands:",
-            "  .approval list-pending [all] — list pending approval requests",
-            "  .approval approve <key> — approve a request",
-            "  .approval reject <key> — reject a request",
-            "  .approval status <key> — check request status",
-            "Task commands:",
-            "  .tasks list [status] [limit] — list tasks",
-            "  .tasks show #<ref> — show task details",
-            "  .tasks complete #<ref> — mark task complete",
-            "  .tasks undo #<ref> — remove task",
-        ]
+        return gateway_help_lines()
 
     async def _handle_mitigation_command(self, sender_user, body, sym):
         def parse_parts(raw):
@@ -1744,8 +1621,8 @@ class XMPPComponent(ComponentXMPP):
         """
         Handle incoming presence subscription requests.
         Accept subscriptions to:
-        1. The gateway component itself (jews.zm.is) - for OMEMO device discovery
-        2. User contacts at the gateway (user|service@jews.zm.is) - for user-to-user messaging
+        1. The gateway component JID itself - for OMEMO device discovery
+        2. User contacts at the gateway component JID - for user-to-user messaging
         """
 
         sender_jid = str(pres["from"]).split("/")[0]  # Bare JID (user@domain)
@@ -1780,25 +1657,48 @@ class XMPPComponent(ComponentXMPP):
 
             # Parse recipient_name and recipient_service (e.g., "mark|signal")
             if "|" in recipient_username:
-                person_name, service = recipient_username.split("|")
-                person_name = person_name.title()  # Capitalize for consistency
+                person_name, service = recipient_username.split("|", 1)
+                person_name = person_name.strip()
+                service = service.strip().lower()
             else:
-                person_name = recipient_username.title()
+                person_name = recipient_username.strip()
                 service = None
 
             # Lookup user in Django
             self.log.debug("Resolving subscription user=%s", user_username)
             user = User.objects.get(username=user_username)
 
-            # Find Person object with name=person_name.lower()
-            self.log.debug("Resolving subscription person=%s", person_name.title())
-            person = Person.objects.get(user=user, name=person_name.title())
+            self.log.debug("Resolving subscription person=%s", person_name)
+            person = _resolve_person_from_xmpp_localpart(
+                user=user, localpart_value=person_name
+            )
+            if person is None:
+                raise Person.DoesNotExist(f"No person found for '{person_name}'")
 
             # Ensure a PersonIdentifier exists for this user, person, and service
             self.log.debug("Resolving subscription identifier service=%s", service)
-            PersonIdentifier.objects.get(user=user, person=person, service=service)
+            if service:
+                identifier = _select_person_identifier(
+                    user=user,
+                    person=person,
+                    service=service,
+                )
+                if identifier is None:
+                    raise PersonIdentifier.DoesNotExist(
+                        f"No identifier found for person '{person_name}'"
+                    )
+            else:
+                fallback_identifier = _select_person_identifier(
+                    user=user,
+                    person=person,
+                )
+                if fallback_identifier is None:
+                    raise PersonIdentifier.DoesNotExist(
+                        f"No identifier found for person '{person_name}'"
+                    )
+                service = str(fallback_identifier.service or "").strip().lower()
 
-            contact_jid = f"{person_name.lower()}|{service}@{self.boundjid.bare}"
+            contact_jid = self._contact_component_jid(person.name, service)
 
             # Accept the subscription
             self.send_presence(ptype="subscribed", pto=sender_jid, pfrom=contact_jid)
@@ -1806,8 +1706,14 @@ class XMPPComponent(ComponentXMPP):
                 f"Accepted subscription from {sender_jid}, sent from {contact_jid}"
             )
 
-            # Send a presence request **from the recipient to the sender** (ASKS THEM TO ACCEPT BACK)
-            # self.send_presence(ptype="subscribe", pto=sender_jid, pfrom=contact_jid)
+            # Ask the XMPP client to grant reciprocal presence so roster-driven
+            # clients do not leave bridged contacts stuck unsubscribed/offline.
+            self.send_presence(ptype="subscribe", pto=sender_jid, pfrom=contact_jid)
+            self.log.debug(
+                "Requested reciprocal subscription from %s to %s",
+                contact_jid,
+                sender_jid,
+            )
 
             # Add sender to roster
             # self.update_roster(sender_jid, name=sender_jid.split("@")[0])
@@ -1864,6 +1770,15 @@ class XMPPComponent(ComponentXMPP):
         # XEP-0280 (carbons) is client-scoped and not valid here.
         self.log.debug("Skipping carbons enable for component session")
         await self._bootstrap_omemo_for_authentic_channel()
+
+    def on_privileges_advertised(self, *_args):
+        plugin = self.plugin.get("xep_0356", None)
+        if plugin is None:
+            return
+        self.log.info(
+            "XMPP privileged capabilities advertised: %s",
+            plugin.granted_privileges,
+        )
 
     async def _reconnect_loop(self):
         try:
@@ -1932,6 +1847,10 @@ class XMPPComponent(ComponentXMPP):
             getattr(settings, "XMPP_UPLOAD_SERVICE", "")
             or getattr(settings, "XMPP_UPLOAD_JID", "")
         ).strip()
+        candidate_services = []
+        if upload_service_jid:
+            candidate_services.append(upload_service_jid)
+
         if not upload_service_jid:
             discovered = None
             try:
@@ -1955,59 +1874,79 @@ class XMPPComponent(ComponentXMPP):
                             discovered_jid = ""
                     else:
                         discovered_jid = raw_discovered
-
                 upload_service_jid = discovered_jid
             if upload_service_jid:
+                candidate_services.append(upload_service_jid)
                 self.log.info(
                     "Discovered XMPP upload service via XEP-0363: %s",
                     upload_service_jid,
                 )
-            else:
-                if not self._upload_config_warned:
-                    self.log.warning(
-                        "XMPP upload service not configured/discoverable; skipping attachment upload. "
-                        "Set XMPP_UPLOAD_SERVICE (or XMPP_UPLOAD_JID)."
-                    )
-                    self._upload_config_warned = True
-                return None
 
-        try:
-            slot = await self["xep_0363"].request_slot(
-                jid=upload_service_jid,
-                filename=filename,
-                content_type=content_type,
-                size=size,
-            )
+        default_service = str(getattr(settings, "XMPP_USER_DOMAIN", "") or "").strip()
+        if default_service:
+            candidate_services.append(default_service)
 
-            if slot is None:
-                self.log.error(f"Failed to obtain upload slot for {filename}")
-                return None
+        deduped_services = []
+        for candidate in candidate_services:
+            cleaned = str(candidate or "").strip()
+            if cleaned and cleaned not in deduped_services:
+                deduped_services.append(cleaned)
 
-            # Parse the XML response
-            root = ET.fromstring(str(slot))  # Convert to string if necessary
-            namespace = "{urn:xmpp:http:upload:0}"  # Define the namespace
-
-            get_url = root.find(f".//{namespace}get").attrib.get("url")
-            put_element = root.find(f".//{namespace}put")
-            put_url = put_element.attrib.get("url")
-
-            # Extract the Authorization header correctly
-            header_element = put_element.find(
-                f"./{namespace}header[@name='Authorization']"
-            )
-            auth_header = (
-                header_element.text.strip() if header_element is not None else None
-            )
-
-            if not get_url or not put_url:
-                self.log.error(f"Missing URLs in upload slot: {slot}")
-                return None
-
-            return get_url, put_url, auth_header
-
-        except Exception as e:
-            self.log.error(f"Exception while requesting upload slot: {e}")
+        if not deduped_services:
+            if not self._upload_config_warned:
+                self.log.warning(
+                    "XMPP upload service not configured/discoverable; skipping attachment upload. "
+                    "Set XMPP_UPLOAD_SERVICE (or XMPP_UPLOAD_JID)."
+                )
+                self._upload_config_warned = True
             return None
+
+        last_error = None
+        for service_jid in deduped_services:
+            try:
+                slot = await self["xep_0363"].request_slot(
+                    jid=service_jid,
+                    filename=filename,
+                    content_type=content_type,
+                    size=size,
+                )
+
+                if slot is None:
+                    last_error = f"empty slot response from {service_jid}"
+                    continue
+
+                root = ET.fromstring(str(slot))
+                namespace = "{urn:xmpp:http:upload:0}"
+
+                get_url = root.find(f".//{namespace}get").attrib.get("url")
+                put_element = root.find(f".//{namespace}put")
+                put_url = put_element.attrib.get("url")
+
+                header_element = put_element.find(
+                    f"./{namespace}header[@name='Authorization']"
+                )
+                auth_header = (
+                    header_element.text.strip() if header_element is not None else None
+                )
+
+                if not get_url or not put_url:
+                    last_error = f"missing URLs in upload slot from {service_jid}"
+                    continue
+
+                if service_jid != deduped_services[0]:
+                    self.log.info(
+                        "XMPP upload service fallback succeeded via %s",
+                        service_jid,
+                    )
+                return get_url, put_url, auth_header
+            except Exception as exc:
+                last_error = str(exc)
+                self.log.warning(
+                    "XMPP upload slot request failed via %s: %s", service_jid, exc
+                )
+
+        self.log.error("Failed to obtain upload slot for %s: %s", filename, last_error)
+        return None
 
     async def message(self, msg):
         """
@@ -2044,9 +1983,12 @@ class XMPPComponent(ComponentXMPP):
         original_msg = msg
         omemo_plugin = self._get_omemo_plugin()
         sender_omemo_fingerprint = ""
+        omemo_decrypt_error = ""
+        was_omemo_encrypted = False
         if omemo_plugin:
             try:
                 if omemo_plugin.is_encrypted(msg):
+                    was_omemo_encrypted = True
                     decrypted, sender_device = await omemo_plugin.decrypt_message(msg)
                     msg = decrypted
                     sender_omemo_fingerprint = _format_omemo_identity_fingerprint(
@@ -2054,6 +1996,7 @@ class XMPPComponent(ComponentXMPP):
                     )
                     self.log.debug("OMEMO: decrypted message from %s", sender_jid)
             except Exception as exc:
+                omemo_decrypt_error = str(exc or "").strip()
                 self.log.warning(
                     "OMEMO: decryption failed from %s: %s", sender_jid, exc
                 )
@@ -2141,6 +2084,12 @@ class XMPPComponent(ComponentXMPP):
                 }
             )
 
+        # Some XMPP clients send HTTP upload links only in the body text.
+        if not attachments:
+            body_url_attachments = _attachment_rows_from_body_urls(body)
+            if body_url_attachments:
+                attachments.extend(body_url_attachments)
+
         if (
             not body or body.strip().lower() in {"[no body]", "(no text)"}
         ) and attachments:
@@ -2162,6 +2111,7 @@ class XMPPComponent(ComponentXMPP):
             joined_urls = "\n".join(attachment_urls_for_body).strip()
             if str(relay_body or "").strip() == joined_urls:
                 relay_body = ""
+                body = ""
 
         self.log.debug("Extracted %s attachments from XMPP message", len(attachments))
         # Log extracted information with variable name annotations
@@ -2174,7 +2124,7 @@ class XMPPComponent(ComponentXMPP):
         self.log.debug(log_message)
 
         # Ensure recipient domain matches our configured component
-        expected_domain = settings.XMPP_JID  # 'jews.zm.is' in your config
+        expected_domain = settings.XMPP_JID
         if recipient_domain != expected_domain:
             self.log.warning(
                 f"Invalid recipient domain: {recipient_domain}, expected {expected_domain}"
@@ -2202,6 +2152,7 @@ class XMPPComponent(ComponentXMPP):
         omemo_observation = _extract_sender_omemo_client_key(original_msg)
 
         # Enforce mandatory encryption policy.
+        sec_settings = None
         try:
             from core.models import UserXmppSecuritySettings
 
@@ -2222,12 +2173,40 @@ class XMPPComponent(ComponentXMPP):
         except Exception as exc:
             self.log.warning("OMEMO policy check failed: %s", exc)
 
+        component_encrypt_with_omemo = True
+        if sec_settings is not None:
+            component_encrypt_with_omemo = bool(
+                getattr(
+                    sec_settings,
+                    "encrypt_component_messages_with_omemo",
+                    True,
+                )
+            )
+
+        if (
+            was_omemo_encrypted
+            and omemo_decrypt_error
+            and not body.strip()
+            and not attachments
+            and not parsed_reaction
+        ):
+            await self.send_xmpp_message(
+                sender_jid,
+                settings.XMPP_JID,
+                "This gateway could not decrypt your OMEMO-encrypted message or attachment, so it was not delivered. Disable OMEMO for this contact or send it unencrypted.",
+                use_omemo_encryption=component_encrypt_with_omemo,
+            )
+            return
+
         if recipient_jid == settings.XMPP_JID:
             self.log.debug("Handling command message sent to gateway JID")
             if body.startswith("."):
-                await self._route_gateway_command(
+                gateway_replies = await self.execute_gateway_command(
                     sender_user=sender_user,
                     body=body,
+                    service="xmpp",
+                    channel_identifier=str(sender_jid or ""),
+                    sender_identifier=str(sender_jid or ""),
                     sender_jid=sender_jid,
                     recipient_jid=recipient_jid,
                     local_message=None,
@@ -2241,38 +2220,47 @@ class XMPPComponent(ComponentXMPP):
                             ),
                         }
                     },
-                    sym=sym,
                 )
+                for line in gateway_replies:
+                    await self.send_xmpp_message(
+                        sender_jid,
+                        settings.XMPP_JID,
+                        f"[>] {line}",
+                        use_omemo_encryption=component_encrypt_with_omemo,
+                    )
         else:
             self.log.debug("Handling routed message to contact")
             if "|" in recipient_username:
-                recipient_name, recipient_service = recipient_username.split("|")
-
-                recipient_name = recipient_name.title()
+                recipient_name, recipient_service = recipient_username.split("|", 1)
+                recipient_name = recipient_name.strip()
+                recipient_service = recipient_service.strip().lower()
 
             else:
-                recipient_name = recipient_username
+                recipient_name = recipient_username.strip()
                 recipient_service = None
 
-                recipient_name = recipient_name.title()
-
-            try:
-                person = Person.objects.get(user=sender_user, name=recipient_name)
-            except Person.DoesNotExist:
+            person = _resolve_person_from_xmpp_localpart(
+                user=sender_user, localpart_value=recipient_name
+            )
+            if person is None:
                 sym("This person does not exist.")
+                return
 
             if recipient_service:
-                try:
-                    identifier = PersonIdentifier.objects.get(
-                        user=sender_user, person=person, service=recipient_service
-                    )
-                except PersonIdentifier.DoesNotExist:
+                identifier = PersonIdentifier.objects.filter(
+                    user=sender_user, person=person, service=recipient_service
+                ).first()
+                if identifier is None:
                     sym("This service identifier does not exist.")
+                    return
             else:
                 # Get a random identifier
                 identifier = PersonIdentifier.objects.filter(
                     user=sender_user, person=person
                 ).first()
+                if identifier is None:
+                    sym("This service identifier does not exist.")
+                    return
                 recipient_service = identifier.service
 
             # sym(str(person.__dict__))
@@ -2381,7 +2369,6 @@ class XMPPComponent(ComponentXMPP):
                 return
 
             # tss = await identifier.send(body, attachments=attachments)
-            # AM FIXING https://git.zm.is/XF/GIA/issues/5
             session, _ = await sync_to_async(ChatSession.objects.get_or_create)(
                 identifier=identifier,
                 user=identifier.user,
@@ -2421,6 +2408,17 @@ class XMPPComponent(ComponentXMPP):
                         "omemo_client_key": str(
                             omemo_observation.get("client_key") or ""
                         ),
+                        "attachments": [
+                            {
+                                "url": str(item.get("url") or ""),
+                                "filename": str(item.get("filename") or ""),
+                                "content_type": str(
+                                    item.get("content_type")
+                                    or "application/octet-stream"
+                                ),
+                            }
+                            for item in attachments
+                        ],
                     }
                 },
             )
@@ -2459,6 +2457,12 @@ class XMPPComponent(ComponentXMPP):
                         "xmpp_body": relay_body,
                         "legacy_message_id": str(local_message.id),
                     },
+                )
+                self.log.info(
+                    "Relayed XMPP message to %s attachment_count=%s text_len=%s",
+                    recipient_service,
+                    len(attachments),
+                    len(str(relay_body or "")),
                 )
                 self.log.debug("Message sent unaltered")
                 return
@@ -2529,7 +2533,12 @@ class XMPPComponent(ComponentXMPP):
         except Exception as exc:
             self.log.warning("xmpp blocked outbound attachment: %s", exc)
             return None
-        headers = {"Content-Type": content_type}
+        headers = {
+            "Content-Type": content_type,
+            "Content-Length": str(
+                int(att.get("size") or len(att.get("content") or b""))
+            ),
+        }
         if auth_header:
             headers["Authorization"] = auth_header
 
@@ -2704,9 +2713,8 @@ class XMPPComponent(ComponentXMPP):
             )
             return False
 
-        sender_jid = (
-            f"{person_identifier.person.name.lower()}|"
-            f"{person_identifier.service}@{settings.XMPP_JID}"
+        sender_jid = self._contact_component_jid(
+            person_identifier.person.name, person_identifier.service
         )
         recipient_jid = self._user_jid(user.username)
         await self.send_xmpp_reaction(
@@ -2753,9 +2761,8 @@ class XMPPComponent(ComponentXMPP):
         msg.send()
 
     async def send_typing_for_person(self, user, person_identifier, started):
-        sender_jid = (
-            f"{person_identifier.person.name.lower()}|"
-            f"{person_identifier.service}@{settings.XMPP_JID}"
+        sender_jid = self._contact_component_jid(
+            person_identifier.person.name, person_identifier.service
         )
         recipient_jid = self._user_jid(user.username)
         await self.send_chat_state(recipient_jid, sender_jid, started)
@@ -2771,7 +2778,9 @@ class XMPPComponent(ComponentXMPP):
     ):
         """Handles sending XMPP messages with text and attachments."""
 
-        sender_jid = f"{person_identifier.person.name.lower()}|{person_identifier.service}@{settings.XMPP_JID}"
+        sender_jid = self._contact_component_jid(
+            person_identifier.person.name, person_identifier.service
+        )
         recipient_jid = self._user_jid(person_identifier.user.username)
         relay_encrypt_with_omemo = True
         try:
@@ -2791,7 +2800,21 @@ class XMPPComponent(ComponentXMPP):
                 recipient_jid,
                 sender_jid,
                 f"YOU: {text}",
+                use_omemo_encryption=relay_encrypt_with_omemo,
             )
+            try:
+                await self.send_sent_carbon_copy(
+                    user_jid=recipient_jid,
+                    contact_jid=sender_jid,
+                    body_text=text,
+                )
+            except Exception as exc:
+                self.log.warning(
+                    "Sent carbon copy failed after fallback relay user=%s contact=%s: %s",
+                    recipient_jid,
+                    sender_jid,
+                    exc,
+                )
             transport.record_bridge_mapping(
                 user_id=user.id,
                 person_id=person_identifier.person_id,
@@ -2878,6 +2901,21 @@ class XMPPComponent(ComponentXMPP):
         uploaded_rows = await asyncio.gather(*upload_tasks)  # Upload files concurrently
         normalized_rows = [dict(row or {}) for row in uploaded_rows if row]
         for row in normalized_rows:
+            if is_outgoing_message:
+                try:
+                    await self.send_sent_carbon_copy(
+                        user_jid=recipient_jid,
+                        contact_jid=sender_jid,
+                        body_text=str(row.get("url") or ""),
+                        attachment_url=str(row.get("url") or ""),
+                    )
+                except Exception as exc:
+                    self.log.warning(
+                        "Attachment sent carbon copy failed user=%s contact=%s: %s",
+                        recipient_jid,
+                        sender_jid,
+                        exc,
+                    )
             transport.record_bridge_mapping(
                 user_id=user.id,
                 person_id=person_identifier.person_id,
@@ -2950,6 +2988,8 @@ class XMPPClient(ClientBase):
             self.client.register_plugin("xep_0004")  # Data Forms
             self.client.register_plugin("xep_0060")  # PubSub
             self.client.register_plugin("xep_0199")  # XMPP Ping
+            self.client.register_plugin("xep_0297")  # Forwarded
+            self.client.register_plugin("xep_0356")  # Privileged Entity
             self.client.register_plugin("xep_0085")  # Chat State Notifications
             self.client.register_plugin("xep_0363")  # HTTP File Upload
 

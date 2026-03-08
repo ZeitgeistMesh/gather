@@ -1,8 +1,12 @@
 {% extends "base.html" %}
 {% block content %}
-  <section class="section"><div class="container">
-    <h1 class="title is-4">Task #{{ task.reference_code }}: {{ task.title }}</h1>
-    <p class="subtitle is-6">{{ task.project.name }}{% if task.epic %} / {{ task.epic.name }}{% endif %} · {{ task.status_snapshot }}</p>
+  <section class="section"><div class="container gia-page-shell">
+    <div class="gia-page-header">
+      <div>
+        <h1 class="title is-4">Task #{{ task.reference_code }}: {{ task.title }}</h1>
+        <p class="subtitle is-6">{{ task.project.name }}{% if task.epic %} / {{ task.epic.name }}{% endif %} · {{ task.status_snapshot }}</p>
+      </div>
+    </div>
     <p class="is-size-7 has-text-grey" style="margin-top:-0.65rem; margin-bottom: 0.65rem;">
       Created by {{ task.creator_label|default:"Unknown" }}
       {% if task.origin_message_id %}

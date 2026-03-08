@@ -48,12 +48,20 @@
                   <p class="help is-size-7 has-text-grey">This is separate from command-scope policy checks such as Require Trusted Fingerprint.</p>
                 </div>
                 <input type="hidden" name="encrypt_contact_messages_with_omemo" value="0">
+                <input type="hidden" name="encrypt_component_messages_with_omemo" value="0">
+                <div class="field mt-3">
+                  <label class="checkbox">
+                    <input type="checkbox" name="encrypt_component_messages_with_omemo" value="1"{% if security_settings.encrypt_component_messages_with_omemo %} checked{% endif %}>
+                    Encrypt gateway component chat replies with OMEMO
+                  </label>
+                  <p class="help is-size-7 has-text-grey mt-1">Controls only gateway/component command replies (for example, <code>.tasks</code> or approvals) sent to your XMPP client.</p>
+                </div>
                 <div class="field mt-3">
                   <label class="checkbox">
                     <input type="checkbox" name="encrypt_contact_messages_with_omemo" value="1"{% if security_settings.encrypt_contact_messages_with_omemo %} checked{% endif %}>
                     Encrypt contact relay messages to your XMPP client with OMEMO
                   </label>
-                  <p class="help is-size-7 has-text-grey mt-1">When enabled, relay text from contacts is sent with OMEMO when available. If disabled, relay text is sent in plaintext.</p>
+                  <p class="help is-size-7 has-text-grey mt-1">Controls relayed contact chat text. Keep this off if you want normal contact chats while securing only component workflows.</p>
                 </div>
                 <button class="button is-link is-small" type="submit">Save</button>
               </form>
@@ -194,7 +202,7 @@
         <div class="box">
           <h2 class="title is-6">Global Scope Override</h2>
           <p class="is-size-7 has-text-grey mb-3">
-            This scope can force settings across all Command Security Scopes.
+            This scope can force settings across all Fine-Grained Security Scopes.
           </p>
           <div class="box" style="margin: 0; border: 1px solid rgba(60, 60, 60, 0.12);">
             <form method="post">
@@ -341,7 +349,7 @@
                           {% endfor %}
                         </select>
                       </div>
-                      <input class="input is-small" name="allowed_channel_pattern" value="{{ rule.pattern }}" placeholder="m@zm.is* or 1203*">
+                      <input class="input is-small" name="allowed_channel_pattern" value="{{ rule.pattern }}" placeholder="user@example.test* or 1203*">
                       <button class="button is-small is-light is-danger channel-rule-remove" type="button">Remove</button>
                     </div>
                   {% endfor %}
@@ -454,7 +462,7 @@
                                   {% endfor %}
                                 </select>
                               </div>
-                              <input class="input is-small scope-editable" data-lock-state="free" name="allowed_channel_pattern" value="{{ rule.pattern }}" placeholder="m@zm.is* or 1203*">
+                              <input class="input is-small scope-editable" data-lock-state="free" name="allowed_channel_pattern" value="{{ rule.pattern }}" placeholder="user@example.test* or 1203*">
                               <button class="button is-small is-light is-danger channel-rule-remove scope-editable" data-lock-state="free" type="button">Remove</button>
                             </div>
                           {% endfor %}
@@ -516,7 +524,7 @@
           {% endfor %}
         </select>
       </div>
-      <input class="input is-small scope-editable" data-lock-state="free" name="allowed_channel_pattern" value="" placeholder="m@zm.is* or 1203*">
+      <input class="input is-small scope-editable" data-lock-state="free" name="allowed_channel_pattern" value="" placeholder="user@example.test* or 1203*">
       <button class="button is-small is-light is-danger channel-rule-remove scope-editable" data-lock-state="free" type="button">Remove</button>
     </div>
   </template>

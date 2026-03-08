@@ -251,6 +251,28 @@ class TasksPagesManagementTests(TestCase):
         self.assertEqual(200, response.status_code)
         self.assertContains(response, "Scope Person")
 
+    def test_tasks_hub_can_create_manual_task_without_chat_source(self):
+        project = TaskProject.objects.create(user=self.user, name="Manual Project")
+        response = self.client.post(
+            reverse("tasks_hub"),
+            {
+                "action": "task_create",
+                "project_id": str(project.id),
+                "title": "Manual web task",
+                "due_date": "2026-03-10",
+                "assignee_identifier": "@operator",
+            },
+            follow=True,
+        )
+        self.assertEqual(200, response.status_code)
+        task = DerivedTask.objects.get(user=self.user, project=project, title="Manual web task")
+        self.assertEqual("web", task.source_service)
+        self.assertEqual("@operator", task.assignee_identifier)
+        self.assertEqual("2026-03-10", task.due_date.isoformat())
+        event = task.events.order_by("-created_at").first()
+        self.assertEqual("created", event.event_type)
+        self.assertEqual("web_ui", str((event.payload or {}).get("via") or ""))
+
     def test_project_page_creator_column_links_to_compose(self):
         project = TaskProject.objects.create(user=self.user, name="Creator Link Test")
         session = ChatSession.objects.create(user=self.user, identifier=self.pid_signal)
