@@ -1,0 +1,469 @@
+{
+  "entries": [
+    {
+      "id": "bulma_css",
+      "kind": "npm_file",
+      "package": "bulma",
+      "version": "1.0.4",
+      "license": "MIT",
+      "homepage": "https://bulma.io",
+      "official_url": "https://bulma.io",
+      "purpose": "Bulma core stylesheet",
+      "notes": "",
+      "resolved": "https://registry.npmjs.org/bulma/-/bulma-1.0.4.tgz",
+      "dist_integrity": "sha512-Ffb6YGXDiZYX3cqvSbHWqQ8+LkX6tVoTcZuVB3lm93sbAVXlO0D6QlOTMnV6g18gILpAXqkG2z9hf9z4hCjz2g==",
+      "source_path": "css/bulma.min.css",
+      "targets": [
+        {
+          "path": "core/static/css/bulma.min.css",
+          "sha256": "67fa26df1ca9e95d8f2adc7c04fa1b15fa3d24257470ebc10cc68b9aab914bee",
+          "sri_sha512": "sha512-yh2RE0wZCVZeysGiqTwDTO/dKelCbS9bP2L94UvOFtl/FKXcNAje3Y2oBg/ZMZ3LS1sicYk4dYVGtDex75fvvA=="
+        }
+      ]
+    },
+    {
+      "id": "bulma_tooltip_css",
+      "kind": "npm_file",
+      "package": "bulma-tooltip",
+      "version": "3.0.2",
+      "license": "MIT",
+      "homepage": "https://github.com/Wikiki/bulma-tooltip#readme",
+      "official_url": "https://wikiki.github.io/elements/tooltip",
+      "purpose": "Official Bulma tooltip extension from Bulma's extensions page",
+      "notes": "",
+      "resolved": "https://registry.npmjs.org/bulma-tooltip/-/bulma-tooltip-3.0.2.tgz",
+      "dist_integrity": "sha512-CsT3APjhlZScskFg38n8HYL8oYNUHQtcu4sz6ERarxkUpBRbk9v0h/5KAvXeKapVSn2dp9l7bOGit5SECP8EWQ==",
+      "source_path": "dist/css/bulma-tooltip.min.css",
+      "targets": [
+        {
+          "path": "core/static/css/bulma-tooltip.min.css",
+          "sha256": "5c79d12a40b3532aaec159faa0b85fd3d500e192467761b71e0bda0fd04f3076",
+          "sri_sha512": "sha512-SNDNIUvSYhnqDV9FFXaH/e0xZ6NzkG4Qm5dafLLf0PCMkzICKaOmMTgI3y2t2jZK+hAtP6A7UBcFqjWMhsujIg=="
+        }
+      ]
+    },
+    {
+      "id": "bulma_slider_css",
+      "kind": "npm_file",
+      "package": "bulma-slider",
+      "version": "2.0.5",
+      "license": "MIT",
+      "homepage": "https://github.com/Wikiki/bulma-slider#readme",
+      "official_url": "https://wikiki.github.io/form/slider",
+      "purpose": "Official Bulma slider extension from Bulma's extensions page",
+      "notes": "",
+      "resolved": "https://registry.npmjs.org/bulma-slider/-/bulma-slider-2.0.5.tgz",
+      "dist_integrity": "sha512-6woD/1E7q1o5bfEaQjNqpWZaCItC1oHe9bN15WYB2ELqz2gDaJYZkf+rlozGpAYOXQGDQGCCv3y+QuKjx6sQuw==",
+      "source_path": "dist/css/bulma-slider.min.css",
+      "targets": [
+        {
+          "path": "core/static/css/bulma-slider.min.css",
+          "sha256": "f9d952627d388b8ba267e1388d6923274cf9e62e758d459c5a045f3933e9dc8a",
+          "sri_sha512": "sha512-9o5SkCRCA9thttRH3Gb5QXLxKdRiuRLdO6ToEPwRHGLXjrhTZwFj0rEHjrCcJvDN9/aNaWMpGOIEA2vZsHmEqw=="
+        }
+      ]
+    },
+    {
+      "id": "bulma_slider_js",
+      "kind": "npm_file",
+      "package": "bulma-slider",
+      "version": "2.0.5",
+      "license": "MIT",
+      "homepage": "https://github.com/Wikiki/bulma-slider#readme",
+      "official_url": "https://wikiki.github.io/form/slider",
+      "purpose": "Official Bulma slider extension runtime",
+      "notes": "",
+      "resolved": "https://registry.npmjs.org/bulma-slider/-/bulma-slider-2.0.5.tgz",
+      "dist_integrity": "sha512-6woD/1E7q1o5bfEaQjNqpWZaCItC1oHe9bN15WYB2ELqz2gDaJYZkf+rlozGpAYOXQGDQGCCv3y+QuKjx6sQuw==",
+      "source_path": "dist/js/bulma-slider.min.js",
+      "targets": [
+        {
+          "path": "core/static/js/bulma-slider.min.js",
+          "sha256": "db68ebe154a25597913c5635f31500fe7a32e5a205fb9a98c9642d0c2de47d9e",
+          "sri_sha512": "sha512-WLKXHCsMXTSIPsmQShJRE6K4IzwvNkhwxr/Oo8N3z+kzjhGleHibspmWLTawNMdl2z9E23XK20+yvUTDZ+zeNQ=="
+        }
+      ]
+    },
+    {
+      "id": "bulma_calendar_css",
+      "kind": "npm_file",
+      "package": "bulma-calendar",
+      "version": "7.1.1",
+      "license": "MIT",
+      "homepage": "https://doc.mh-s.de/bulma-calendar",
+      "official_url": "https://wikiki.github.io/components/calendar",
+      "purpose": "Official Bulma calendar extension from Bulma's extensions page",
+      "notes": "",
+      "resolved": "https://registry.npmjs.org/bulma-calendar/-/bulma-calendar-7.1.1.tgz",
+      "dist_integrity": "sha512-E08i25KOfqMKBndgDF3y3eoQ0dUzVkgV9R53EDRM65GQUQKLzt8gcXVJYs3mYnpq6L3DiLuUt47Fl09tSv9OpA==",
+      "source_path": "src/demo/assets/css/bulma-calendar.min.css",
+      "targets": [
+        {
+          "path": "core/static/css/bulma-calendar.min.css",
+          "sha256": "d18b488ca52584bcd6ea3fb84bf06380e47a3cd18660a235617da017d13ab269",
+          "sri_sha512": "sha512-IOnJQkgQpezPDPTJcRiWD7YVI3sF2RYzYDl4isbDT2geSaEHRQ615UN/8GhJbSkvqkKRZu8SBCQ7XwKMqsqLFQ=="
+        }
+      ]
+    },
+    {
+      "id": "bulma_calendar_js",
+      "kind": "npm_file",
+      "package": "bulma-calendar",
+      "version": "7.1.1",
+      "license": "MIT",
+      "homepage": "https://doc.mh-s.de/bulma-calendar",
+      "official_url": "https://wikiki.github.io/components/calendar",
+      "purpose": "Official Bulma calendar extension runtime",
+      "notes": "",
+      "resolved": "https://registry.npmjs.org/bulma-calendar/-/bulma-calendar-7.1.1.tgz",
+      "dist_integrity": "sha512-E08i25KOfqMKBndgDF3y3eoQ0dUzVkgV9R53EDRM65GQUQKLzt8gcXVJYs3mYnpq6L3DiLuUt47Fl09tSv9OpA==",
+      "source_path": "src/demo/assets/js/bulma-calendar.min.js",
+      "targets": [
+        {
+          "path": "core/static/js/bulma-calendar.min.js",
+          "sha256": "58160c87c4d17f9d98ec366fe019492acde50efbc0297af7045547952b306680",
+          "sri_sha512": "sha512-kkEtEtypXzruevjkoxhyEkqkZBtlhK7s8zt7IV2yPabgBwy5xbKL9uWeCS37ldS9AaNTSnveWTu4ivUvGMJUWA=="
+        }
+      ]
+    },
+    {
+      "id": "bulma_tagsinput_css",
+      "kind": "npm_file",
+      "package": "bulma-tagsinput",
+      "version": "2.0.0",
+      "license": "MIT",
+      "homepage": "https://github.com/Wikiki/bulma-tagsinput#readme",
+      "official_url": "https://wikiki.github.io/form/tagsinput",
+      "purpose": "Official Bulma tagsinput extension from Bulma's extensions page",
+      "notes": "",
+      "resolved": "https://registry.npmjs.org/bulma-tagsinput/-/bulma-tagsinput-2.0.0.tgz",
+      "dist_integrity": "sha512-BFvd0oaxgeWHOEh3d4cgETy5vpSSjRRBA9w+8TWEuhjFQg38Rb+3vjDCavL+udpdjf+dRV0SK5T4kYCXTOrz5A==",
+      "source_path": "dist/css/bulma-tagsinput.min.css",
+      "targets": [
+        {
+          "path": "core/static/css/bulma-tagsinput.min.css",
+          "sha256": "8d1de24619c05ddf9045638b52059ab492d4887ce74119eed545d66af859da89",
+          "sri_sha512": "sha512-NWTkcDRubZ3pyXbZZLQBILuVsRFs8c6QGgnfe4dm5/d6yp50U+xdoCDLIcSo51fFy/GXH0O2Oed1Z1sF1faxDA=="
+        }
+      ]
+    },
+    {
+      "id": "bulma_tagsinput_js",
+      "kind": "npm_file",
+      "package": "bulma-tagsinput",
+      "version": "2.0.0",
+      "license": "MIT",
+      "homepage": "https://github.com/Wikiki/bulma-tagsinput#readme",
+      "official_url": "https://wikiki.github.io/form/tagsinput",
+      "purpose": "Official Bulma tagsinput extension runtime",
+      "notes": "",
+      "resolved": "https://registry.npmjs.org/bulma-tagsinput/-/bulma-tagsinput-2.0.0.tgz",
+      "dist_integrity": "sha512-BFvd0oaxgeWHOEh3d4cgETy5vpSSjRRBA9w+8TWEuhjFQg38Rb+3vjDCavL+udpdjf+dRV0SK5T4kYCXTOrz5A==",
+      "source_path": "dist/js/bulma-tagsinput.min.js",
+      "targets": [
+        {
+          "path": "core/static/js/bulma-tagsinput.min.js",
+          "sha256": "b355aa94ec519e374d7edf569e3dbde8bbe30ff3a193cb96f2930ee7815939d6",
+          "sri_sha512": "sha512-Je6J++MjmmpxF30JCmRwM2KiK3uWQBQtqiNCjwzEMJKExLaa0BqerlYNa/fJAl5Rra4hMgRZF2fzg+V2vjE4Kw=="
+        }
+      ]
+    },
+    {
+      "id": "bulma_switch_css",
+      "kind": "npm_file",
+      "package": "bulma-switch",
+      "version": "2.0.4",
+      "license": "MIT",
+      "homepage": "https://github.com/Wikiki/bulma-switch#readme",
+      "official_url": "https://wikiki.github.io/form/switch",
+      "purpose": "Official Bulma switch extension from Bulma's extensions page",
+      "notes": "",
+      "resolved": "https://registry.npmjs.org/bulma-switch/-/bulma-switch-2.0.4.tgz",
+      "dist_integrity": "sha512-kMu4H0Pr0VjvfsnT6viRDCgptUq0Rvy7y7PX6q+IHg1xUynsjszPjhAdal5ysAlCG5HNO+5YXxeiu92qYGQolw==",
+      "source_path": "dist/css/bulma-switch.min.css",
+      "targets": [
+        {
+          "path": "core/static/css/bulma-switch.min.css",
+          "sha256": "f0460ddebdd95425a50590908503a170f5ff08b28bd53573c71791fc7cd1e6f5",
+          "sri_sha512": "sha512-zjrHYubQoNgDVqVKTyGjKcvIeQlduZTvXCvcBwQ0iqJYKLKiz9cuFAN7e98zfKqCTpI/EgFRBRcTwJw20yAFuw=="
+        }
+      ]
+    },
+    {
+      "id": "gridstack_css",
+      "kind": "npm_file",
+      "package": "gridstack",
+      "version": "12.4.2",
+      "license": "MIT",
+      "homepage": "http://gridstackjs.com/",
+      "official_url": "https://gridstackjs.com/",
+      "purpose": "GridStack stylesheet",
+      "notes": "",
+      "resolved": "https://registry.npmjs.org/gridstack/-/gridstack-12.4.2.tgz",
+      "dist_integrity": "sha512-aXbJrQpi3LwpYXYOr4UriPM5uc/dPcjK01SdOE5PDpx2vi8tnLhU7yBg/1i4T59UhNkG/RBfabdFUObuN+gMnw==",
+      "source_path": "dist/gridstack.min.css",
+      "targets": [
+        {
+          "path": "core/static/css/gridstack.min.css",
+          "sha256": "55e9d4ea6d8c6f8f1ea8a449b8af18d8571487c0afc6b433cccf877047cb8457",
+          "sri_sha512": "sha512-ttQfsDTO64bamkJHeLDf0kzMP1NKfkootudPWS2V8Pwy+9z1wexSYjIT6/HXGg/bmtD+DRwsUnQoYEB0yePjbw=="
+        }
+      ]
+    },
+    {
+      "id": "gridstack_js",
+      "kind": "npm_file",
+      "package": "gridstack",
+      "version": "12.4.2",
+      "license": "MIT",
+      "homepage": "http://gridstackjs.com/",
+      "official_url": "https://gridstackjs.com/",
+      "purpose": "GridStack bundle used by the dashboard",
+      "notes": "",
+      "resolved": "https://registry.npmjs.org/gridstack/-/gridstack-12.4.2.tgz",
+      "dist_integrity": "sha512-aXbJrQpi3LwpYXYOr4UriPM5uc/dPcjK01SdOE5PDpx2vi8tnLhU7yBg/1i4T59UhNkG/RBfabdFUObuN+gMnw==",
+      "source_path": "dist/gridstack-all.js",
+      "targets": [
+        {
+          "path": "core/static/js/gridstack-all.js",
+          "sha256": "e055ca4eb8bdc65f14f38c966ec31960c4c8dc6dc42e91f421bd629808185518",
+          "sri_sha512": "sha512-djBPxwvBhDep1SvOhliatweHMORhVO3HabrfBjaW6nYsa7UcJYHty31x42m4HBSJXcJSQdoEgRPLVYGGIuIaDQ=="
+        }
+      ]
+    },
+    {
+      "id": "jquery_js",
+      "kind": "npm_file",
+      "package": "jquery",
+      "version": "3.7.1",
+      "license": "MIT",
+      "homepage": "https://jquery.com",
+      "official_url": "https://jquery.com",
+      "purpose": "Latest jQuery 3.x release for compatibility with legacy plugins",
+      "notes": "The latest npm release is jQuery 4.x, but this project still vendors 3.7.1 to avoid breaking older plugins.",
+      "resolved": "https://registry.npmjs.org/jquery/-/jquery-3.7.1.tgz",
+      "dist_integrity": "sha512-m4avr8yL8kmFN8psrbFFFmB/If14iN5o9nw/NgnnM+kybDJpRsAynV2BsfpTYrTRysYUdADVD7CkUUizgkpLfg==",
+      "source_path": "dist/jquery.min.js",
+      "targets": [
+        {
+          "path": "core/static/js/jquery.min.js",
+          "sha256": "fc9a93dd241f6b045cbff0481cf4e1901becd0e12fb45166a8f17f95823f0b1a",
+          "sri_sha512": "sha512-v2CJ7UaYy4JwqLDIrZUI/4hqeoQieOmAZNXBeQyjo21dadnwR+8ZaIJVT8EE2iyI61OV8e6M8PP2/4hpQINQ/g=="
+        }
+      ]
+    },
+    {
+      "id": "htmx_js",
+      "kind": "npm_file",
+      "package": "htmx.org",
+      "version": "2.0.8",
+      "license": "0BSD",
+      "homepage": "https://htmx.org/",
+      "official_url": "https://htmx.org/",
+      "purpose": "htmx runtime",
+      "notes": "",
+      "resolved": "https://registry.npmjs.org/htmx.org/-/htmx.org-2.0.8.tgz",
+      "dist_integrity": "sha512-fm297iru0iWsNJlBrjvtN7V9zjaxd+69Oqjh4F/Vq9Wwi2kFisLcrLCiv5oBX0KLfOX/zG8AUo9ROMU5XUB44Q==",
+      "source_path": "dist/htmx.min.js",
+      "targets": [
+        {
+          "path": "core/static/js/htmx.min.js",
+          "sha256": "22283ef68cb7545914f0a88a1bdedc7256a703d1d580c1d255217d0a50d31313",
+          "sri_sha512": "sha512-CGXFnDNv5q48ciFeIyWFcfZhqYW0sSBiPO+HZDO3XLM+p8xjhezz5CCxtkXVDKfCbvF+iUhel7xoeSp19o7x7g=="
+        }
+      ]
+    },
+    {
+      "id": "hyperscript_js",
+      "kind": "npm_file",
+      "package": "hyperscript.org",
+      "version": "0.9.14",
+      "license": "BSD 2-Clause",
+      "homepage": "https://hyperscript.org/",
+      "official_url": "https://hyperscript.org/",
+      "purpose": "_hyperscript runtime",
+      "notes": "",
+      "resolved": "https://registry.npmjs.org/hyperscript.org/-/hyperscript.org-0.9.14.tgz",
+      "dist_integrity": "sha512-ugmojsQQUMmXcnwaXYiYf8L3GbeANy/m59EmE/0Z6C5eQ52fOuSrvFkuEIejG9BdpbYB4iTtoYGqV99eYqDVMA==",
+      "source_path": "dist/_hyperscript.min.js",
+      "targets": [
+        {
+          "path": "core/static/js/hyperscript.min.js",
+          "sha256": "3e834a3ffc0334fee54ecff4e37a6ae951cd83e6daa96651ca7cfd8f751ad4d2",
+          "sri_sha512": "sha512-l43sZzpnAddmYhJyfPrgv46XhJvA95gsA28/+eW4XZLSekQ8wlP68i9f22KGkRjY0HNiZrLc5MXGo4z/tM2QNA=="
+        }
+      ]
+    },
+    {
+      "id": "magnet_js",
+      "kind": "npm_file",
+      "package": "@lf2com/magnet.js",
+      "version": "2.0.1",
+      "license": "MIT",
+      "homepage": "https://github.com/lf2com/magnet.js",
+      "official_url": "https://github.com/lf2com/magnet.js",
+      "purpose": "Magnet.js drag attraction component",
+      "notes": "",
+      "resolved": "https://registry.npmjs.org/@lf2com/magnet.js/-/magnet.js-2.0.1.tgz",
+      "dist_integrity": "sha512-MDgv1s0aNOuftuhY9c9Ve6Yadkmn7G+Ww91cVciyHHMhPPdxTxX3XUSJXFYD3VraGFzcnI4uilik9/I76AsJEg==",
+      "source_path": "dist/magnet.min.js",
+      "targets": [
+        {
+          "path": "core/static/js/magnet.min.js",
+          "sha256": "05ff8858b5fb7b3ad2a618212571162e2108f580b08527716f4e63c648dcccb1",
+          "sri_sha512": "sha512-aoQ3V4iCM8zTcdMDSUTRG1K9wqZzmDSisuaCLQexk9DdFy92oWvTUoAfCVLnGzzJClst8PmtasZg219REwyNkw=="
+        }
+      ]
+    },
+    {
+      "id": "fontawesome_bundle",
+      "kind": "url_bundle",
+      "version": "6.1.1",
+      "license": "Font Awesome Pro commercial terms via site-assets.fontawesome.com",
+      "homepage": "https://fontawesome.com",
+      "official_url": "https://fontawesome.com",
+      "purpose": "Existing Font Awesome asset family, self-hosted locally to preserve the currently used icon set",
+      "notes": "",
+      "entry_url": "https://site-assets.fontawesome.com/releases/v6.1.1/css/all.css",
+      "downloaded_files": [
+        {
+          "relative_path": "css/all.css",
+          "download_url": "https://site-assets.fontawesome.com/releases/v6.1.1/css/all.css"
+        },
+        {
+          "relative_path": "css/../webfonts/fa-brands-400.woff2",
+          "download_url": "https://site-assets.fontawesome.com/releases/v6.1.1/css/webfonts/fa-brands-400.woff2"
+        },
+        {
+          "relative_path": "css/../webfonts/fa-brands-400.ttf",
+          "download_url": "https://site-assets.fontawesome.com/releases/v6.1.1/css/webfonts/fa-brands-400.ttf"
+        },
+        {
+          "relative_path": "css/../webfonts/fa-duotone-900.woff2",
+          "download_url": "https://site-assets.fontawesome.com/releases/v6.1.1/css/webfonts/fa-duotone-900.woff2"
+        },
+        {
+          "relative_path": "css/../webfonts/fa-duotone-900.ttf",
+          "download_url": "https://site-assets.fontawesome.com/releases/v6.1.1/css/webfonts/fa-duotone-900.ttf"
+        },
+        {
+          "relative_path": "css/../webfonts/fa-light-300.woff2",
+          "download_url": "https://site-assets.fontawesome.com/releases/v6.1.1/css/webfonts/fa-light-300.woff2"
+        },
+        {
+          "relative_path": "css/../webfonts/fa-light-300.ttf",
+          "download_url": "https://site-assets.fontawesome.com/releases/v6.1.1/css/webfonts/fa-light-300.ttf"
+        },
+        {
+          "relative_path": "css/../webfonts/fa-regular-400.woff2",
+          "download_url": "https://site-assets.fontawesome.com/releases/v6.1.1/css/webfonts/fa-regular-400.woff2"
+        },
+        {
+          "relative_path": "css/../webfonts/fa-regular-400.ttf",
+          "download_url": "https://site-assets.fontawesome.com/releases/v6.1.1/css/webfonts/fa-regular-400.ttf"
+        },
+        {
+          "relative_path": "css/../webfonts/fa-solid-900.woff2",
+          "download_url": "https://site-assets.fontawesome.com/releases/v6.1.1/css/webfonts/fa-solid-900.woff2"
+        },
+        {
+          "relative_path": "css/../webfonts/fa-solid-900.ttf",
+          "download_url": "https://site-assets.fontawesome.com/releases/v6.1.1/css/webfonts/fa-solid-900.ttf"
+        },
+        {
+          "relative_path": "css/../webfonts/fa-thin-100.woff2",
+          "download_url": "https://site-assets.fontawesome.com/releases/v6.1.1/css/webfonts/fa-thin-100.woff2"
+        },
+        {
+          "relative_path": "css/../webfonts/fa-thin-100.ttf",
+          "download_url": "https://site-assets.fontawesome.com/releases/v6.1.1/css/webfonts/fa-thin-100.ttf"
+        },
+        {
+          "relative_path": "css/../webfonts/fa-v4compatibility.woff2",
+          "download_url": "https://site-assets.fontawesome.com/releases/v6.1.1/css/webfonts/fa-v4compatibility.woff2"
+        },
+        {
+          "relative_path": "css/../webfonts/fa-v4compatibility.ttf",
+          "download_url": "https://site-assets.fontawesome.com/releases/v6.1.1/css/webfonts/fa-v4compatibility.ttf"
+        }
+      ],
+      "targets": [
+        {
+          "path": "core/static/vendor/fontawesome/css/all.css",
+          "sha256": "a35f901d01118e5649091bd03ac5784a7db52e111fb3806524c412f3d1dcfc5d",
+          "sri_sha512": "sha512-UKBBxJ5N3/MYiSsYTlEsARsp4vELKVRIklED4Mb6wpuVFOgy5Blt+sXUdz1TDReqWsm64xxBA2QoBJRCxI0x5Q=="
+        },
+        {
+          "path": "core/static/vendor/fontawesome/css/../webfonts/fa-brands-400.woff2",
+          "sha256": "3701cbff3acccd80b1f2eede4311050514f7a64c2039eb77a77368fcd6e3de28",
+          "sri_sha512": "sha512-50+1yWldN03if6k/4jyncfSZyT44ev20Q7jmIGEiKG7v2qeB1nBOcVF9HD0mjSvAxmpS3+RDzoPfqbB4GfCkJg=="
+        },
+        {
+          "path": "core/static/vendor/fontawesome/css/../webfonts/fa-brands-400.ttf",
+          "sha256": "06f6dc20f535066f0e069105329ad69d526d7a16215e7ff8af3dbc2cd0894186",
+          "sri_sha512": "sha512-klNly6qz+BwYPusuoZ0BIE01WW0CbrJszi5GrgZ6yFXQCrxAQRus6vMMATIxwPNYOYXu+UOd2KbRAsenhIkAGQ=="
+        },
+        {
+          "path": "core/static/vendor/fontawesome/css/../webfonts/fa-duotone-900.woff2",
+          "sha256": "6f28dce91f45bc4687582137bb5d82d9771efc774e3b2b83c30018469d191ad8",
+          "sri_sha512": "sha512-Sz0g1G5m7symrIy2LfJOdASOrJQUo+IDIMpLKhFKm4RM7MLjV6wqlVGtDf2lEqE/tSzU5LQTtsc3djfZwDXCFQ=="
+        },
+        {
+          "path": "core/static/vendor/fontawesome/css/../webfonts/fa-duotone-900.ttf",
+          "sha256": "6687687c70d502ff006750978f55d6d5108c364eec78db9b845adcfc838b78a4",
+          "sri_sha512": "sha512-1301N0n8/h7Kjp6E7LbEe7LWCyDPkfvYn9COlQ6ISbQTP/uPThs8NLhSr+nQskAPzjDoMqfojg0EyNfsD84s/w=="
+        },
+        {
+          "path": "core/static/vendor/fontawesome/css/../webfonts/fa-light-300.woff2",
+          "sha256": "515954fe1dc163277d36b51f79fe56265f6b6cf79f99e307bbf6e52b477b9c87",
+          "sri_sha512": "sha512-xdrnQ7rYHIz80KJgGizTu80jCcWF4tGt/inACAoWT3dl3BleiIjq/g90RA42wJNcLpz3n8JAM1Z0ayUGROP5RQ=="
+        },
+        {
+          "path": "core/static/vendor/fontawesome/css/../webfonts/fa-light-300.ttf",
+          "sha256": "7c41f14e1e8bbe7780049512c631b5301936a985dc6bbadd74a0cbc05549769c",
+          "sri_sha512": "sha512-i3tSu80Wfsx/12vQQziHhYQLjBNYLGQZfeXfyurZhCBibO+lq6kX1zARiktltXxBszu513BIKbnfzLTRYamoMQ=="
+        },
+        {
+          "path": "core/static/vendor/fontawesome/css/../webfonts/fa-regular-400.woff2",
+          "sha256": "121b176974226dbc9b1ab227becb657d40b88d2bb7010a746c2360c31d7c373e",
+          "sri_sha512": "sha512-qioT43fXB5q4Bbpn8sPQE9OIZLjKD0c0lVmpm6KmT8k34LM6gkRcOOMi1BOl2lohFG/7p9tzKfTP5G563BQq1g=="
+        },
+        {
+          "path": "core/static/vendor/fontawesome/css/../webfonts/fa-regular-400.ttf",
+          "sha256": "daa07950214eae5603ebb5a582a694da7b31a4c93f3bf38e9f616122860d83a5",
+          "sri_sha512": "sha512-1Ttr+eWt+Z7Na3gRZklbYEnBYGbQUATusZ4oeYLamI4iIjN8ILNV/upwk/h8qIJ2lf/Mukkj5zBVhUdXWJWLwQ=="
+        },
+        {
+          "path": "core/static/vendor/fontawesome/css/../webfonts/fa-solid-900.woff2",
+          "sha256": "f350c708b5e7748a452b4b98600fa49127166d995686e260ccafb58d51a4ea62",
+          "sri_sha512": "sha512-Ph1xTLhfMycYSW+wUN8oL3Ggl56nGIS95EHiKWggcL/GbMNjPdib1Hreb1D4COlMxdiGCkk43nspQnpDuTjgQg=="
+        },
+        {
+          "path": "core/static/vendor/fontawesome/css/../webfonts/fa-solid-900.ttf",
+          "sha256": "bbab2beb558f176d68d3e6002e4ea608633f7e6347dc6245dc67f8ad1c9ca18a",
+          "sri_sha512": "sha512-c/IBq1JAYcB6z9QnrVqSJREvhrp3NudGg8phmemZ1P41RTIc/z2txqbzP/dWVZYzZl9mPxDnDNLGTFWIQsAfPQ=="
+        },
+        {
+          "path": "core/static/vendor/fontawesome/css/../webfonts/fa-thin-100.woff2",
+          "sha256": "92fb7777eb1a6a9c8e94048403db3e197e5e541bfd8142255e74ac69141081b2",
+          "sri_sha512": "sha512-U61hRcHKBdwKMsPzon6yDsO7ReY5gCHX3uztO+D48ynrqy4ZESWdoBtKohmJuXxry3epUhLQLsMd62nb6zmzhA=="
+        },
+        {
+          "path": "core/static/vendor/fontawesome/css/../webfonts/fa-thin-100.ttf",
+          "sha256": "b8ef1ff99503a5611531d09bf5815261c1fb2f8291ae562711a7d7b651f92b9f",
+          "sri_sha512": "sha512-kFuJup+kEGELeelH6CXGKPaQ+cJfpLbOtbFFae6CwZfAidwsoM74wYu1Kzwb+pgeK9ODZc7SQMXpFWj5Mn7KtQ=="
+        },
+        {
+          "path": "core/static/vendor/fontawesome/css/../webfonts/fa-v4compatibility.woff2",
+          "sha256": "4468a4ec439fecc93d86936bc3b5b5db7d0b98ce173faefd18938b2cef79245b",
+          "sri_sha512": "sha512-DzAaC0v4WatRDbN7LVoGXD5pmuOmveGoBimQLfnQFz74+L+hhZVatKhENPHAVkeNtRTBQ63B8w0fOlrQ3bERuw=="
+        },
+        {
+          "path": "core/static/vendor/fontawesome/css/../webfonts/fa-v4compatibility.ttf",
+          "sha256": "0f40286f817bb931f65fc1a5963f1450af855547fa9d2c02a009ad389fcc7d95",
+          "sri_sha512": "sha512-emfG/sIso1lhi9tNNmqIGP2xNU8SP47qPspS7g8V7ltbotbznl/wy00DxyjrtfxhYw3OfYYlxtyiGyoyRAFXTg=="
+        }
+      ]
+    }
+  ]
+}
