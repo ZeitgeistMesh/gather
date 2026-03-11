@@ -47,6 +47,15 @@ class SettingsIntegrityTests(TestCase):
         self.assertIsNotNone(settings_nav)
         self.assertEqual("Modules", settings_nav["title"])
 
+    def test_behavioral_settings_receives_modules_settings_nav(self):
+        response = self.client.get(reverse("behavioral_signals_settings"))
+        self.assertEqual(200, response.status_code)
+        settings_nav = response.context.get("settings_nav")
+        self.assertIsNotNone(settings_nav)
+        self.assertEqual("Modules", settings_nav["title"])
+        labels = [str(item["label"]) for item in settings_nav["tabs"]]
+        self.assertIn("Behavioral Signals", labels)
+
     def test_tasks_settings_cross_links_commands_and_permissions(self):
         TaskProject.objects.create(user=self.user, name="Integrity Project")
         response = self.client.get(reverse("tasks_settings"))

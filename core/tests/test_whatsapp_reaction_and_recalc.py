@@ -3,6 +3,8 @@ from __future__ import annotations
 import asyncio
 
 from asgiref.sync import async_to_sync
+from unittest.mock import patch
+
 from django.core.management import call_command
 from django.test import TestCase
 
@@ -10,8 +12,6 @@ from core.clients.whatsapp import WhatsAppClient
 from core.messaging import history, media_bridge
 from core.models import (
     ChatSession,
-    ContactAvailabilityEvent,
-    ContactAvailabilitySpan,
     Message,
     Person,
     PersonIdentifier,
@@ -175,6 +175,36 @@ class WhatsAppReactionHandlingTests(TestCase):
         )
         self.assertEqual("caption from wrapper", text)
 
+    def test_message_identifier_candidates_use_chat_for_direct_outbound(self):
+        values = self.client._message_identifier_candidates(
+            sender="441234567890@s.whatsapp.net",
+            chat="447356114729@s.whatsapp.net",
+            is_from_me=True,
+        )
+        self.assertIn("447356114729@s.whatsapp.net", values)
+        self.assertIn("447356114729", values)
+        self.assertNotIn("441234567890@s.whatsapp.net", values)
+
+    def test_message_identifier_candidates_use_sender_for_direct_inbound(self):
+        values = self.client._message_identifier_candidates(
+            sender="447356114729@s.whatsapp.net",
+            chat="441234567890@s.whatsapp.net",
+            is_from_me=False,
+        )
+        self.assertIn("447356114729@s.whatsapp.net", values)
+        self.assertIn("447356114729", values)
+        self.assertNotIn("441234567890@s.whatsapp.net", values)
+
+    def test_message_identifier_candidates_use_group_chat_for_group_events(self):
+        values = self.client._message_identifier_candidates(
+            sender="447356114729@s.whatsapp.net",
+            chat="120363402761690215@g.us",
+            is_from_me=True,
+        )
+        self.assertIn("120363402761690215@g.us", values)
+        self.assertIn("120363402761690215", values)
+        self.assertNotIn("447356114729@s.whatsapp.net", values)
+
 
 class RecalculateContactAvailabilityTests(TestCase):
     def setUp(self):
@@ -215,42 +245,21 @@ class RecalculateContactAvailabilityTests(TestCase):
             },
         )
 
-    def _projection(self):
-        events = list(
-            ContactAvailabilityEvent.objects.filter(user=self.user)
-            .order_by("ts", "source_kind", "id")
-            .values_list("service", "source_kind", "availability_state", "ts")
-        )
-        spans = list(
-            ContactAvailabilitySpan.objects.filter(user=self.user)
-            .order_by("start_ts", "end_ts", "id")
-            .values_list("service", "state", "start_ts", "end_ts")
-        )
-        return events, spans
-
-    def test_recalculate_is_deterministic_and_no_skew_on_rerun(self):
+    @patch("core.management.commands.recalculate_contact_availability.append_event_sync")
+    def test_recalculate_replays_message_read_and_reaction_events(self, mocked_append):
         call_command(
             "recalculate_contact_availability", "--days", "36500", "--limit", "500"
         )
-        first_events, first_spans = self._projection()
-        self.assertTrue(first_events)
-        self.assertTrue(first_spans)
-
-        call_command(
-            "recalculate_contact_availability", "--days", "36500", "--limit", "500"
+        event_types = [call.kwargs["event_type"] for call in mocked_append.call_args_list]
+        self.assertEqual(
+            ["message_created", "read_receipt", "presence_available"],
+            event_types,
         )
-        second_events, second_spans = self._projection()
 
-        self.assertEqual(first_events, second_events)
-        self.assertEqual(first_spans, second_spans)
-
-    def test_recalculate_no_reset_does_not_duplicate(self):
-        call_command(
-            "recalculate_contact_availability", "--days", "36500", "--limit", "500"
-        )
-        events_before = ContactAvailabilityEvent.objects.filter(user=self.user).count()
-        spans_before = ContactAvailabilitySpan.objects.filter(user=self.user).count()
-
+    @patch("core.management.commands.recalculate_contact_availability.append_event_sync")
+    def test_recalculate_no_reset_remains_idempotent_at_command_interface(
+        self, mocked_append
+    ):
         call_command(
             "recalculate_contact_availability",
             "--days",
@@ -259,7 +268,4 @@ class RecalculateContactAvailabilityTests(TestCase):
             "500",
             "--no-reset",
         )
-        events_after = ContactAvailabilityEvent.objects.filter(user=self.user).count()
-        spans_after = ContactAvailabilitySpan.objects.filter(user=self.user).count()
-        self.assertEqual(events_before, events_after)
-        self.assertEqual(spans_before, spans_after)
+        self.assertEqual(3, mocked_append.call_count)

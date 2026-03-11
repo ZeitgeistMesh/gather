@@ -1,4 +1,5 @@
 from io import StringIO
+from unittest.mock import patch
 
 from django.core.management import call_command
 from django.core.management.base import CommandError
@@ -89,3 +90,29 @@ class EventLedgerSmokeCommandTests(TestCase):
                 fail_if_empty=True,
                 stdout=StringIO(),
             )
+
+    @patch("core.management.commands.event_ledger_smoke.get_recent_event_rows")
+    def test_smoke_command_falls_back_to_manticore_rows(self, mocked_rows):
+        mocked_rows.return_value = [
+            {
+                "id": "",
+                "user_id": int(self.user.id),
+                "session_id": str(self.session.id),
+                "ts": 1770000000002,
+                "event_type": "message_created",
+                "kind": "message_sent",
+                "direction": "in",
+                "origin_transport": "signal",
+                "trace_id": "",
+            }
+        ]
+        out = StringIO()
+        call_command(
+            "event_ledger_smoke",
+            user_id=str(self.user.id),
+            minutes=999999,
+            stdout=out,
+        )
+        rendered = out.getvalue()
+        self.assertIn("source=manticore", rendered)
+        self.assertIn("event_type_counts=", rendered)

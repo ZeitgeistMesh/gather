@@ -445,8 +445,13 @@ urlpatterns = [
         name="codex_approval",
     ),
     path(
-        "settings/availability/",
+        "settings/behavioral/",
         availability.AvailabilitySettingsPage.as_view(),
+        name="behavioral_signals_settings",
+    ),
+    path(
+        "settings/availability/",
+        RedirectView.as_view(pattern_name="behavioral_signals_settings", permanent=False),
         name="availability_settings",
     ),
     # AIs

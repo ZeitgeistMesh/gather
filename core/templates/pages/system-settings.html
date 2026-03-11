@@ -24,6 +24,8 @@
               <span class="tag is-light">Messages: {{ counts.messages }}</span>
               <span class="tag is-light">Queued: {{ counts.queued_messages }}</span>
               <span class="tag is-light">Events: {{ counts.message_events }}</span>
+              <span class="tag is-info is-light">Behavioral Events: {{ counts.behavioral_event_rows }}</span>
+              <span class="tag is-light">Event Shadow Rows: {{ counts.conversation_event_shadow_rows }}</span>
               <span class="tag is-light">Workspace: {{ counts.workspace_conversations }}</span>
               <span class="tag is-light">Snapshots: {{ counts.workspace_snapshots }}</span>
               <span class="tag is-light">AI Requests: {{ counts.ai_requests }}</span>
@@ -71,7 +73,7 @@
                     <div class="control">
                       <input class="input is-small" name="minutes" value="120" type="number" min="1" max="10080">
                     </div>
-                    <p class="help is-size-7" title="Use this to check that recent traffic is actually writing canonical events.">Checks whether recent actions were written to `ConversationEvent`.</p>
+                    <p class="help is-size-7" title="Use this to check that recent traffic is actually writing canonical events.">Checks whether recent actions were written to the behavioral event ledger in Manticore, with Django shadow rows as fallback context.</p>
                   </div>
                   <div class="field">
                     <div class="control">
