@@ -1,20 +1,10 @@
 {% extends "index.html" %}
 
 {% block load_widgets %}
-  <div
-    hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'
-    hx-get="{% url 'ai_workspace_contacts' type='widget' %}"
-    hx-target="#widgets-here"
-    hx-trigger="load"
-    hx-swap="afterend"
-    style="display: none;"></div>
+  {% url 'ai_workspace_contacts' type='widget' as contacts_widget_url %}
+  {% include "partials/workspace-widget-loader.html" with widget_url=contacts_widget_url %}
   {% if selected_person_id %}
-    <div
-      hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'
-      hx-get="{% url 'ai_workspace_person' type='widget' person_id=selected_person_id %}"
-      hx-target="#widgets-here"
-      hx-trigger="load delay:250ms"
-      hx-swap="afterend"
-      style="display: none;"></div>
+    {% url 'ai_workspace_person' type='widget' person_id=selected_person_id as person_widget_url %}
+    {% include "partials/workspace-widget-loader.html" with widget_url=person_widget_url trigger_delay="250ms" %}
   {% endif %}
 {% endblock %}

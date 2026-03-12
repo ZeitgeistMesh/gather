@@ -463,16 +463,8 @@
         return;
       }
       const applyDefaults = function () {
-        const slug = String(commandSelect.value || "").trim().toLowerCase();
-        if (slug === "codex") {
-          triggerInput.value = ".codex";
-          if (!nameInput.value || nameInput.value === "Business Plan") {
-            nameInput.value = "Codex";
-          }
-          return;
-        }
         triggerInput.value = ".bp";
-        if (!nameInput.value || nameInput.value === "Codex") {
+        if (!nameInput.value) {
           nameInput.value = "Business Plan";
         }
       };

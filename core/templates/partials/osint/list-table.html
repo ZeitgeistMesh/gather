@@ -198,7 +198,7 @@
                         hx-get="{{ action.url }}"
                         hx-target="{{ action.target }}"
                         hx-swap="innerHTML"
-                        {% if action.target == "#windows-here" %}onclick="window.giaPrepareWindowAnchor(this);"{% endif %}
+                        {% if action.target == "#windows-here" %}onclick="if (window.giaPrepareWindowAnchor) { window.giaPrepareWindowAnchor(this); }"{% endif %}
                         title="{{ action.title }}">
                         <span class="icon"><i class="{{ action.icon }}"></i></span>
                       </button>

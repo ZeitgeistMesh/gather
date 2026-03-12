@@ -23,7 +23,7 @@
           <a
             class="has-text-grey button nowrap-child"
             onclick="window.prompt('Copy to clipboard: Ctrl+C, Enter', '{{ item.chat.source_uuid }}');">
-            <span class="icon" data-tooltip="Copy to clipboard">
+            <span class="icon" title="Copy to clipboard" aria-label="Copy to clipboard">
               <i class="fa-solid fa-copy" aria-hidden="true"></i>
             </span>
           </a>
@@ -112,7 +112,7 @@
                 hx-get="{{ item.compose_widget_url }}"
                 hx-trigger="click"
                 hx-target="#widgets-here"
-                hx-swap="afterend"
+                hx-swap="beforeend"
                 class="button">
                 <span class="icon-text">
                   <span class="icon">

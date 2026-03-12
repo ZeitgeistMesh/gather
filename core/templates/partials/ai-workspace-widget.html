@@ -28,12 +28,12 @@
                   hx-get="{% url 'ai_workspace_person' type='widget' person_id=row.person.id %}"
                   hx-include="#ai-window-form"
                   hx-target="#widgets-here"
-                  hx-swap="afterend">
-                  <span class="tags has-addons" style="display: inline-flex; width: 100%; margin: 0; white-space: nowrap;">
-                    <span class="tag is-dark" style="min-width: 2.5rem; justify-content: center;">
+                  hx-swap="beforeend">
+                  <span class="tags has-addons gia-tag-ribbon">
+                    <span class="tag is-dark gia-badge" style="min-width: 2.5rem; justify-content: center;">
                       <i class="fa-solid fa-comment-dots" aria-hidden="true"></i>
                     </span>
-                    <span class="tag is-white" style="flex: 1; display: inline-flex; align-items: center; justify-content: space-between; gap: 0.75rem; padding-left: 0.7rem; padding-right: 0.7rem; border-top: 1px solid rgba(0, 0, 0, 0.2); border-bottom: 1px solid rgba(0, 0, 0, 0.2);">
+                    <span class="tag is-white gia-badge gia-tag-ribbon-main">
                       <span style="display: inline-flex; align-items: baseline; gap: 0.35rem; min-width: 0;">
                         <strong>{{ row.person.name }}</strong>
                       </span>
@@ -41,7 +41,7 @@
                         <small style="padding-left: 0.5rem;">{{ row.last_ts_label }}</small>
                       {% endif %}
                     </span>
-                    <span class="tag is-dark" style="min-width: 3.25rem; justify-content: center;">{{ row.message_count }}</span>
+                    <span class="tag is-dark gia-badge" style="min-width: 3.25rem; justify-content: center;">{{ row.message_count }}</span>
                   </span>
                 </button>
               {% else %}
@@ -49,11 +49,11 @@
                   class="button is-fullwidth"
                   style="border-radius: 8px; border: 0; background: transparent; box-shadow: none; padding: 0;"
                   disabled>
-                  <span class="tags has-addons" style="display: inline-flex; width: 100%; margin: 0; white-space: nowrap;">
-                    <span class="tag is-info is-light" style="min-width: 2.5rem; justify-content: center;">
+                  <span class="tags has-addons gia-tag-ribbon">
+                    <span class="tag is-info is-light gia-badge" style="min-width: 2.5rem; justify-content: center;">
                       <i class="fa-solid fa-users" aria-hidden="true"></i>
                     </span>
-                    <span class="tag is-white" style="flex: 1; display: inline-flex; align-items: center; justify-content: space-between; gap: 0.75rem; padding-left: 0.7rem; padding-right: 0.7rem; border-top: 1px solid rgba(0, 0, 0, 0.2); border-bottom: 1px solid rgba(0, 0, 0, 0.2);">
+                    <span class="tag is-white gia-badge gia-tag-ribbon-main">
                       <span style="display: inline-flex; align-items: baseline; gap: 0.35rem; min-width: 0;">
                         <strong>{{ row.chat_name }}</strong>
                         <small class="has-text-grey">{{ row.service }}</small>

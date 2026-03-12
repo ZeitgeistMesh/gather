@@ -45,7 +45,6 @@ CONTAINERS=(
   "$(name_with_stack "asgi_gia")"
   "$(name_with_stack "ur_gia")"
   "$(name_with_stack "scheduling_gia")"
-  "$(name_with_stack "codex_worker_gia")"
 )
 
 declare -A LAST_STATE

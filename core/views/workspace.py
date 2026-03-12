@@ -3642,6 +3642,11 @@ class AIWorkspacePersonWidget(LoginRequiredMixin, View):
                 limit=limit,
             ),
             "compose_widget_base_url": reverse("compose_widget"),
+            "history_widget_url": (
+                reverse("compose_workspace_history_widget")
+                + "?"
+                + urlencode({"person": str(person.id), "limit": limit})
+            ),
             "manual_icon_class": "fa-solid fa-paper-plane",
             "send_target_bundle": _send_target_options_for_person(request.user, person),
         }

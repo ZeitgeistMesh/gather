@@ -2,5 +2,13 @@
 
 
 {% block content %}
-  {% include window_content %}
+  {% if settings_nav %}
+    <section class="section">
+      <div class="container">
+        {% include window_content %}
+      </div>
+    </section>
+  {% else %}
+    {% include window_content %}
+  {% endif %}
 {% endblock %}

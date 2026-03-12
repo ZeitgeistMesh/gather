@@ -308,6 +308,11 @@ urlpatterns = [
         name="compose_workspace_contacts_widget",
     ),
     path(
+        "compose/workspace/widget/history/",
+        compose.ComposeWorkspaceHistoryWidget.as_view(),
+        name="compose_workspace_history_widget",
+    ),
+    path(
         "compose/send/",
         compose.ComposeSend.as_view(),
         name="compose_send",
@@ -423,24 +428,9 @@ urlpatterns = [
         name="tasks_task",
     ),
     path(
-        "tasks/codex/submit/",
-        tasks.TaskCodexSubmit.as_view(),
-        name="tasks_codex_submit",
-    ),
-    path(
         "settings/tasks/",
         tasks.TaskSettings.as_view(),
         name="tasks_settings",
-    ),
-    path(
-        "settings/codex/",
-        tasks.CodexSettingsPage.as_view(),
-        name="codex_settings",
-    ),
-    path(
-        "settings/codex/approval/",
-        tasks.CodexApprovalAction.as_view(),
-        name="codex_approval",
     ),
     path(
         "settings/behavioral/",

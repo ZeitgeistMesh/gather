@@ -3,15 +3,27 @@ from __future__ import annotations
 import json
 
 from django.test import TestCase
+from django.urls import reverse
 from unittest.mock import patch
 
 from core.clients import transport
-from core.models import ChatSession, ConversationEvent, Person, PersonIdentifier, PlatformChatLink, User
+from core.models import (
+    ChatSession,
+    ConversationEvent,
+    Message,
+    Person,
+    PersonIdentifier,
+    PlatformChatLink,
+    User,
+)
 from core.presence import latest_state_for_people
 from core.presence.inference import now_ms
 from core.views.compose import (
+    COMPOSE_WORKSPACE_CONTACTS_PAGE_SIZE,
+    COMPOSE_WORKSPACE_HISTORY_PAGE_SIZE,
     _compose_availability_payload,
     _context_base,
+    _filter_manual_contact_rows,
     _manual_contact_rows,
     _recent_manual_contacts,
 )
@@ -77,6 +89,29 @@ class PresenceQueryAndComposeContextTests(TestCase):
         )
         self.assertIsNotNone(base["person_identifier"])
         self.assertEqual(str(self.person.id), str(base["person"].id))
+
+    def test_filter_manual_contact_rows_matches_person_identifier_and_service(self):
+        rows = [
+            {
+                "person_name": "Alice Example",
+                "linked_person_name": "Alice Example",
+                "detected_name": "",
+                "service": "whatsapp",
+                "identifier": "447700000001",
+            },
+            {
+                "person_name": "Bob Example",
+                "linked_person_name": "Bob Example",
+                "detected_name": "",
+                "service": "signal",
+                "identifier": "+15551230000",
+            },
+        ]
+
+        filtered = _filter_manual_contact_rows(rows, "alice whatsapp 000001")
+
+        self.assertEqual(1, len(filtered))
+        self.assertEqual("Alice Example", filtered[0]["person_name"])
 
     @patch("core.views.compose._manual_contact_rows")
     def test_recent_manual_contacts_keeps_current_person_name_for_signal_alias(
@@ -433,3 +468,147 @@ class PresenceQueryAndComposeContextTests(TestCase):
         self.assertTrue(bool(rows[0].get("linked_person")))
         self.assertEqual("Mapped Contact", str(rows[0].get("linked_person_name") or ""))
         self.assertEqual("Detected Contact", str(rows[0].get("detected_name") or ""))
+
+
+class ComposeWorkspaceContactsWidgetTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            "workspace-user",
+            "workspace@example.com",
+            "x",
+        )
+        self.client.force_login(self.user)
+        for index in range(65):
+            person = Person.objects.create(
+                user=self.user,
+                name=f"Person {index:03d}",
+            )
+            PersonIdentifier.objects.create(
+                user=self.user,
+                person=person,
+                service="whatsapp",
+                identifier=f"4477000{index:03d}",
+            )
+
+    def test_workspace_contact_widget_limits_initial_render(self):
+        response = self.client.get(reverse("compose_workspace_contacts_widget"))
+
+        self.assertEqual(200, response.status_code)
+        content = response.content.decode()
+        self.assertIn("Person 000", content)
+        self.assertIn(
+            f"Showing {COMPOSE_WORKSPACE_CONTACTS_PAGE_SIZE} contacts.",
+            content,
+        )
+        self.assertNotIn("Window", content)
+        self.assertNotIn("Match</span>", content)
+        self.assertNotIn(f"Person {COMPOSE_WORKSPACE_CONTACTS_PAGE_SIZE:03d}", content)
+        self.assertIn(
+            f"Show {COMPOSE_WORKSPACE_CONTACTS_PAGE_SIZE} more",
+            content,
+        )
+
+    def test_workspace_contact_widget_results_fragment_filters_rows(self):
+        response = self.client.get(
+            reverse("compose_workspace_contacts_widget"),
+            {"fragment": "results", "q": "Person 064"},
+        )
+
+        self.assertEqual(200, response.status_code)
+        content = response.content.decode()
+        self.assertIn("Person 064", content)
+        self.assertNotIn("Person 000", content)
+        self.assertNotIn('id="widget-', content)
+
+    def test_compose_workspace_page_uses_shared_workspace_shell_asset(self):
+        response = self.client.get(reverse("compose_workspace"))
+
+        self.assertEqual(200, response.status_code)
+        content = response.content.decode()
+        self.assertIn("js/workspace-shell.js", content)
+        self.assertNotIn("window.giaPrepareWidgetTarget = function", content)
+
+
+class ComposeWorkspaceHistoryWidgetTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            "history-user",
+            "history@example.com",
+            "x",
+        )
+        self.client.force_login(self.user)
+        self.person_signal = Person.objects.create(user=self.user, name="Ada Signal")
+        self.person_whatsapp = Person.objects.create(
+            user=self.user,
+            name="Willa WhatsApp",
+        )
+        self.signal_identifier = PersonIdentifier.objects.create(
+            user=self.user,
+            person=self.person_signal,
+            service="signal",
+            identifier="15551230001",
+        )
+        self.whatsapp_identifier = PersonIdentifier.objects.create(
+            user=self.user,
+            person=self.person_whatsapp,
+            service="whatsapp",
+            identifier="447700000001",
+        )
+        self.signal_session = ChatSession.objects.create(
+            user=self.user,
+            identifier=self.signal_identifier,
+        )
+        self.whatsapp_session = ChatSession.objects.create(
+            user=self.user,
+            identifier=self.whatsapp_identifier,
+        )
+        base_ts = now_ms()
+        for index in range(32):
+            Message.objects.create(
+                user=self.user,
+                session=self.signal_session,
+                ts=base_ts + index,
+                text=f"Ada message {index:02d}",
+                custom_author="USER" if index % 2 else "",
+            )
+        Message.objects.create(
+            user=self.user,
+            session=self.whatsapp_session,
+            ts=base_ts - 1000,
+            text="WhatsApp follow up",
+            custom_author="",
+        )
+
+    def test_history_widget_limits_initial_render(self):
+        response = self.client.get(reverse("compose_workspace_history_widget"))
+
+        self.assertEqual(200, response.status_code)
+        content = response.content.decode()
+        self.assertIn("Ada message 31", content)
+        lower_bound = 32 - COMPOSE_WORKSPACE_HISTORY_PAGE_SIZE
+        self.assertIn(f"Ada message {lower_bound:02d}", content)
+        self.assertNotIn(f"Ada message {lower_bound - 1:02d}", content)
+        self.assertIn("Show more history", content)
+
+    def test_history_widget_filters_by_service_and_fragment_mode(self):
+        response = self.client.get(
+            reverse("compose_workspace_history_widget"),
+            {"fragment": "results", "service": "whatsapp", "q": "follow up"},
+        )
+
+        self.assertEqual(200, response.status_code)
+        content = response.content.decode()
+        self.assertIn("WhatsApp follow up", content)
+        self.assertNotIn("Ada message 32", content)
+        self.assertNotIn('id="widget-', content)
+
+    def test_history_widget_respects_person_scope(self):
+        response = self.client.get(
+            reverse("compose_workspace_history_widget"),
+            {"person": str(self.person_signal.id)},
+        )
+
+        self.assertEqual(200, response.status_code)
+        content = response.content.decode()
+        self.assertIn("Scoped to <strong>Ada Signal</strong>.", content)
+        self.assertNotIn("WhatsApp follow up", content)

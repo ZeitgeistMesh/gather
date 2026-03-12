@@ -1,3 +1,8 @@
+<a class="navbar-item" href="{% url 'compose_workspace' %}">
+  <span class="icon is-small"><i class="fa-solid fa-table-cells-large"></i></span>
+  <span style="margin-left: 0.35rem;">Compose Workspace</span>
+</a>
+<hr class="navbar-divider" style="margin: 0.2rem 0;">
 {% if items %}
   {% for item in items %}
     <a class="navbar-item" href="{{ item.compose_url }}">

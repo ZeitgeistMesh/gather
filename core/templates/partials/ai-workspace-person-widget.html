@@ -85,11 +85,26 @@
             hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'
             hx-get="{{ compose_widget_url }}"
             hx-target="#widgets-here"
-            hx-swap="afterend"
+            hx-swap="beforeend"
             title="Open Manual Text widget here"
             aria-label="Open Manual Text widget here">
             <span class="icon is-small"><i class="fa-solid fa-table-cells-large"></i></span>
             <span>Widget</span>
+          </button>
+        {% endif %}
+        {% if history_widget_url %}
+          <button
+            type="button"
+            class="button is-light is-small js-widget-spawn-trigger is-hidden"
+            data-widget-url="{{ history_widget_url }}"
+            hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'
+            hx-get="{{ history_widget_url }}"
+            hx-target="#widgets-here"
+            hx-swap="beforeend"
+            title="Open message history widget here"
+            aria-label="Open message history widget here">
+            <span class="icon is-small"><i class="fa-solid fa-clock-rotate-left"></i></span>
+            <span>History</span>
           </button>
         {% endif %}
       </div>
