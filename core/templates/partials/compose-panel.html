@@ -1,6 +1,6 @@
 <div
   id="{{ panel_id }}"
-  class="compose-shell box"
+  class="compose-shell box p-3 m-0"
   data-compose-panel="1"
   data-render-mode="{{ render_mode }}"
   data-csrf-token="{{ csrf_token }}"
@@ -8,7 +8,7 @@
   data-initial-typing="{{ typing_state_json|default:'{}'|escape }}"
   data-cancel-send-url="{% url 'compose_cancel_send' %}"
   data-command-result-url="{% url 'compose_command_result' %}">
-  <div class="compose-shell-head is-flex is-justify-content-space-between is-align-items-flex-start is-flex-wrap-wrap is-gap-2 mb-2">
+  <div class="compose-shell-head is-flex is-justify-content-space-between is-align-items-flex-start is-flex-wrap-wrap is-gap-2 mb-1">
     <div>
       <p class="compose-shell-eyebrow is-size-7 has-text-weight-semibold mb-1">Manual Text Mode</p>
       <div class="compose-context-row">
@@ -82,7 +82,7 @@
 
   <div
     id="{{ panel_id }}-thread"
-    class="compose-thread box is-shadowless"
+    class="compose-thread box is-shadowless p-3 m-0"
     data-poll-url="{% url 'compose_thread' %}"
     data-service="{{ service }}"
     data-identifier="{{ identifier }}"
@@ -112,26 +112,28 @@
     <input type="hidden" name="reply_to_message_id" value="">
     <input type="hidden" name="failsafe_arm" value="0">
     <input type="hidden" name="failsafe_confirm" value="0">
-    <div class="compose-send-safety">
-      <label class="checkbox is-size-7" for="{{ panel_id }}-manual-confirm">
-        <input
-          id="{{ panel_id }}-manual-confirm"
-          type="checkbox"
-          class="manual-confirm"
-          name="manual_confirm"
-          value="1"
-          {% if not capability_send %}disabled{% endif %}>
-        Confirm Send
-      </label>
-      {% if not capability_send %}
-        <p class="help is-size-7 has-text-grey">Send disabled: {{ capability_send_reason }}</p>
-      {% endif %}
+    <div class="compose-form-main">
+      <div class="compose-send-safety">
+        <label class="checkbox is-size-7" for="{{ panel_id }}-manual-confirm">
+          <input
+            id="{{ panel_id }}-manual-confirm"
+            type="checkbox"
+            class="manual-confirm"
+            name="manual_confirm"
+            value="1"
+            {% if not capability_send %}disabled{% endif %}>
+          Confirm Send
+        </label>
+        {% if not capability_send %}
+          <p class="help is-size-7 has-text-grey">Send disabled: {{ capability_send_reason }}</p>
+        {% endif %}
+      </div>
+      {% include "partials/bulma-send-composer.html" with composer_class="compose-composer-capsule" textarea_id=panel_id|add:"-textarea" textarea_class="compose-textarea" textarea_name="text" textarea_rows="1" textarea_placeholder="Type a message. Enter to send, Shift+Enter for newline." button_class="is-link is-light compose-send-btn" button_type="submit" button_disabled=True button_title=capability_send_reason|default_if_none:"" button_label="Send" button_icon_class=manual_icon_class %}
     </div>
     <div id="{{ panel_id }}-reply-banner" class="compose-reply-banner is-hidden">
       <span class="compose-reply-banner-label">Replying to:</span>
       <span id="{{ panel_id }}-reply-text" class="compose-reply-banner-text"></span>
       <button type="button" id="{{ panel_id }}-reply-clear" class="button is-white is-small compose-reply-clear-btn">Clear</button>
     </div>
-    {% include "partials/bulma-send-composer.html" with composer_class="compose-composer-capsule" textarea_id=panel_id|add:"-textarea" textarea_class="compose-textarea" textarea_name="text" textarea_rows="1" textarea_placeholder="Type a message. Enter to send, Shift+Enter for newline." button_class="is-link is-light compose-send-btn" button_type="submit" button_disabled=True button_title=capability_send_reason|default_if_none:"" button_label="Send" button_icon_class=manual_icon_class %}
   </form>
 </div>

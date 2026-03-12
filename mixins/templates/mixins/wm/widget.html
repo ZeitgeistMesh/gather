@@ -5,8 +5,8 @@
   {% if widget_script_srcs %}data-gia-script-srcs="{{ widget_script_srcs|join:'|' }}"{% endif %}>
   <div id="widget-{{ unique }}" class="grid-stack-item" {% block widget_options %}{% if widget_options is None %}gs-w="6" gs-h="1" gs-y="20" gs-x="0"{% else %}{% autoescape off %}{{ widget_options }}{% endautoescape %}{% endif %}{% endblock %}>
     <div class="grid-stack-item-content">
-      <nav class="panel gia-widget-panel">
-        <p class="panel-heading gia-widget-heading">
+      <section class="gia-widget-panel">
+        <header class="gia-widget-heading">
           <span class="gia-widget-heading-main">
             <span class="icon is-small gia-widget-heading-icon">
               <i class="{{ widget_icon|default:'fa-solid fa-window-maximize' }}"></i>
@@ -54,15 +54,15 @@
               {% include 'mixins/partials/close-widget.html' %}
             {% endblock %}
           </span>
-        </p>
-        <article class="panel-block is-active gia-widget-body">
+        </header>
+        <div class="gia-widget-body">
           <div class="control gia-widget-control{% if widget_control_class %} {{ widget_control_class }}{% endif %}">
             {% block panel_content %}
               {% include window_content %}
             {% endblock %}
           </div>
-        </article>
-      </nav>
+        </div>
+      </section>
     </div>
   </div>
 </div>

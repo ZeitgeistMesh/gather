@@ -583,11 +583,6 @@ urlpatterns = [
         name="ais",
     ),
     path(
-        "search/<str:type>/",
-        osint.OSINTSearch.as_view(),
-        name="osint_search",
-    ),
-    path(
         "osint/workspace/",
         osint.OSINTWorkspace.as_view(),
         name="osint_workspace",

@@ -645,10 +645,6 @@ html.gia-has-workspace-root {
   color: #3273dc;
 }
 
-.osint-search-form .button.is-fullwidth {
-  width: 100%;
-}
-
 .navbar-dropdown .navbar-item.is-current-route {
   background-color: var(--bulma-link-light) !important;
   color: var(--bulma-link) !important;
