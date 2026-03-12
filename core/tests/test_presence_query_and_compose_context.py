@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 from django.test import TestCase
 from unittest.mock import patch
 
@@ -11,6 +13,7 @@ from core.views.compose import (
     _compose_availability_payload,
     _context_base,
     _manual_contact_rows,
+    _recent_manual_contacts,
 )
 
 
@@ -74,6 +77,55 @@ class PresenceQueryAndComposeContextTests(TestCase):
         )
         self.assertIsNotNone(base["person_identifier"])
         self.assertEqual(str(self.person.id), str(base["person"].id))
+
+    @patch("core.views.compose._manual_contact_rows")
+    def test_recent_manual_contacts_keeps_current_person_name_for_signal_alias(
+        self, mocked_manual_contact_rows
+    ):
+        current_identifier = "d3198cce-f003-4290-a016-eaaa1a11c392"
+        PersonIdentifier.objects.create(
+            user=self.user,
+            person=self.person,
+            service="signal",
+            identifier=current_identifier,
+        )
+        mocked_manual_contact_rows.return_value = [
+            {
+                "person_name": self.person.name,
+                "linked_person_name": self.person.name,
+                "person_id": str(self.person.id),
+                "detected_name": "",
+                "service": "signal",
+                "service_icon_class": "fa-solid fa-signal",
+                "identifier": "+15551234567",
+                "compose_url": "/compose/page/?service=signal&identifier=%2B15551234567",
+                "compose_widget_url": "/compose/widget/?service=signal&identifier=%2B15551234567",
+                "linked_person": True,
+                "source": "linked",
+            }
+        ]
+
+        rows = _recent_manual_contacts(
+            self.user,
+            current_service="signal",
+            current_identifier=current_identifier,
+            current_person=self.person,
+            limit=12,
+        )
+
+        self.assertGreaterEqual(len(rows), 1)
+        self.assertEqual(self.person.name, rows[0]["person_name"])
+        self.assertEqual(str(self.person.id), rows[0]["person_id"])
+        self.assertEqual(current_identifier, rows[0]["identifier"])
+        self.assertEqual(
+            {"signal": current_identifier},
+            rows[0]["service_identifiers"],
+        )
+        self.assertEqual(
+            {"signal": current_identifier},
+            json.loads(rows[0]["service_identifiers_json"]),
+        )
+        self.assertTrue(bool(rows[0]["is_active"]))
 
     @patch("core.presence.query.get_behavioral_latest_states")
     @patch("core.presence.query.get_behavioral_events_for_range")
@@ -344,3 +396,40 @@ class PresenceQueryAndComposeContextTests(TestCase):
             ["sEGA9F0HQ/eyLgmvKx23hha9Vp7mDRhpq23/roVSZbI="],
             rows[0].get("identifier_aliases"),
         )
+
+    def test_manual_contact_rows_fill_whatsapp_detected_name_for_linked_jid(self):
+        transport.update_runtime_state("whatsapp", accounts=[], contacts=[])
+        whatsapp_person = Person.objects.create(
+            user=self.user,
+            name="Mapped Contact",
+        )
+        PersonIdentifier.objects.create(
+            user=self.user,
+            person=whatsapp_person,
+            service="whatsapp",
+            identifier="962799299627@s.whatsapp.net",
+        )
+        transport.update_runtime_state(
+            "whatsapp",
+            accounts=["155500000000@s.whatsapp.net"],
+            contacts=[
+                {
+                    "identifier": "962799299627",
+                    "jid": "962799299627@s.whatsapp.net",
+                    "name": "Detected Contact",
+                    "chat": "",
+                }
+            ],
+        )
+
+        rows = [
+            row
+            for row in _manual_contact_rows(self.user)
+            if str(row.get("service")) == "whatsapp"
+            and str(row.get("identifier")) == "962799299627@s.whatsapp.net"
+        ]
+
+        self.assertEqual(1, len(rows))
+        self.assertTrue(bool(rows[0].get("linked_person")))
+        self.assertEqual("Mapped Contact", str(rows[0].get("linked_person_name") or ""))
+        self.assertEqual("Detected Contact", str(rows[0].get("detected_name") or ""))

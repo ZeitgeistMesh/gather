@@ -21,7 +21,7 @@ from django.http import (
     JsonResponse,
 )
 from django.shortcuts import get_object_or_404, render
-from django.urls import NoReverseMatch, reverse
+from django.urls import reverse
 from django.utils import timezone as dj_timezone
 from django.views import View
 
@@ -134,6 +134,36 @@ def _identifier_variants(service: str, identifier: str) -> list[str]:
             if group not in variants:
                 variants.append(group)
     return variants
+
+
+def _contact_lookup_key(service: str, identifier: str) -> str:
+    """
+    Normalize contact identifiers for compose UI dedupe and name lookups.
+    """
+    service_key = _default_service(service)
+    value = str(identifier or "").strip()
+    if not value:
+        return ""
+    if service_key == "whatsapp":
+        lowered = value.lower()
+        if lowered.endswith("@g.us"):
+            return lowered
+        bare = value.split("@", 1)[0].strip().split(":", 1)[0].strip().lower()
+        return bare
+    return value
+
+
+def _contact_lookup_keys(service: str, identifier: str) -> list[str]:
+    service_key = _default_service(service)
+    value = str(identifier or "").strip()
+    if not value:
+        return []
+    keys = []
+    for candidate in [value, *(_identifier_variants(service_key, value) or [])]:
+        normalized = _contact_lookup_key(service_key, candidate)
+        if normalized and normalized not in keys:
+            keys.append(normalized)
+    return keys
 
 
 def _group_channel_identifier(service: str, group_link: PlatformChatLink, bare_id: str) -> str:
@@ -729,7 +759,6 @@ def _serialize_message(msg: Message) -> dict:
         "deleted_actor": deleted_actor,
         "deleted_source_service": deleted_source_service,
         "edit_history": edit_history_rows,
-        "edit_history_json": json.dumps(edit_history_rows),
         "edit_count": edit_count,
         "is_edited": bool(edit_count),
         "last_edit_ts": last_edit_ts,
@@ -747,129 +776,6 @@ def _serialize_message(msg: Message) -> dict:
             )
         },
     }
-
-
-THREAD_METRIC_FRAGMENT_SPECS = (
-    {
-        "slug": "stability_score",
-        "title": "Stability Score",
-        "source": "conversation",
-        "field": "stability_score",
-        "precision": 2,
-    },
-    {
-        "slug": "stability_confidence",
-        "title": "Stability Confidence",
-        "source": "conversation",
-        "field": "stability_confidence",
-        "precision": 3,
-    },
-    {
-        "slug": "sample_messages",
-        "title": "Sample Messages",
-        "source": "conversation",
-        "field": "stability_sample_messages",
-        "precision": 0,
-    },
-    {
-        "slug": "sample_days",
-        "title": "Sample Days",
-        "source": "conversation",
-        "field": "stability_sample_days",
-        "precision": 0,
-    },
-    {
-        "slug": "commitment_inbound",
-        "title": "Commit In",
-        "source": "conversation",
-        "field": "commitment_inbound_score",
-        "precision": 2,
-    },
-    {
-        "slug": "commitment_outbound",
-        "title": "Commit Out",
-        "source": "conversation",
-        "field": "commitment_outbound_score",
-        "precision": 2,
-    },
-    {
-        "slug": "commitment_confidence",
-        "title": "Commit Confidence",
-        "source": "conversation",
-        "field": "commitment_confidence",
-        "precision": 3,
-    },
-    {
-        "slug": "inbound_messages",
-        "title": "Inbound Messages",
-        "source": "snapshot",
-        "field": "inbound_messages",
-        "precision": 0,
-    },
-    {
-        "slug": "outbound_messages",
-        "title": "Outbound Messages",
-        "source": "snapshot",
-        "field": "outbound_messages",
-        "precision": 0,
-    },
-    {
-        "slug": "reciprocity_score",
-        "title": "Reciprocity",
-        "source": "snapshot",
-        "field": "reciprocity_score",
-        "precision": 2,
-    },
-    {
-        "slug": "continuity_score",
-        "title": "Continuity",
-        "source": "snapshot",
-        "field": "continuity_score",
-        "precision": 2,
-    },
-    {
-        "slug": "response_score",
-        "title": "Response",
-        "source": "snapshot",
-        "field": "response_score",
-        "precision": 2,
-    },
-    {
-        "slug": "volatility_score",
-        "title": "Volatility",
-        "source": "snapshot",
-        "field": "volatility_score",
-        "precision": 2,
-    },
-    {
-        "slug": "inbound_response_score",
-        "title": "Inbound Response",
-        "source": "snapshot",
-        "field": "inbound_response_score",
-        "precision": 2,
-    },
-    {
-        "slug": "outbound_response_score",
-        "title": "Outbound Response",
-        "source": "snapshot",
-        "field": "outbound_response_score",
-        "precision": 2,
-    },
-    {
-        "slug": "balance_inbound_score",
-        "title": "Inbound Balance",
-        "source": "snapshot",
-        "field": "balance_inbound_score",
-        "precision": 2,
-    },
-    {
-        "slug": "balance_outbound_score",
-        "title": "Outbound Balance",
-        "source": "snapshot",
-        "field": "balance_outbound_score",
-        "precision": 2,
-    },
-)
 
 THREAD_METRIC_COPY_OVERRIDES = {
     "inbound_messages": {
@@ -889,42 +795,6 @@ THREAD_METRIC_COPY_OVERRIDES = {
         ),
     },
 }
-
-
-def _workspace_conversation_for_person(user, person):
-    if person is None:
-        return None
-    try:
-        from core.views.workspace import _conversation_for_person
-
-        return _conversation_for_person(user, person)
-    except Exception:
-        return (
-            WorkspaceConversation.objects.filter(
-                user=user,
-                participants=person,
-            )
-            .order_by("-last_event_ts", "-created_at")
-            .first()
-        )
-
-
-def _counterpart_identifiers_for_person(user, person):
-    if person is None:
-        return set()
-    values = PersonIdentifier.objects.filter(user=user, person=person).values_list(
-        "identifier", flat=True
-    )
-    return {str(value or "").strip() for value in values if str(value or "").strip()}
-
-
-def _message_is_outgoing_for_analysis(msg, counterpart_identifiers):
-    sender = str(getattr(msg, "sender_uuid", "") or "").strip()
-    if sender and sender in counterpart_identifiers:
-        return False
-    return _is_outgoing(msg)
-
-
 def _format_gap_duration(ms_value):
     value = max(0, int(ms_value or 0))
     seconds = value // 1000
@@ -938,15 +808,6 @@ def _format_gap_duration(ms_value):
     if rem_minutes == 0:
         return f"{hours}h"
     return f"{hours}h {rem_minutes}m"
-
-
-def _score_from_lag_for_thread(lag_ms, target_hours=4):
-    if lag_ms is None:
-        return 50.0
-    target_ms = max(1, target_hours) * 60 * 60 * 1000
-    return max(0.0, min(100.0, 100.0 / (1.0 + (lag_ms / target_ms))))
-
-
 def _metric_copy(slug, fallback_title):
     spec = INSIGHT_METRICS.get(slug) or {}
     override = THREAD_METRIC_COPY_OVERRIDES.get(slug) or {}
@@ -955,87 +816,7 @@ def _metric_copy(slug, fallback_title):
         "calculation": override.get("calculation") or spec.get("calculation") or "",
         "psychology": override.get("psychology") or spec.get("psychology") or "",
     }
-
-
-def _format_metric_fragment_value(value, precision):
-    if value is None:
-        return "-"
-    try:
-        number = float(value)
-    except (TypeError, ValueError):
-        return str(value)
-    if int(precision or 0) <= 0:
-        return str(int(round(number)))
-    rounded = round(number, int(precision))
-    if float(rounded).is_integer():
-        return str(int(rounded))
-    return f"{rounded:.{int(precision)}f}"
-
-
-def _build_thread_metric_fragments(conversation):
-    if conversation is None:
-        return []
-    snapshot = conversation.metric_snapshots.first()
-    fragments = []
-    for spec in THREAD_METRIC_FRAGMENT_SPECS:
-        if spec["source"] == "snapshot":
-            source_obj = snapshot
-        else:
-            source_obj = conversation
-        if source_obj is None:
-            continue
-        value = getattr(source_obj, spec["field"], None)
-        copy = _metric_copy(spec["slug"], spec["title"])
-        fragments.append(
-            {
-                "slug": spec["slug"],
-                "title": copy["title"],
-                "value": _format_metric_fragment_value(value, spec.get("precision", 2)),
-                "calculation": copy["calculation"],
-                "psychology": copy["psychology"],
-            }
-        )
-    return fragments
-
-
-def _build_gap_fragment(is_outgoing_reply, lag_ms, snapshot):
-    metric_slug = (
-        "outbound_response_score" if is_outgoing_reply else "inbound_response_score"
-    )
-    copy = _metric_copy(metric_slug, "Response Score")
-    score_value = None
-    if snapshot is not None:
-        score_value = getattr(
-            snapshot,
-            (
-                "outbound_response_score"
-                if is_outgoing_reply
-                else "inbound_response_score"
-            ),
-            None,
-        )
-    if score_value is None:
-        score_value = _score_from_lag_for_thread(lag_ms)
-    score_value = max(0.0, min(100.0, float(score_value)))
-    return {
-        "slug": metric_slug,
-        "title": "Unseen Gap",
-        "focus": "Your reply delay" if is_outgoing_reply else "Counterpart reply delay",
-        "lag": _format_gap_duration(lag_ms),
-        "lag_ms": int(lag_ms or 0),
-        "score_value": round(score_value, 2),
-        "score": _format_metric_fragment_value(score_value, 2),
-        "calculation": copy["calculation"],
-        "psychology": copy["psychology"],
-    }
-
-
-def _serialize_messages_with_artifacts(
-    messages,
-    counterpart_identifiers=None,
-    conversation=None,
-    seed_previous=None,
-):
+def _serialize_messages_with_artifacts(messages):
     rows = list(messages or [])
     serialized = [_serialize_message(msg) for msg in rows]
     attachment_images = _attachment_image_urls_by_message(rows)
@@ -1053,166 +834,7 @@ def _serialize_messages_with_artifacts(
             item["hide_text"] = True
             item["display_text"] = ""
 
-    for item in serialized:
-        item["gap_fragments"] = []
-        item["metric_fragments"] = []
-        item["block_gap_ms"] = None
-        item["block_gap_display"] = ""
-
-    counterpart_identifiers = set(counterpart_identifiers or [])
-    snapshot = (
-        conversation.metric_snapshots.first() if conversation is not None else None
-    )
-
-    prev_msg = seed_previous
-    prev_ts = int(prev_msg.ts or 0) if prev_msg is not None else None
-    prev_outgoing = (
-        _message_is_outgoing_for_analysis(prev_msg, counterpart_identifiers)
-        if prev_msg is not None
-        else None
-    )
-
-    for idx, msg in enumerate(rows):
-        current_ts = int(msg.ts or 0)
-        current_outgoing = _message_is_outgoing_for_analysis(
-            msg, counterpart_identifiers
-        )
-        if (
-            prev_msg is not None
-            and prev_ts is not None
-            and prev_outgoing is not None
-            and current_outgoing == prev_outgoing
-            and current_ts >= prev_ts
-        ):
-            block_gap_ms = current_ts - prev_ts
-            if int(block_gap_ms) > 0:
-                serialized[idx]["block_gap_ms"] = int(block_gap_ms)
-                serialized[idx]["block_gap_display"] = _format_gap_duration(
-                    block_gap_ms
-                )
-
-        if (
-            prev_msg is not None
-            and prev_ts is not None
-            and prev_outgoing is not None
-            and current_outgoing != prev_outgoing
-            and current_ts >= prev_ts
-        ):
-            lag_ms = current_ts - prev_ts
-            serialized[idx]["gap_fragments"].append(
-                _build_gap_fragment(current_outgoing, lag_ms, snapshot)
-            )
-        prev_msg = msg
-        prev_ts = current_ts
-        prev_outgoing = current_outgoing
-
-    if serialized:
-        serialized[-1]["metric_fragments"] = _build_thread_metric_fragments(
-            conversation
-        )
-
     return serialized
-
-
-def _insight_detail_url(person_id, metric_slug):
-    if not person_id or not metric_slug:
-        return ""
-    try:
-        return reverse(
-            "ai_workspace_insight_detail",
-            kwargs={
-                "type": "page",
-                "person_id": person_id,
-                "metric": str(metric_slug),
-            },
-        )
-    except NoReverseMatch:
-        return ""
-
-
-def _glance_items_from_state(gap_fragment=None, metric_fragments=None, person_id=None):
-    items = []
-    if gap_fragment:
-        tooltip_parts = [
-            f"{gap_fragment.get('focus') or 'Delay'}",
-            f"Delay {gap_fragment.get('lag') or '-'}",
-            f"Score {gap_fragment.get('score') or '-'}",
-        ]
-        if gap_fragment.get("calculation"):
-            tooltip_parts.append(
-                f"How it is calculated: {gap_fragment.get('calculation')}"
-            )
-        if gap_fragment.get("psychology"):
-            tooltip_parts.append(
-                f"Psychological interpretation: {gap_fragment.get('psychology')}"
-            )
-        items.append(
-            {
-                "label": "Delay",
-                "value": f"{gap_fragment.get('lag') or '-'} · {gap_fragment.get('score') or '-'}",
-                "tooltip": " | ".join(tooltip_parts),
-                "url": _insight_detail_url(
-                    person_id,
-                    gap_fragment.get("slug") or "inbound_response_score",
-                ),
-            }
-        )
-
-    metric_fragments = list(metric_fragments or [])
-    for metric in metric_fragments[:2]:
-        tooltip_parts = []
-        if metric.get("calculation"):
-            tooltip_parts.append(f"How it is calculated: {metric.get('calculation')}")
-        if metric.get("psychology"):
-            tooltip_parts.append(
-                f"Psychological interpretation: {metric.get('psychology')}"
-            )
-        items.append(
-            {
-                "label": str(metric.get("title") or "Metric"),
-                "value": str(metric.get("value") or "-"),
-                "tooltip": " | ".join(tooltip_parts),
-                "url": _insight_detail_url(person_id, metric.get("slug")),
-            }
-        )
-    if not metric_fragments:
-        items.extend(
-            [
-                {
-                    "label": "Stability Score",
-                    "value": "n/a",
-                    "tooltip": "No stability score available yet for this conversation.",
-                    "url": "",
-                },
-                {
-                    "label": "Stability Confidence",
-                    "value": "n/a",
-                    "tooltip": "No stability confidence available yet for this conversation.",
-                    "url": "",
-                },
-            ]
-        )
-    return items[:3]
-
-
-def _build_glance_items(serialized_messages, person_id=None):
-    rows = list(serialized_messages or [])
-    latest_metrics = []
-    latest_gap = None
-    for row in reversed(rows):
-        row_metrics = list(row.get("metric_fragments") or [])
-        if row_metrics and not latest_metrics:
-            latest_metrics = row_metrics
-        row_gaps = list(row.get("gap_fragments") or [])
-        if row_gaps and latest_gap is None:
-            latest_gap = row_gaps[0]
-        if latest_metrics and latest_gap:
-            break
-    return _glance_items_from_state(
-        latest_gap,
-        latest_metrics,
-        person_id=person_id,
-    )
 
 
 def _owner_name(user) -> str:
@@ -2507,18 +2129,12 @@ def _signal_runtime_alias_map() -> dict[str, set[str]]:
 
 def _manual_contact_rows(user):
     rows = []
-    seen = set()
-    identifiers = (
+    row_index_by_key = {}
+    identifier_rows = list(
         PersonIdentifier.objects.filter(user=user)
         .select_related("person")
         .order_by("person__name", "service", "identifier")
     )
-
-    def _normalize_contact_key(value: str) -> str:
-        raw = str(value or "").strip().lower()
-        if "@" in raw:
-            raw = raw.split("@", 1)[0]
-        return raw
 
     def _clean_detected_name(value: str) -> str:
         text = str(value or "").strip()
@@ -2541,15 +2157,47 @@ def _manual_contact_rows(user):
         identifier_value = str(identifier or "").strip()
         if not identifier_value:
             return
-        key = (service_key, identifier_value)
-        if key in seen:
+        key = (service_key, _contact_lookup_key(service_key, identifier_value))
+        if not key[1]:
+            key = (service_key, identifier_value)
+        linked_person_name = person.name if person else ""
+        detected = _clean_detected_name(detected_name or account or "")
+        row_index = row_index_by_key.get(key)
+        if row_index is not None:
+            existing = rows[row_index]
+            if person is not None and not existing.get("linked_person"):
+                existing["linked_person"] = True
+                existing["person_id"] = str(person.id)
+                existing["linked_person_name"] = linked_person_name
+            if detected and not existing.get("detected_name"):
+                existing["detected_name"] = detected
+            if (
+                service_key == "whatsapp"
+                and "@" in identifier_value
+                and "@g.us" not in identifier_value.lower()
+                and "@" not in str(existing.get("identifier") or "")
+            ):
+                urls = _compose_urls(
+                    service_key,
+                    identifier_value,
+                    person.id if person else (existing.get("person_id") or None),
+                )
+                existing["identifier"] = identifier_value
+                existing["compose_url"] = urls["page_url"]
+                existing["compose_widget_url"] = urls["widget_url"]
+                existing["match_url"] = (
+                    f"{reverse('compose_contact_match')}?"
+                    f"{urlencode({'service': service_key, 'identifier': identifier_value})}"
+                )
+            existing["person_name"] = (
+                str(existing.get("linked_person_name") or "").strip()
+                or str(existing.get("detected_name") or "").strip()
+                or str(existing.get("identifier") or "").strip()
+            )
             return
-        seen.add(key)
         urls = _compose_urls(
             service_key, identifier_value, person.id if person else None
         )
-        linked_person_name = person.name if person else ""
-        detected = _clean_detected_name(detected_name or account or "")
         person_name = linked_person_name or detected or identifier_value
         rows.append(
             {
@@ -2570,8 +2218,9 @@ def _manual_contact_rows(user):
                 ),
             }
         )
+        row_index_by_key[key] = len(rows) - 1
 
-    for row in identifiers:
+    for row in identifier_rows:
         if _default_service(row.service) == "signal":
             continue
         add_row(
@@ -2604,11 +2253,8 @@ def _manual_contact_rows(user):
 
     signal_links = {
         str(row.identifier): row
-        for row in (
-            PersonIdentifier.objects.filter(user=user, service="signal")
-            .select_related("person")
-            .order_by("id")
-        )
+        for row in identifier_rows
+        if _default_service(row.service) == "signal"
     }
     signal_state = transport.get_runtime_state("signal") or {}
     signal_accounts = [
@@ -2767,28 +2413,34 @@ def _manual_contact_rows(user):
                 source="signal_group_raw",
             )
 
-    signal_chats = Chat.objects.all().order_by("-id")[:500]
-    for chat in signal_chats:
-        uuid_candidate = str(chat.source_uuid or "").strip()
-        number_candidate = str(chat.source_number or "").strip()
-        fallback_linked = None
-        if uuid_candidate:
-            fallback_linked = signal_links.get(uuid_candidate)
-        if fallback_linked is None and number_candidate:
-            fallback_linked = signal_links.get(number_candidate)
-        linked = fallback_linked
-        if linked is None:
-            for candidate in (uuid_candidate, number_candidate):
-                linked = signal_links.get(candidate)
-                if linked is not None:
-                    break
-        _register_signal_entity(
-            identifiers_list=[uuid_candidate, number_candidate],
-            is_group=False,
-            detected_name=_clean_detected_name(chat.source_name or chat.account or ""),
-            person=(linked.person if linked else None),
-            source="signal_chat",
+    if not signal_contacts and not signal_groups:
+        signal_chats = (
+            Chat.objects.only("source_uuid", "source_number", "source_name", "account")
+            .order_by("-id")[:250]
         )
+        for chat in signal_chats:
+            uuid_candidate = str(chat.source_uuid or "").strip()
+            number_candidate = str(chat.source_number or "").strip()
+            fallback_linked = None
+            if uuid_candidate:
+                fallback_linked = signal_links.get(uuid_candidate)
+            if fallback_linked is None and number_candidate:
+                fallback_linked = signal_links.get(number_candidate)
+            linked = fallback_linked
+            if linked is None:
+                for candidate in (uuid_candidate, number_candidate):
+                    linked = signal_links.get(candidate)
+                    if linked is not None:
+                        break
+            _register_signal_entity(
+                identifiers_list=[uuid_candidate, number_candidate],
+                is_group=False,
+                detected_name=_clean_detected_name(
+                    chat.source_name or chat.account or ""
+                ),
+                person=(linked.person if linked else None),
+                source="signal_chat",
+            )
 
     for entity in signal_entities.values():
         entity_identifiers = list(entity.get("identifiers") or [])
@@ -2816,18 +2468,27 @@ def _manual_contact_rows(user):
                 [rows[-1]["identifier"]] + rows[-1]["identifier_aliases"]
             ).strip()
 
-    whatsapp_links = {
-        str(row.identifier): row
-        for row in (
-            PersonIdentifier.objects.filter(user=user, service="whatsapp")
-            .select_related("person")
-            .order_by("id")
-        )
-    }
-    wa_contacts = transport.get_runtime_state("whatsapp").get("contacts") or []
-    wa_accounts = transport.get_runtime_state("whatsapp").get("accounts") or []
+    whatsapp_links = {}
+    for row in identifier_rows:
+        if _default_service(row.service) != "whatsapp":
+            continue
+        for candidate in _contact_lookup_keys("whatsapp", row.identifier):
+            whatsapp_links.setdefault(candidate, row)
+
+    whatsapp_names = {}
+
+    def _remember_whatsapp_name(identifier_value: str, name_value: str) -> None:
+        cleaned_name = _clean_detected_name(name_value)
+        if not cleaned_name:
+            return
+        for candidate in _contact_lookup_keys("whatsapp", identifier_value):
+            whatsapp_names.setdefault(candidate, cleaned_name)
+
+    whatsapp_state = transport.get_runtime_state("whatsapp") or {}
+    wa_contacts = whatsapp_state.get("contacts") or []
+    wa_accounts = whatsapp_state.get("accounts") or []
     wa_account_keys = {
-        _normalize_contact_key(value)
+        _contact_lookup_key("whatsapp", value)
         for value in wa_accounts
         if str(value or "").strip()
     }
@@ -2835,19 +2496,28 @@ def _manual_contact_rows(user):
         for item in wa_contacts:
             if not isinstance(item, dict):
                 continue
-            candidate = str(item.get("identifier") or item.get("jid") or "").strip()
+            candidate = str(item.get("jid") or item.get("identifier") or "").strip()
             if not candidate:
                 continue
-            if _normalize_contact_key(candidate) in wa_account_keys:
+            candidate_keys = _contact_lookup_keys("whatsapp", candidate)
+            if candidate_keys and candidate_keys[0] in wa_account_keys:
                 continue
             detected_name = _clean_detected_name(
-                item.get("name") or item.get("chat") or ""
+                item.get("name")
+                or item.get("push_name")
+                or item.get("full_name")
+                or item.get("first_name")
+                or item.get("chat")
+                or ""
             )
             if detected_name.lower() == "linked account":
                 continue
-            linked = whatsapp_links.get(candidate)
-            if linked is None and "@" in candidate:
-                linked = whatsapp_links.get(candidate.split("@", 1)[0])
+            _remember_whatsapp_name(candidate, detected_name)
+            linked = None
+            for lookup_key in candidate_keys:
+                linked = whatsapp_links.get(lookup_key)
+                if linked is not None:
+                    break
             add_row(
                 service="whatsapp",
                 identifier=candidate,
@@ -2856,6 +2526,23 @@ def _manual_contact_rows(user):
                 account=detected_name,
                 detected_name=detected_name,
             )
+
+    for row in rows:
+        if _default_service(row.get("service")) != "whatsapp":
+            continue
+        if row.get("detected_name"):
+            continue
+        for lookup_key in _contact_lookup_keys("whatsapp", row.get("identifier")):
+            detected_name = whatsapp_names.get(lookup_key)
+            if not detected_name:
+                continue
+            row["detected_name"] = detected_name
+            row["person_name"] = (
+                str(row.get("linked_person_name") or "").strip()
+                or detected_name
+                or str(row.get("identifier") or "").strip()
+            )
+            break
 
     rows.sort(
         key=lambda row: (
@@ -2925,6 +2612,14 @@ def _recent_manual_contacts(
                 "identifier": identifier_value,
                 "person_name": str(link.person.name or "").strip() or identifier_value,
             }
+    if current_person_id and current_service_key and current_identifier_value:
+        by_person_service.setdefault(current_person_id, {})
+        by_person_service[current_person_id][current_service_key] = {
+            "identifier": current_identifier_value,
+            "person_name": str(current_person.name or "").strip()
+            if current_person is not None
+            else current_identifier_value,
+        }
     ordered_keys = []
     seen_keys = set()
     recent_values = (
@@ -2966,21 +2661,31 @@ def _recent_manual_contacts(
     for service_key, identifier_value in ordered_keys:
         row = dict(row_by_key.get((service_key, identifier_value)) or {})
         if not row:
-            urls = _compose_urls(
-                service_key,
-                identifier_value,
-                current_person.id if current_person else None,
-            )
+            fallback_person = None
+            if (
+                current_person is not None
+                and service_key == current_service_key
+                and identifier_value == current_identifier_value
+            ):
+                fallback_person = current_person
             row = {
-                "person_name": identifier_value,
-                "linked_person_name": "",
+                "person_name": (
+                    str(fallback_person.name or "").strip()
+                    if fallback_person is not None
+                    else identifier_value
+                )
+                or identifier_value,
+                "linked_person_name": (
+                    str(fallback_person.name or "").strip()
+                    if fallback_person is not None
+                    else ""
+                ),
                 "detected_name": "",
                 "service": service_key,
                 "service_icon_class": _service_icon_class(service_key),
                 "identifier": identifier_value,
-                "compose_url": urls["page_url"],
-                "compose_widget_url": urls["widget_url"],
-                "linked_person": False,
+                "person_id": str(fallback_person.id) if fallback_person else "",
+                "linked_person": bool(fallback_person),
                 "source": "recent",
             }
         row["person_id"] = str(row.get("person_id") or "")
@@ -3017,54 +2722,32 @@ def _recent_manual_contacts(
             selected_identifier = _normalize_recent_identifier(
                 selected_service, selected_identifier
             )
-            selected_urls = _compose_urls(
-                selected_service,
-                selected_identifier,
-                person_id,
-            )
 
             row["service"] = selected_service
             row["service_label"] = _service_label(selected_service)
             row["identifier"] = selected_identifier
-            row["compose_url"] = selected_urls["page_url"]
-            row["compose_widget_url"] = selected_urls["widget_url"]
             row["person_name"] = (
                 str(row.get("linked_person_name") or "").strip()
                 or str(row.get("person_name") or "").strip()
                 or selected_identifier
             )
-
+            service_identifiers = {}
             for svc in ("signal", "whatsapp", "instagram", "xmpp"):
                 svc_identifier = str(
                     (service_map.get(svc) or {}).get("identifier") or ""
                 ).strip()
                 svc_identifier = _normalize_recent_identifier(svc, svc_identifier)
-                row[f"{svc}_identifier"] = svc_identifier
                 if svc_identifier:
-                    svc_urls = _compose_urls(svc, svc_identifier, person_id)
-                    row[f"{svc}_compose_url"] = svc_urls["page_url"]
-                    row[f"{svc}_compose_widget_url"] = svc_urls["widget_url"]
-                else:
-                    row[f"{svc}_compose_url"] = ""
-                    row[f"{svc}_compose_widget_url"] = ""
+                    service_identifiers[svc] = svc_identifier
         else:
             unknown_key = (service_key, identifier_value)
             if unknown_key in seen_unknown:
                 continue
             seen_unknown.add(unknown_key)
             row["service_label"] = _service_label(service_key)
-            for svc in ("signal", "whatsapp", "instagram", "xmpp"):
-                row[f"{svc}_identifier"] = (
-                    _normalize_recent_identifier(service_key, identifier_value)
-                    if svc == service_key
-                    else ""
-                )
-                row[f"{svc}_compose_url"] = (
-                    row.get("compose_url") if svc == service_key else ""
-                )
-                row[f"{svc}_compose_widget_url"] = (
-                    row.get("compose_widget_url") if svc == service_key else ""
-                )
+            service_identifiers = {
+                service_key: _normalize_recent_identifier(service_key, identifier_value)
+            }
 
         row["is_active"] = (
             row.get("service") == current_service_key
@@ -3073,6 +2756,23 @@ def _recent_manual_contacts(
                 str(row.get("identifier") or "").strip(),
             )
             == current_identifier_value
+        )
+        if not person_id:
+            service_identifiers = {
+                service_key: _normalize_recent_identifier(service_key, identifier_value)
+            }
+        if not service_identifiers:
+            service_identifiers = {
+                str(row.get("service") or service_key).strip().lower(): _normalize_recent_identifier(
+                    str(row.get("service") or service_key).strip().lower(),
+                    str(row.get("identifier") or identifier_value).strip(),
+                )
+            }
+        row["service_identifiers"] = service_identifiers
+        row["service_identifiers_json"] = json.dumps(
+            service_identifiers,
+            separators=(",", ":"),
+            sort_keys=True,
         )
         rows.append(row)
         if len(rows) >= limit:
@@ -3151,48 +2851,10 @@ def _panel_context(
     base = _context_base(request.user, service, identifier, person)
     limit = _safe_limit(request.GET.get("limit") or request.POST.get("limit"))
     session_bundle = _load_messages(request.user, base["person_identifier"], limit)
-    conversation = _workspace_conversation_for_person(request.user, base["person"])
-    counterpart_identifiers = _counterpart_identifiers_for_person(
-        request.user, base["person"]
-    )
-    serialized_messages = _serialize_messages_with_artifacts(
-        session_bundle["messages"],
-        counterpart_identifiers=counterpart_identifiers,
-        conversation=conversation,
-    )
-    range_start = (
-        int(session_bundle["messages"][0].ts or 0) if session_bundle["messages"] else 0
-    )
-    range_end = (
-        int(session_bundle["messages"][-1].ts or 0) if session_bundle["messages"] else 0
-    )
-    if range_start <= 0 or range_end <= 0:
-        now_ts = int(time.time() * 1000)
-        range_start = now_ts - (24 * 60 * 60 * 1000)
-        range_end = now_ts
-    (
-        availability_enabled,
-        availability_slices,
-        availability_summary,
-    ) = _compose_availability_payload(
-        user=request.user,
-        person=base["person"],
-        service=base["service"],
-        range_start=range_start,
-        range_end=range_end,
-    )
-    glance_items = _build_glance_items(
-        serialized_messages,
-        person_id=(base["person"].id if base["person"] else None),
-    )
+    serialized_messages = _serialize_messages_with_artifacts(session_bundle["messages"])
     last_ts = 0
     if session_bundle["messages"]:
         last_ts = int(session_bundle["messages"][-1].ts or 0)
-    urls = _compose_urls(
-        base["service"],
-        base["identifier"],
-        base["person"].id if base["person"] else None,
-    )
     ws_token = _compose_ws_token(
         user_id=request.user.id,
         service=base["service"],
@@ -3224,17 +2886,12 @@ def _panel_context(
 
         for service_key in sorted(by_service.keys(), key=_service_order):
             identifier_value = by_service[service_key]
-            option_urls = _compose_urls(
-                service_key, identifier_value, base["person"].id
-            )
             platform_options.append(
                 {
                     "service": service_key,
                     "service_label": _service_label(service_key),
                     "identifier": identifier_value,
                     "person_id": str(base["person"].id),
-                    "page_url": option_urls["page_url"],
-                    "widget_url": option_urls["widget_url"],
                     "is_active": (
                         service_key == base["service"]
                         and identifier_value == base["identifier"]
@@ -3242,15 +2899,12 @@ def _panel_context(
                 }
             )
     elif base["identifier"]:
-        option_urls = _compose_urls(base["service"], base["identifier"], None)
         platform_options.append(
             {
                 "service": base["service"],
                 "service_label": _service_label(base["service"]),
                 "identifier": base["identifier"],
                 "person_id": "",
-                "page_url": option_urls["page_url"],
-                "widget_url": option_urls["widget_url"],
                 "is_active": True,
             }
         )
@@ -3262,16 +2916,6 @@ def _panel_context(
     typing_state = get_person_typing_state(
         user_id=request.user.id,
         person_id=base["person"].id if base["person"] else None,
-    )
-    command_options = _command_options_for_channel(
-        request.user,
-        base["service"],
-        base["identifier"],
-    )
-    bp_binding_summary = _bp_binding_summary_for_channel(
-        request.user,
-        base["service"],
-        base["identifier"],
     )
     recent_contacts = _recent_manual_contacts(
         request.user,
@@ -3306,92 +2950,18 @@ def _panel_context(
         "service": base["service"],
         "identifier": base["identifier"],
         "person": base["person"],
-        "person_identifier": base["person_identifier"],
-        "session": session_bundle["session"],
-        "messages": session_bundle["messages"],
         "serialized_messages": serialized_messages,
-        "glance_items": glance_items,
-        "glance_items_json": json.dumps(glance_items),
         "last_ts": last_ts,
         "limit": limit,
         "notice_message": notice,
         "notice_level": level,
         "render_mode": render_mode,
-        "compose_page_url": urls["page_url"],
-        "compose_widget_url": urls["widget_url"],
-        "compose_workspace_url": (
-            f"{urls['workspace_url']}&{urlencode({'limit': limit})}"
-        ),
-        "compose_drafts_url": reverse("compose_drafts"),
-        "compose_summary_url": reverse("compose_summary"),
-        "compose_engage_preview_url": reverse("compose_engage_preview"),
-        "compose_engage_send_url": reverse("compose_engage_send"),
-        "compose_quick_insights_url": reverse("compose_quick_insights"),
-        "compose_history_sync_url": reverse("compose_history_sync"),
-        "compose_toggle_command_url": reverse("compose_toggle_command"),
-        "command_routing_scoped_url": (
-            f"{reverse('command_routing')}?{urlencode({'service': base['service'], 'identifier': base['identifier'] or ''})}"
-        ),
-        "compose_answer_suggestion_send_url": reverse("compose_answer_suggestion_send"),
         "compose_ws_url": ws_url,
-        "tasks_hub_url": (
-            f"{reverse('tasks_hub')}?{urlencode({'person': str(base['person'].id), 'service': base['service'], 'identifier': base['identifier'] or ''})}"
-            if base["person"]
-            else reverse("tasks_hub")
-        ),
-        "tasks_group_url": reverse(
-            "tasks_group",
-            kwargs={
-                "service": base["service"],
-                "identifier": base["identifier"] or "_",
-            },
-        ),
-        "tasks_settings_scoped_url": (
-            f"{reverse('tasks_settings')}?{urlencode({'service': base['service'], 'identifier': base['identifier'] or ''})}"
-        ),
-        "ai_workspace_url": (
-            f"{reverse('ai_workspace')}?person={base['person'].id}"
-            if base["person"]
-            else reverse("ai_workspace")
-        ),
-        "ai_workspace_graphs_url": (
-            reverse(
-                "ai_workspace_insight_graphs",
-                kwargs={"type": "page", "person_id": base["person"].id},
-            )
-            if base["person"]
-            else ""
-        ),
-        "ai_workspace_info_url": (
-            reverse(
-                "ai_workspace_information",
-                kwargs={"type": "page", "person_id": base["person"].id},
-            )
-            if base["person"]
-            else ""
-        ),
-        "ai_workspace_widget_url": (
-            (
-                f"{reverse('ai_workspace_person', kwargs={'type': 'widget', 'person_id': base['person'].id})}"
-                f"?{urlencode({'limit': limit})}"
-            )
-            if base["person"]
-            else ""
-        ),
         "manual_icon_class": "fa-solid fa-paper-plane",
         "panel_id": f"compose-panel-{unique}",
         "typing_state_json": json.dumps(typing_state),
         "capability_send": supports(base["service"], "send"),
         "capability_send_reason": unsupported_reason(base["service"], "send"),
-        "capability_reactions": supports(base["service"], "reactions"),
-        "capability_reactions_reason": unsupported_reason(base["service"], "reactions"),
-        "availability_enabled": availability_enabled,
-        "availability_slices": availability_slices,
-        "availability_slices_json": json.dumps(availability_slices),
-        "availability_summary": availability_summary,
-        "availability_summary_json": json.dumps(availability_summary),
-        "command_options": command_options,
-        "bp_binding_summary": bp_binding_summary,
         "platform_options": platform_options,
         "recent_contacts": recent_contacts,
         "signal_ingest_warning": signal_ingest_warning,
@@ -3480,11 +3050,7 @@ class ComposeContactMatch(LoginRequiredMixin, View):
         ]
 
     def _context(self, request, notice="", level="info"):
-        people_qs = (
-            Person.objects.filter(user=request.user)
-            .prefetch_related("personidentifier_set")
-            .order_by("name")
-        )
+        people_qs = Person.objects.filter(user=request.user).order_by("name")
         people = list(people_qs)
         candidates = _manual_contact_rows(request.user)
         for row in candidates:
@@ -3848,39 +3414,9 @@ class ComposeThread(LoginRequiredMixin, View):
             )
             if newest:
                 latest_ts = max(latest_ts, int(newest))
-        conversation = _workspace_conversation_for_person(request.user, base["person"])
-        counterpart_identifiers = _counterpart_identifiers_for_person(
-            request.user, base["person"]
-        )
-        range_start = (
-            int(messages[0].ts or 0) if messages else max(0, int(after_ts or 0))
-        )
-        range_end = int(latest_ts or 0)
-        if range_start <= 0 or range_end <= 0:
-            now_ts = int(time.time() * 1000)
-            range_start = now_ts - (24 * 60 * 60 * 1000)
-            range_end = now_ts
-        (
-            _availability_enabled,
-            availability_slices,
-            availability_summary,
-        ) = _compose_availability_payload(
-            user=request.user,
-            person=base["person"],
-            service=base["service"],
-            range_start=range_start,
-            range_end=range_end,
-        )
         payload = {
-            "messages": _serialize_messages_with_artifacts(
-                messages,
-                counterpart_identifiers=counterpart_identifiers,
-                conversation=conversation,
-                seed_previous=seed_previous,
-            ),
+            "messages": _serialize_messages_with_artifacts(messages),
             "last_ts": latest_ts,
-            "availability_slices": availability_slices,
-            "availability_summary": availability_summary,
             "typing": get_person_typing_state(
                 user_id=request.user.id,
                 person_id=base["person"].id if base["person"] else None,
