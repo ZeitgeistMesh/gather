@@ -159,7 +159,7 @@ core/static/admin
 core/static/debug_toolbar
 signal-cli-config/
 docker/data/
-static/
+/static/
 auth_debug.log
 genv
 oom
@@ -167,5 +167,8 @@ node_modules/
 .podman/
 .beads/
 .sisyphus/
+.codex-cli/
+.ship-safe/
+.uwsgi-reload
 
 .container-home/
