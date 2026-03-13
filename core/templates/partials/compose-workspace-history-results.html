@@ -28,6 +28,7 @@
             <div class="buttons are-small m-0">
               <button
                 class="button is-small is-link is-light"
+                data-gia-widget-id="{{ row.compose_widget_id }}"
                 hx-get="{{ row.compose_widget_url }}"
                 hx-include="#{{ browser_form_id }}"
                 hx-target="#widgets-here"

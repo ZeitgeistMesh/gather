@@ -1,5 +1,7 @@
 <div class="compose-row {% if msg.outgoing %}is-out{% else %}is-in{% endif %}{% if msg.is_deleted %} is-deleted{% endif %}" data-ts="{{ msg.ts }}" data-message-id="{{ msg.id }}"{% if msg.reply_to_id %} data-reply-to-id="{{ msg.reply_to_id }}"{% endif %} data-reply-snippet="{{ msg.display_text|default:msg.text|default:''|truncatechars:120|escape }}">
-  <article class="compose-bubble {% if msg.outgoing %}is-out{% else %}is-in{% endif %}">
+  <article
+    class="compose-bubble {% if msg.outgoing %}is-out{% else %}is-in{% endif %}"
+    title="Source: {{ msg.source_label }}{% if msg.author %} · {{ msg.author }}{% endif %}">
     {% if msg.reply_to_id %}
       <div class="compose-reply-ref" data-reply-target-id="{{ msg.reply_to_id }}">
         <button type="button" class="compose-reply-link" title="Jump to referenced message">
@@ -7,9 +9,6 @@
         </button>
       </div>
     {% endif %}
-    <div class="compose-source-badge-wrap">
-      <span class="tag is-light gia-badge compose-source-badge source-{{ msg.source_service|default:'web'|lower }}">{{ msg.source_label }}</span>
-    </div>
     {% if msg.image_urls %}
       {% for image_url in msg.image_urls %}
         <figure class="compose-media">
@@ -34,9 +33,9 @@
       </figure>
     {% endif %}
     {% if not msg.hide_text %}
-      <p class="compose-body">{{ msg.display_text|default:"(no text)" }}</p>
+      <p class="compose-body is-size-7">{{ msg.display_text|default:"(no text)" }}</p>
     {% else %}
-      <p class="compose-body compose-image-fallback is-hidden">(no text)</p>
+      <p class="compose-body compose-image-fallback is-hidden is-size-7">(no text)</p>
     {% endif %}
     {% if msg.edit_count %}
       <details class="compose-edit-history">
@@ -71,7 +70,7 @@
         {% endfor %}
       </div>
     {% endif %}
-    <p class="compose-msg-meta">
+    <p class="compose-msg-meta is-size-7" title="Source: {{ msg.source_label }}">
       {{ msg.display_ts }}{% if msg.author %} · {{ msg.author }}{% endif %}
       {% if msg.is_edited %}
         <span class="tag is-light gia-badge compose-msg-flag is-edited" title="Message edited{% if msg.last_edit_display %} at {{ msg.last_edit_display }}{% endif %}">edited</span>

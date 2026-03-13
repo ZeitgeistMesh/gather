@@ -343,11 +343,6 @@ urlpatterns = [
         name="compose_summary",
     ),
     path(
-        "compose/quick-insights/",
-        compose.ComposeQuickInsights.as_view(),
-        name="compose_quick_insights",
-    ),
-    path(
         "compose/engage/preview/",
         compose.ComposeEngagePreview.as_view(),
         name="compose_engage_preview",

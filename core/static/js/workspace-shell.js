@@ -1,6 +1,7 @@
 (function () {
   const WIDGET_SHELL_SELECTOR = ".js-gia-widget-shell";
   const WIDGET_SPAWN_SELECTOR = ".js-widget-spawn-trigger";
+  const WIDGET_LOAD_TARGET_SELECTOR = '[hx-target="#widgets-here"], [data-widget-url]';
   const WIDGET_ACTION_SELECTOR = ".js-gia-widget-action";
   const TASKBAR_SELECTOR = "#gia-taskbar";
   const TASKBAR_ITEMS_SELECTOR = "#gia-taskbar-items";
@@ -18,13 +19,22 @@
     styles: {},
     scripts: {},
   };
+  let widgetShellProcessingChain = Promise.resolve();
   const workspaceState = {
     order: [],
     minimized: new Map(),
+    pendingWidgetIds: new Set(),
     activeWidgetId: "",
+    anchorWidgetId: "",
+    pendingSpawnSourceId: "",
+    pendingSpawnTs: 0,
+    lastSpawnedId: "",
     snapLeftId: "",
     snapRightId: "",
+    snapTopId: "",
+    snapBottomId: "",
     snapAssistantSourceId: "",
+    snapAssistantMode: "",
   };
 
   function withDocumentRoot(root) {
@@ -76,6 +86,25 @@
     return id ? document.getElementById(id) : null;
   }
 
+  function writeGridPositionAttrs(widgetNode, layoutItem) {
+    if (!widgetNode || !layoutItem) {
+      return;
+    }
+    widgetNode.setAttribute("gs-id", String(widgetNode.id || ""));
+    ["x", "y", "w", "h"].forEach(function (key) {
+      const value = Number(layoutItem[key]);
+      if (!Number.isFinite(value)) {
+        return;
+      }
+      const attr = "gs-" + key;
+      if ((key === "w" || key === "h") && value <= 1) {
+        widgetNode.removeAttribute(attr);
+        return;
+      }
+      widgetNode.setAttribute(attr, String(value));
+    });
+  }
+
   function syncKnownWidgetOrder() {
     const ordered = workspaceState.order.filter(function (widgetId, index, items) {
       return !!widgetId && items.indexOf(widgetId) === index && hasWidget(widgetId);
@@ -106,6 +135,23 @@
 
   function hasWidget(widgetId) {
     return !!getWidgetNode(widgetId);
+  }
+
+  function getAnchorWidgetId(visibleIds) {
+    const ids = Array.isArray(visibleIds) && visibleIds.length
+      ? visibleIds.map(function (value) {
+          return String(value || "").trim();
+        })
+      : getVisibleWidgetIds();
+    const explicitAnchorId = String(workspaceState.anchorWidgetId || "").trim();
+    if (
+      explicitAnchorId
+      && ids.includes(explicitAnchorId)
+      && !workspaceState.minimized.has(explicitAnchorId)
+    ) {
+      return explicitAnchorId;
+    }
+    return "";
   }
 
   function executeWidgetScript(scriptNode) {
@@ -252,8 +298,106 @@
     return value || "fa-solid fa-window-maximize";
   }
 
+  function getWidgetMeta(widgetId) {
+    const node = getWidgetNode(widgetId);
+    const minimizedMeta = workspaceState.minimized.get(widgetId) || null;
+    return {
+      id: widgetId,
+      node: node,
+      minimized: workspaceState.minimized.has(widgetId),
+      title: minimizedMeta && minimizedMeta.title
+        ? String(minimizedMeta.title)
+        : getWidgetTitle(node),
+      iconClass: minimizedMeta && minimizedMeta.iconClass
+        ? String(minimizedMeta.iconClass)
+        : getWidgetIconClass(node),
+    };
+  }
+
+  function normalizeComposeWidgetSegment(value) {
+    const cleaned = String(value || "")
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "");
+    return cleaned || "none";
+  }
+
+  function buildComposeWidgetIdFromUrl(urlValue) {
+    const raw = String(urlValue || "").trim();
+    if (!raw) {
+      return "";
+    }
+    try {
+      const parsed = new URL(raw, window.location.origin);
+      if (!/\/compose\/widget\/?$/.test(parsed.pathname)) {
+        return "";
+      }
+      const service = normalizeComposeWidgetSegment(parsed.searchParams.get("service"));
+      const identifier = normalizeComposeWidgetSegment(
+        String(parsed.searchParams.get("identifier") || "").split("@", 1)[0]
+      );
+      const person = normalizeComposeWidgetSegment(parsed.searchParams.get("person"));
+      return ["widget", "compose-widget", service, identifier, person].join("-");
+    } catch (_err) {
+      return "";
+    }
+  }
+
+  function getWidgetUrlFromTrigger(trigger) {
+    if (!trigger || typeof trigger.getAttribute !== "function") {
+      return "";
+    }
+    return String(
+      trigger.getAttribute("data-widget-url")
+      || trigger.getAttribute("hx-get")
+      || ""
+    ).trim();
+  }
+
+  function getRequestedWidgetIdFromTrigger(trigger) {
+    if (!trigger || typeof trigger.getAttribute !== "function") {
+      return "";
+    }
+    const explicitId = String(trigger.getAttribute("data-gia-widget-id") || "").trim();
+    if (explicitId) {
+      return explicitId;
+    }
+    return buildComposeWidgetIdFromUrl(getWidgetUrlFromTrigger(trigger));
+  }
+
+  function clearPendingWidgetRequest(trigger) {
+    if (!trigger || !trigger.dataset) {
+      return;
+    }
+    const widgetId = String(trigger.dataset.giaPendingWidgetId || "").trim();
+    if (widgetId) {
+      workspaceState.pendingWidgetIds.delete(widgetId);
+    }
+    delete trigger.dataset.giaPendingWidgetId;
+  }
+
+  function activateExistingWidget(widgetId) {
+    const id = String(widgetId || "").trim();
+    if (!id || !hasWidget(id)) {
+      return false;
+    }
+    if (workspaceState.minimized.has(id)) {
+      restoreWidget(id);
+    } else {
+      setActiveWidget(id);
+      syncWidgetChrome();
+      renderTaskbar();
+    }
+    if (window.GIAComposePanel && typeof window.GIAComposePanel.scrollWidgetToLatest === "function") {
+      window.GIAComposePanel.scrollWidgetToLatest(id);
+    }
+    return true;
+  }
+
   function clearSnapAssistant() {
     workspaceState.snapAssistantSourceId = "";
+    workspaceState.snapAssistantMode = "";
     const assistant = getSnapAssistant();
     if (assistant) {
       assistant.classList.add("is-hidden");
@@ -265,21 +409,62 @@
   }
 
   function normalizeSnapState() {
+    if (
+      workspaceState.anchorWidgetId
+      && (
+        !hasWidget(workspaceState.anchorWidgetId)
+        || workspaceState.minimized.has(workspaceState.anchorWidgetId)
+      )
+    ) {
+      workspaceState.anchorWidgetId = "";
+    }
     if (!hasWidget(workspaceState.snapLeftId)) {
       workspaceState.snapLeftId = "";
     }
     if (!hasWidget(workspaceState.snapRightId)) {
       workspaceState.snapRightId = "";
     }
+    if (!hasWidget(workspaceState.snapTopId)) {
+      workspaceState.snapTopId = "";
+    }
+    if (!hasWidget(workspaceState.snapBottomId)) {
+      workspaceState.snapBottomId = "";
+    }
     if (workspaceState.snapLeftId && workspaceState.snapLeftId === workspaceState.snapRightId) {
       workspaceState.snapRightId = "";
+    }
+    if (workspaceState.snapTopId && workspaceState.snapTopId === workspaceState.snapBottomId) {
+      workspaceState.snapBottomId = "";
+    }
+    if (workspaceState.snapTopId || workspaceState.snapBottomId) {
+      workspaceState.snapLeftId = "";
+      workspaceState.snapRightId = "";
+    }
+    if (workspaceState.snapLeftId || workspaceState.snapRightId) {
+      workspaceState.snapTopId = "";
+      workspaceState.snapBottomId = "";
     }
     if (
       workspaceState.snapAssistantSourceId
       && workspaceState.snapAssistantSourceId !== workspaceState.snapLeftId
+      && workspaceState.snapAssistantSourceId !== workspaceState.snapTopId
     ) {
       workspaceState.snapAssistantSourceId = "";
+      workspaceState.snapAssistantMode = "";
     }
+  }
+
+  function getSnapAssistantMeta() {
+    if (workspaceState.snapAssistantMode === "vertical") {
+      return {
+        title: "Snap Bottom",
+        message: "Choose a second window for the bottom side.",
+      };
+    }
+    return {
+      title: "Snap Right",
+      message: "Choose a second window for the right side.",
+    };
   }
 
   function setActiveWidget(widgetId) {
@@ -297,7 +482,71 @@
     if (widgetNode) {
       widgetNode.classList.add("is-gia-active");
     }
+    syncWidgetChrome();
     renderTaskbar();
+  }
+
+  function syncWidgetChrome() {
+    const anchorId = getAnchorWidgetId(syncKnownWidgetOrder());
+    toArray(document.querySelectorAll(".grid-stack-item[id]")).forEach(function (node) {
+      const widgetId = String(node.id || "").trim();
+      const spawned = widgetId && widgetId === workspaceState.lastSpawnedId;
+      const gridNode = node.gridstackNode || null;
+      const atLeftEdge = !!(
+        gridNode
+        && Number(gridNode.x || 0) === 0
+        && Number(gridNode.w || GRID_COLUMNS) < GRID_COLUMNS
+      );
+      const atRightEdge = !!(
+        gridNode
+        && Number((gridNode.x || 0) + (gridNode.w || GRID_COLUMNS)) === GRID_COLUMNS
+        && Number(gridNode.w || GRID_COLUMNS) < GRID_COLUMNS
+      );
+      node.classList.toggle("is-gia-anchor", widgetId === anchorId);
+      node.classList.toggle("is-gia-spawned", spawned);
+      node.querySelectorAll('.js-gia-widget-action[data-gia-action="snap-left"]').forEach(
+        function (button) {
+          const icon = button.querySelector("i");
+          const label = atLeftEdge ? "Choose window for right side" : "Snap window left";
+          button.setAttribute("aria-label", label);
+          button.setAttribute("title", label);
+          button.classList.toggle("is-link", atLeftEdge);
+          if (icon) {
+            icon.className = atLeftEdge
+              ? "fa-solid fa-table-columns"
+              : "fa-solid fa-arrow-left";
+          }
+        }
+      );
+      node.querySelectorAll('.js-gia-widget-action[data-gia-action="snap-right"]').forEach(
+        function (button) {
+          const icon = button.querySelector("i");
+          const label = atRightEdge ? "Choose window for left side" : "Snap window right";
+          button.setAttribute("aria-label", label);
+          button.setAttribute("title", label);
+          button.classList.toggle("is-link", atRightEdge);
+          if (icon) {
+            icon.className = atRightEdge
+              ? "fa-solid fa-table-columns"
+              : "fa-solid fa-arrow-right";
+          }
+        }
+      );
+    });
+  }
+
+  function flashSpawnedWidget(widgetNode) {
+    if (!widgetNode || !widgetNode.id) {
+      return;
+    }
+    workspaceState.lastSpawnedId = widgetNode.id;
+    syncWidgetChrome();
+    window.setTimeout(function () {
+      if (workspaceState.lastSpawnedId === widgetNode.id) {
+        workspaceState.lastSpawnedId = "";
+        syncWidgetChrome();
+      }
+    }, 1800);
   }
 
   function bindWidgetLifecycle(widgetNode) {
@@ -324,6 +573,31 @@
     }
     bindWidgetLifecycle(widgetNode);
     setActiveWidget(widgetNode.id);
+  }
+
+  function rememberPendingSpawn(trigger) {
+    const sourceWidget = trigger && trigger.closest
+      ? trigger.closest(".grid-stack-item[id]")
+      : null;
+    const sourceId = String(sourceWidget && sourceWidget.id ? sourceWidget.id : "").trim();
+    workspaceState.pendingSpawnSourceId = sourceId;
+    workspaceState.pendingSpawnTs = Date.now();
+    if (sourceId) {
+      workspaceState.anchorWidgetId = sourceId;
+      syncWidgetChrome();
+      renderTaskbar();
+    }
+  }
+
+  function consumePendingSpawnContext() {
+    const sourceId = String(workspaceState.pendingSpawnSourceId || "").trim();
+    const spawnTs = Number(workspaceState.pendingSpawnTs || 0);
+    workspaceState.pendingSpawnSourceId = "";
+    workspaceState.pendingSpawnTs = 0;
+    if (!sourceId || (spawnTs > 0 && Date.now() - spawnTs > 15000)) {
+      return { sourceId: "" };
+    }
+    return { sourceId: sourceId };
   }
 
   function renderTaskbar() {
@@ -373,27 +647,31 @@
       item.appendChild(link);
       itemsNode.appendChild(item);
     });
+    syncWidgetChrome();
     taskbar.classList.remove("is-hidden");
   }
 
-  function buildSnapAssistantOption(widgetId, widgetNode) {
+  function buildSnapAssistantOption(widgetMeta) {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "button is-light js-gia-snap-target";
-    button.dataset.giaWidgetId = widgetId;
+    button.dataset.giaWidgetId = widgetMeta.id;
+    if (widgetMeta.minimized) {
+      button.dataset.giaWidgetState = "minimized";
+    }
     const leftGroup = document.createElement("span");
     leftGroup.className = "is-inline-flex is-align-items-center";
     const iconWrap = document.createElement("span");
     iconWrap.className = "icon is-small mr-2";
     const icon = document.createElement("i");
-    icon.className = getWidgetIconClass(widgetNode);
+    icon.className = widgetMeta.iconClass;
     iconWrap.appendChild(icon);
     const label = document.createElement("span");
-    label.textContent = getWidgetTitle(widgetNode);
+    label.textContent = widgetMeta.title;
     leftGroup.appendChild(iconWrap);
     leftGroup.appendChild(label);
     const actionLabel = document.createElement("span");
-    actionLabel.textContent = "Use";
+    actionLabel.textContent = widgetMeta.minimized ? "Restore" : "Use";
     button.appendChild(leftGroup);
     button.appendChild(actionLabel);
     return button;
@@ -411,17 +689,26 @@
       clearSnapAssistant();
       return;
     }
-    const candidates = getVisibleWidgetNodes().filter(function (node) {
-      return node.id !== sourceId;
+    const candidates = syncKnownWidgetOrder().filter(function (widgetId) {
+      return widgetId !== sourceId && hasWidget(widgetId);
     });
     if (!candidates.length) {
       clearSnapAssistant();
       return;
     }
     options.innerHTML = "";
-    candidates.forEach(function (node) {
-      options.appendChild(buildSnapAssistantOption(node.id, node));
+    candidates.forEach(function (widgetId) {
+      options.appendChild(buildSnapAssistantOption(getWidgetMeta(widgetId)));
     });
+    const meta = getSnapAssistantMeta();
+    const headingText = assistant.querySelector(".gia-snap-assistant-title");
+    if (headingText) {
+      headingText.textContent = meta.title;
+    }
+    const bodyText = assistant.querySelector(".gia-snap-assistant-message");
+    if (bodyText) {
+      bodyText.textContent = meta.message;
+    }
     assistant.classList.remove("is-hidden");
   }
 
@@ -454,6 +741,9 @@
     const cellHeight = Math.max(32, Math.floor(height / GRID_ROWS));
     gridElement.style.height = height + "px";
     window.grid.cellHeight(cellHeight);
+    if (typeof window.grid.setAnimation === "function") {
+      window.grid.setAnimation(!window.matchMedia(MOBILE_MEDIA_QUERY).matches);
+    }
     if (typeof window.grid.column === "function") {
       window.grid.column(GRID_COLUMNS);
     }
@@ -549,35 +839,177 @@
     });
   }
 
-  function buildSnappedLayout(profile) {
-    if (profile.isMobile) {
+  function buildWorkspaceLayoutItems(widgetNodes, profile) {
+    const snappedLayout = buildSnappedLayout(profile);
+    const anchoredLayout = snappedLayout ? null : buildAnchoredLayout(widgetNodes, profile);
+    return snappedLayout || anchoredLayout || buildDefaultLayout(widgetNodes, profile);
+  }
+
+  function buildIncomingLayout(widgetNode, spawnSourceId) {
+    if (!widgetNode) {
       return null;
     }
-    const leftNode = getWidgetNode(workspaceState.snapLeftId);
-    const rightNode = getWidgetNode(workspaceState.snapRightId);
-    if (!leftNode || !rightNode) {
+    const sourceId = String(spawnSourceId || "").trim();
+    const profile = getLayoutProfile();
+    const existingNodes = getVisibleWidgetNodes().filter(function (node) {
+      return node.id !== widgetNode.id;
+    });
+    let widgetNodes = existingNodes.slice();
+    if (sourceId) {
+      const sourceIndex = widgetNodes.findIndex(function (node) {
+        return node.id === sourceId;
+      });
+      if (sourceIndex >= 0) {
+        widgetNodes.splice(sourceIndex + 1, 0, widgetNode);
+      } else {
+        widgetNodes.push(widgetNode);
+      }
+    } else {
+      widgetNodes.push(widgetNode);
+    }
+    const previousSpawnedId = workspaceState.lastSpawnedId;
+    if (sourceId && sourceId !== widgetNode.id) {
+      workspaceState.lastSpawnedId = widgetNode.id;
+    }
+    const layoutItems = buildWorkspaceLayoutItems(widgetNodes, profile);
+    workspaceState.lastSpawnedId = previousSpawnedId;
+    return layoutItems.find(function (item) {
+      return item && item.node === widgetNode;
+    }) || null;
+  }
+
+  function buildAnchoredLayout(widgetNodes, profile) {
+    if (!widgetNodes.length || widgetNodes.length < 2) {
       return null;
     }
-    if (leftNode.parentElement !== getGridElement()) {
+    const anchorId = getAnchorWidgetId(
+      widgetNodes.map(function (node) {
+        return node.id;
+      })
+    );
+    if (!anchorId) {
       return null;
     }
-    if (rightNode.parentElement !== getGridElement()) {
+    const anchorNode = widgetNodes.find(function (node) {
+      return node.id === anchorId;
+    });
+    if (!anchorNode) {
       return null;
     }
-    return [
+    let secondaryNodes = widgetNodes.filter(function (node) {
+      return node.id !== anchorId;
+    });
+    const spawnedIndex = secondaryNodes.findIndex(function (node) {
+      return node.id === workspaceState.lastSpawnedId;
+    });
+    if (spawnedIndex > 0) {
+      secondaryNodes = [secondaryNodes[spawnedIndex]].concat(
+        secondaryNodes.filter(function (_node, index) {
+          return index !== spawnedIndex;
+        })
+      );
+    }
+    if (!secondaryNodes.length) {
+      return null;
+    }
+    if (profile.isMobile || !profile.isDesktop) {
+      return [
+        {
+          node: anchorNode,
+          x: 0,
+          y: 0,
+          w: GRID_COLUMNS,
+          h: GRID_ROWS / 2,
+        },
+        {
+          node: secondaryNodes[0],
+          x: 0,
+          y: GRID_ROWS / 2,
+          w: GRID_COLUMNS,
+          h: GRID_ROWS / 2,
+        },
+      ];
+    }
+    const stackedNodes = secondaryNodes.slice(0, 3);
+    const layoutItems = [
       {
-        node: leftNode,
+        node: anchorNode,
         x: 0,
         y: 0,
         w: GRID_COLUMNS / 2,
         h: GRID_ROWS,
       },
-      {
-        node: rightNode,
+    ];
+    const baseHeight = Math.floor(GRID_ROWS / stackedNodes.length);
+    let offsetY = 0;
+    stackedNodes.forEach(function (node, index) {
+      const height = index === stackedNodes.length - 1
+        ? GRID_ROWS - offsetY
+        : baseHeight;
+      layoutItems.push({
+        node: node,
         x: GRID_COLUMNS / 2,
-        y: 0,
+        y: offsetY,
         w: GRID_COLUMNS / 2,
-        h: GRID_ROWS,
+        h: height,
+      });
+      offsetY += height;
+    });
+    return layoutItems;
+  }
+
+  function buildSnappedLayout(profile) {
+    const gridElement = getGridElement();
+    const leftNode = getWidgetNode(workspaceState.snapLeftId);
+    const rightNode = getWidgetNode(workspaceState.snapRightId);
+    if (
+      leftNode
+      && rightNode
+      && leftNode.parentElement === gridElement
+      && rightNode.parentElement === gridElement
+      && !profile.isMobile
+    ) {
+      return [
+        {
+          node: leftNode,
+          x: 0,
+          y: 0,
+          w: GRID_COLUMNS / 2,
+          h: GRID_ROWS,
+        },
+        {
+          node: rightNode,
+          x: GRID_COLUMNS / 2,
+          y: 0,
+          w: GRID_COLUMNS / 2,
+          h: GRID_ROWS,
+        },
+      ];
+    }
+    const topNode = getWidgetNode(workspaceState.snapTopId);
+    const bottomNode = getWidgetNode(workspaceState.snapBottomId);
+    if (
+      !topNode
+      || !bottomNode
+      || topNode.parentElement !== gridElement
+      || bottomNode.parentElement !== gridElement
+    ) {
+      return null;
+    }
+    return [
+      {
+        node: topNode,
+        x: 0,
+        y: 0,
+        w: GRID_COLUMNS,
+        h: GRID_ROWS / 2,
+      },
+      {
+        node: bottomNode,
+        x: 0,
+        y: GRID_ROWS / 2,
+        w: GRID_COLUMNS,
+        h: GRID_ROWS / 2,
       },
     ];
   }
@@ -615,7 +1047,8 @@
       workspaceState.activeWidgetId = "";
       return;
     }
-    workspaceState.activeWidgetId = visibleIds[visibleIds.length - 1];
+    const anchorId = getAnchorWidgetId(visibleIds);
+    workspaceState.activeWidgetId = anchorId || visibleIds[visibleIds.length - 1];
   }
 
   function minimizeWidget(widgetId, options) {
@@ -632,6 +1065,9 @@
     if (workspaceState.activeWidgetId === widgetId) {
       chooseFallbackActiveWidget();
     }
+    if (workspaceState.lastSpawnedId === widgetId) {
+      workspaceState.lastSpawnedId = "";
+    }
     if (workspaceState.snapLeftId === widgetId) {
       workspaceState.snapLeftId = "";
       workspaceState.snapRightId = "";
@@ -640,6 +1076,18 @@
     if (workspaceState.snapRightId === widgetId) {
       workspaceState.snapRightId = "";
       clearSnapAssistant();
+    }
+    if (workspaceState.snapTopId === widgetId) {
+      workspaceState.snapTopId = "";
+      workspaceState.snapBottomId = "";
+      clearSnapAssistant();
+    }
+    if (workspaceState.snapBottomId === widgetId) {
+      workspaceState.snapBottomId = "";
+      clearSnapAssistant();
+    }
+    if (workspaceState.anchorWidgetId === widgetId) {
+      workspaceState.anchorWidgetId = "";
     }
     detachWidgetFromGrid(widgetNode);
     const stash = getWorkspaceStash();
@@ -676,11 +1124,23 @@
     if (workspaceState.activeWidgetId === widgetId) {
       workspaceState.activeWidgetId = "";
     }
+    if (workspaceState.anchorWidgetId === widgetId) {
+      workspaceState.anchorWidgetId = "";
+    }
+    if (workspaceState.lastSpawnedId === widgetId) {
+      workspaceState.lastSpawnedId = "";
+    }
     if (workspaceState.snapLeftId === widgetId) {
       workspaceState.snapLeftId = "";
     }
     if (workspaceState.snapRightId === widgetId) {
       workspaceState.snapRightId = "";
+    }
+    if (workspaceState.snapTopId === widgetId) {
+      workspaceState.snapTopId = "";
+    }
+    if (workspaceState.snapBottomId === widgetId) {
+      workspaceState.snapBottomId = "";
     }
     if (workspaceState.snapAssistantSourceId === widgetId) {
       clearSnapAssistant();
@@ -710,20 +1170,25 @@
   function enforceVisibleLimit(profile) {
     normalizeSnapState();
     const snappedLayout = buildSnappedLayout(profile);
+    const anchorId = getAnchorWidgetId(syncKnownWidgetOrder());
     const visibleIds = getVisibleWidgetIds();
-    const protectedIds = new Set(
+    const hardProtectedIds = new Set([anchorId].filter(Boolean));
+    const softProtectedIds = new Set(
       [
         workspaceState.activeWidgetId,
         workspaceState.snapLeftId,
         workspaceState.snapRightId,
+        workspaceState.snapTopId,
+        workspaceState.snapBottomId,
       ].filter(Boolean)
     );
-    const maxVisible = snappedLayout ? 2 : profile.maxVisible;
+    const anchoredMobileSplit = !snappedLayout && !!anchorId && profile.isMobile;
+    const maxVisible = snappedLayout ? 2 : anchoredMobileSplit ? 2 : profile.maxVisible;
     if (visibleIds.length <= maxVisible) {
       return;
     }
     const removableIds = visibleIds.filter(function (widgetId) {
-      return !protectedIds.has(widgetId);
+      return !hardProtectedIds.has(widgetId) && !softProtectedIds.has(widgetId);
     });
     while (getVisibleWidgetIds().length > maxVisible && removableIds.length) {
       minimizeWidget(removableIds.shift(), { skipLayout: true });
@@ -731,7 +1196,9 @@
     const remainingIds = getVisibleWidgetIds();
     while (remainingIds.length > maxVisible) {
       const candidate = remainingIds.find(function (widgetId) {
-        return widgetId !== workspaceState.activeWidgetId;
+        return !hardProtectedIds.has(widgetId) && !softProtectedIds.has(widgetId);
+      }) || remainingIds.find(function (widgetId) {
+        return !hardProtectedIds.has(widgetId);
       });
       if (!candidate) {
         break;
@@ -746,6 +1213,34 @@
       return;
     }
     syncGridMetrics();
+    layoutItems.forEach(function (item) {
+      writeGridPositionAttrs(item.node, item);
+    });
+    const canLoadAtomically = typeof window.grid.load === "function"
+      && layoutItems.every(function (item) {
+        return !!(
+          item
+          && item.node
+          && item.node.id
+          && item.node.gridstackNode
+          && String(item.node.gridstackNode.id || "") === String(item.node.id || "")
+        );
+      });
+    if (canLoadAtomically) {
+      window.grid.load(
+        layoutItems.map(function (item) {
+          return {
+            id: item.node.id,
+            x: item.x,
+            y: item.y,
+            w: item.w,
+            h: item.h,
+          };
+        }),
+        false
+      );
+      return;
+    }
     if (typeof window.grid.batchUpdate === "function") {
       window.grid.batchUpdate(true);
     }
@@ -770,8 +1265,8 @@
     const profile = getLayoutProfile();
     enforceVisibleLimit(profile);
     renderSnapAssistant();
-    const snappedLayout = buildSnappedLayout(profile);
-    const layoutItems = snappedLayout || buildDefaultLayout(getVisibleWidgetNodes(), profile);
+    const visibleNodes = getVisibleWidgetNodes();
+    const layoutItems = buildWorkspaceLayoutItems(visibleNodes, profile);
     applyLayout(layoutItems);
     if (!workspaceState.activeWidgetId && layoutItems.length) {
       setActiveWidget(layoutItems[layoutItems.length - 1].node.id);
@@ -792,6 +1287,10 @@
       workspaceState.snapLeftId = "";
       workspaceState.snapRightId = "";
     }
+    if (workspaceState.snapTopId === widgetId || workspaceState.snapBottomId === widgetId) {
+      workspaceState.snapTopId = "";
+      workspaceState.snapBottomId = "";
+    }
     if (workspaceState.snapAssistantSourceId === widgetId) {
       clearSnapAssistant();
     }
@@ -799,17 +1298,47 @@
     layoutWorkspace();
   }
 
-  function chooseSnapCandidate(excludeId) {
-    const candidates = getVisibleWidgetNodes().filter(function (node) {
-      return node.id !== excludeId;
+  function getSnapCandidateIds(excludeId, options) {
+    const config = options || {};
+    const candidates = [];
+    const pushCandidate = function (widgetId) {
+      const id = String(widgetId || "").trim();
+      if (!id || id === excludeId || candidates.includes(id) || !hasWidget(id)) {
+        return;
+      }
+      candidates.push(id);
+    };
+    const visibleIds = getVisibleWidgetIds().filter(function (widgetId) {
+      return widgetId !== excludeId;
     });
-    if (!candidates.length) {
+    pushCandidate(getAnchorWidgetId(visibleIds));
+    pushCandidate(workspaceState.activeWidgetId);
+    visibleIds.forEach(pushCandidate);
+    if (config.includeMinimized) {
+      getLockedWidgetIds().forEach(pushCandidate);
+      syncKnownWidgetOrder().forEach(function (widgetId) {
+        if (workspaceState.minimized.has(widgetId)) {
+          pushCandidate(widgetId);
+        }
+      });
+    }
+    return candidates;
+  }
+
+  function chooseSnapCandidate(excludeId, options) {
+    const candidates = getSnapCandidateIds(excludeId, options);
+    return candidates.length ? candidates[0] : "";
+  }
+
+  function ensureWidgetVisible(widgetId) {
+    const id = String(widgetId || "").trim();
+    if (!id) {
       return "";
     }
-    const active = candidates.find(function (node) {
-      return node.id === workspaceState.activeWidgetId;
-    });
-    return active ? active.id : candidates[candidates.length - 1].id;
+    if (workspaceState.minimized.has(id)) {
+      restoreWidget(id, { skipLayout: true });
+    }
+    return id;
   }
 
   function snapWidgetLeft(widgetId) {
@@ -817,9 +1346,18 @@
     if (!id) {
       return;
     }
+    const candidates = getSnapCandidateIds(id, { includeMinimized: true });
+    workspaceState.snapTopId = "";
+    workspaceState.snapBottomId = "";
     workspaceState.snapLeftId = id;
-    workspaceState.snapRightId = "";
-    workspaceState.snapAssistantSourceId = id;
+    if (candidates.length === 1) {
+      workspaceState.snapRightId = ensureWidgetVisible(candidates[0]);
+      clearSnapAssistant();
+    } else {
+      workspaceState.snapRightId = "";
+      workspaceState.snapAssistantSourceId = id;
+      workspaceState.snapAssistantMode = "horizontal";
+    }
     setActiveWidget(id);
     layoutWorkspace();
   }
@@ -830,8 +1368,12 @@
       return;
     }
     if (!workspaceState.snapLeftId || workspaceState.snapLeftId === id) {
-      workspaceState.snapLeftId = chooseSnapCandidate(id);
+      workspaceState.snapLeftId = ensureWidgetVisible(
+        chooseSnapCandidate(id, { includeMinimized: true })
+      );
     }
+    workspaceState.snapTopId = "";
+    workspaceState.snapBottomId = "";
     workspaceState.snapRightId = id;
     clearSnapAssistant();
     setActiveWidget(id);
@@ -843,7 +1385,58 @@
     if (!id) {
       return;
     }
+    ensureWidgetVisible(id);
+    workspaceState.snapTopId = "";
+    workspaceState.snapBottomId = "";
     workspaceState.snapRightId = id;
+    clearSnapAssistant();
+    setActiveWidget(id);
+    layoutWorkspace();
+  }
+
+  function snapWidgetTop(widgetId) {
+    const id = String(widgetId || "").trim();
+    if (!id) {
+      return;
+    }
+    const partnerId = ensureWidgetVisible(
+      chooseSnapCandidate(id, { includeMinimized: true })
+    );
+    workspaceState.snapLeftId = "";
+    workspaceState.snapRightId = "";
+    workspaceState.snapTopId = id;
+    workspaceState.snapBottomId = partnerId;
+    clearSnapAssistant();
+    setActiveWidget(id);
+    layoutWorkspace();
+  }
+
+  function snapWidgetBottom(widgetId) {
+    const id = String(widgetId || "").trim();
+    if (!id) {
+      return;
+    }
+    const partnerId = ensureWidgetVisible(
+      chooseSnapCandidate(id, { includeMinimized: true })
+    );
+    workspaceState.snapLeftId = "";
+    workspaceState.snapRightId = "";
+    workspaceState.snapTopId = partnerId;
+    workspaceState.snapBottomId = id;
+    clearSnapAssistant();
+    setActiveWidget(id);
+    layoutWorkspace();
+  }
+
+  function chooseSnapBottom(widgetId) {
+    const id = String(widgetId || "").trim();
+    if (!id) {
+      return;
+    }
+    ensureWidgetVisible(id);
+    workspaceState.snapLeftId = "";
+    workspaceState.snapRightId = "";
+    workspaceState.snapBottomId = id;
     clearSnapAssistant();
     setActiveWidget(id);
     layoutWorkspace();
@@ -876,6 +1469,7 @@
       return Promise.resolve();
     }
     container.dataset.giaWidgetProcessed = "1";
+    const spawnContext = consumePendingSpawnContext();
     const widgetNode = container.firstElementChild
       ? container.firstElementChild.cloneNode(true)
       : null;
@@ -889,6 +1483,10 @@
     if (!window.grid || !getGridElement()) {
       return Promise.resolve();
     }
+    const initialLayout = buildIncomingLayout(widgetNode, spawnContext.sourceId);
+    if (initialLayout) {
+      writeGridPositionAttrs(widgetNode, initialLayout);
+    }
     getGridElement().appendChild(widgetNode);
     if (typeof window.grid.makeWidget === "function") {
       window.grid.makeWidget(widgetNode);
@@ -900,11 +1498,28 @@
     }
     window.giaEnableWidgetSpawnButtons(widgetNode);
     const liveWidget = widgetNode.id ? document.getElementById(widgetNode.id) : widgetNode;
-    registerWidget(liveWidget, previousIndex);
+    if (liveWidget && liveWidget.id) {
+      workspaceState.pendingWidgetIds.delete(liveWidget.id);
+    }
+    let insertIndex = previousIndex;
+    if (spawnContext.sourceId && spawnContext.sourceId !== liveWidget.id) {
+      const sourceIndex = workspaceState.order.indexOf(spawnContext.sourceId);
+      if (sourceIndex >= 0) {
+        insertIndex = sourceIndex + 1;
+      }
+      workspaceState.anchorWidgetId = spawnContext.sourceId;
+      liveWidget.dataset.giaSpawnSourceId = spawnContext.sourceId;
+    } else {
+      delete liveWidget.dataset.giaSpawnSourceId;
+    }
+    registerWidget(liveWidget, insertIndex);
     return ensureContainerAssets(container).then(function () {
       scripts.forEach(executeWidgetScript);
       if (window.GIAComposePanel && typeof window.GIAComposePanel.initAll === "function") {
         window.GIAComposePanel.initAll(liveWidget);
+      }
+      if (spawnContext.sourceId && spawnContext.sourceId !== liveWidget.id) {
+        flashSpawnedWidget(liveWidget);
       }
       layoutWorkspace();
     });
@@ -923,10 +1538,22 @@
     scope.querySelectorAll(WIDGET_SHELL_SELECTOR).forEach(function (node) {
       containers.push(node);
     });
-    Promise.all(containers.map(processWidgetShell)).finally(function () {
-      layoutWorkspace();
-      window.giaEnableWidgetSpawnButtons(document);
-    });
+    widgetShellProcessingChain = widgetShellProcessingChain
+      .catch(function () {
+        return null;
+      })
+      .then(function () {
+        return containers.reduce(function (promise, containerNode) {
+          return promise.then(function () {
+            return processWidgetShell(containerNode);
+          });
+        }, Promise.resolve());
+      })
+      .finally(function () {
+        layoutWorkspace();
+        window.giaEnableWidgetSpawnButtons(document);
+      });
+    return widgetShellProcessingChain;
   }
 
   function enableFloatingWindowInteractions(windowEl) {
@@ -1041,8 +1668,16 @@
       snapWidgetLeft(widgetId);
       return;
     }
+    if (action === "snap-top") {
+      snapWidgetTop(widgetId);
+      return;
+    }
     if (action === "snap-right") {
       snapWidgetRight(widgetId);
+      return;
+    }
+    if (action === "snap-bottom") {
+      snapWidgetBottom(widgetId);
     }
   }
 
@@ -1130,8 +1765,10 @@
     );
 
     document.addEventListener("click", function (event) {
-      const spawnTrigger = event.target.closest(WIDGET_SPAWN_SELECTOR);
+      const spawnTrigger = event.target.closest(WIDGET_SPAWN_SELECTOR)
+        || event.target.closest(WIDGET_LOAD_TARGET_SELECTOR);
       if (spawnTrigger) {
+        rememberPendingSpawn(spawnTrigger);
         window.giaPrepareWidgetTarget();
       }
 
@@ -1161,7 +1798,11 @@
       const snapTarget = event.target.closest(".js-gia-snap-target");
       if (snapTarget) {
         event.preventDefault();
-        chooseSnapRight(String(snapTarget.dataset.giaWidgetId || ""));
+        if (workspaceState.snapAssistantMode === "vertical") {
+          chooseSnapBottom(String(snapTarget.dataset.giaWidgetId || ""));
+        } else {
+          chooseSnapRight(String(snapTarget.dataset.giaWidgetId || ""));
+        }
         return;
       }
 
@@ -1169,6 +1810,42 @@
         event.preventDefault();
         clearSnapAssistant();
       }
+    });
+
+    document.body.addEventListener("htmx:beforeRequest", function (event) {
+      const trigger = event && event.detail ? event.detail.elt : null;
+      if (!trigger || typeof trigger.getAttribute !== "function") {
+        return;
+      }
+      const target = event.detail ? event.detail.target : null;
+      const targetId = String((target && target.id) || trigger.getAttribute("hx-target") || "")
+        .replace(/^#/, "")
+        .trim();
+      if (targetId !== "widgets-here") {
+        return;
+      }
+      const widgetId = getRequestedWidgetIdFromTrigger(trigger);
+      if (!widgetId) {
+        return;
+      }
+      if (workspaceState.pendingWidgetIds.has(widgetId) || hasWidget(widgetId)) {
+        event.preventDefault();
+        activateExistingWidget(widgetId);
+        return;
+      }
+      workspaceState.pendingWidgetIds.add(widgetId);
+      trigger.dataset.giaPendingWidgetId = widgetId;
+    });
+
+    document.body.addEventListener("htmx:afterRequest", function (event) {
+      const trigger = event && event.detail ? event.detail.elt : null;
+      if (!trigger || !trigger.dataset || !trigger.dataset.giaPendingWidgetId) {
+        return;
+      }
+      if (event.detail && event.detail.successful) {
+        return;
+      }
+      clearPendingWidgetRequest(trigger);
     });
 
     document.body.addEventListener("htmx:afterSwap", function (event) {

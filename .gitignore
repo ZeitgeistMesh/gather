@@ -170,5 +170,7 @@ node_modules/
 .codex-cli/
 .ship-safe/
 .uwsgi-reload
+mixins/static/
+vendor/django-crud-mixins/mixins/static/
 
 .container-home/

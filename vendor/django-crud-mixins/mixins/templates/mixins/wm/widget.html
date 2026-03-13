@@ -3,7 +3,7 @@
   data-gia-widget-shell="1"
   {% if widget_style_hrefs %}data-gia-style-hrefs="{{ widget_style_hrefs|join:'|' }}"{% endif %}
   {% if widget_script_srcs %}data-gia-script-srcs="{{ widget_script_srcs|join:'|' }}"{% endif %}>
-  <div id="widget-{{ unique }}" class="grid-stack-item" {% block widget_options %}{% if widget_options is None %}gs-w="6" gs-h="1" gs-y="20" gs-x="0"{% else %}{% autoescape off %}{{ widget_options }}{% endautoescape %}{% endif %}{% endblock %}>
+  <div id="widget-{{ unique }}" class="grid-stack-item" gs-id="widget-{{ unique }}" {% block widget_options %}{% if widget_options is None %}gs-w="6" gs-h="1" gs-y="20" gs-x="0"{% else %}{% autoescape off %}{{ widget_options }}{% endautoescape %}{% endif %}{% endblock %}>
     <div class="grid-stack-item-content">
       <section class="gia-widget-panel">
         <header class="gia-widget-heading">
@@ -37,10 +37,26 @@
             <button
               type="button"
               class="button is-light js-gia-widget-action"
+              data-gia-action="snap-top"
+              data-gia-widget-id="widget-{{ unique }}"
+              aria-label="Snap window top">
+              <span class="icon is-small"><i class="fa-solid fa-arrow-up"></i></span>
+            </button>
+            <button
+              type="button"
+              class="button is-light js-gia-widget-action"
               data-gia-action="snap-right"
               data-gia-widget-id="widget-{{ unique }}"
               aria-label="Snap window right">
               <span class="icon is-small"><i class="fa-solid fa-arrow-right"></i></span>
+            </button>
+            <button
+              type="button"
+              class="button is-light js-gia-widget-action"
+              data-gia-action="snap-bottom"
+              data-gia-widget-id="widget-{{ unique }}"
+              aria-label="Snap window bottom">
+              <span class="icon is-small"><i class="fa-solid fa-arrow-down"></i></span>
             </button>
             <button
               type="button"

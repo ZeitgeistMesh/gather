@@ -1,6 +1,6 @@
 {% load static %}
-<link rel="stylesheet" href="{% static 'css/compose-panel.css' %}">
-<script defer src="{% static 'js/compose-panel-core.js' %}"></script>
-<script defer src="{% static 'js/compose-panel-thread.js' %}"></script>
-<script defer src="{% static 'js/compose-panel-send.js' %}"></script>
-<script defer src="{% static 'js/compose-panel.js' %}"></script>
+<link rel="stylesheet" href="{% static 'css/compose-panel.css' %}?v={{ compose_asset_version|default:'20260313b' }}">
+<script defer src="{% static 'js/compose-panel-core.js' %}?v={{ compose_asset_version|default:'20260313b' }}"></script>
+<script defer src="{% static 'js/compose-panel-thread.js' %}?v={{ compose_asset_version|default:'20260313b' }}"></script>
+<script defer src="{% static 'js/compose-panel-send.js' %}?v={{ compose_asset_version|default:'20260313b' }}"></script>
+<script defer src="{% static 'js/compose-panel.js' %}?v={{ compose_asset_version|default:'20260313b' }}"></script>

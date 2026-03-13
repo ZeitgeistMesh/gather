@@ -197,7 +197,7 @@
                         hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'
                         hx-get="{{ action.url }}"
                         hx-target="{{ action.target }}"
-                        hx-swap="innerHTML"
+                        hx-swap="{{ action.swap|default:'innerHTML' }}"
                         {% if action.target == "#windows-here" %}onclick="if (window.giaPrepareWindowAnchor) { window.giaPrepareWindowAnchor(this); }"{% endif %}
                         title="{{ action.title }}">
                         <span class="icon"><i class="{{ action.icon }}"></i></span>

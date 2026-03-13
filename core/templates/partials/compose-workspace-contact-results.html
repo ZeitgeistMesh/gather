@@ -22,6 +22,7 @@
       {% for row in contact_rows %}
         <a
           class="panel-block"
+          data-gia-widget-id="{{ row.compose_widget_id }}"
           hx-get="{{ row.compose_widget_url }}"
           hx-target="#widgets-here"
           hx-swap="beforeend">

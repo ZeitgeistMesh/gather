@@ -43,6 +43,7 @@
             <button
               type="button"
               hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'
+              data-gia-widget-id="{{ item.compose_widget_id }}"
               hx-get="{{ item.compose_widget_url }}"
               hx-trigger="click"
               hx-target="#widgets-here"

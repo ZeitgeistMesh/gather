@@ -218,6 +218,7 @@ class WhatsAppContactsList(SuperUserRequiredMixin, ObjectList):
                     "person_name": linked.person.name if linked else "",
                     "compose_page_url": urls["page_url"],
                     "compose_widget_url": urls["widget_url"],
+                    "compose_widget_id": urls["widget_id"],
                     "match_url": (
                         f"{reverse('compose_contact_match')}?"
                         f"{urlencode({'service': 'whatsapp', 'identifier': identifier})}"
@@ -249,6 +250,7 @@ class WhatsAppContactsList(SuperUserRequiredMixin, ObjectList):
                     "person_name": row.person.name,
                     "compose_page_url": urls["page_url"],
                     "compose_widget_url": urls["widget_url"],
+                    "compose_widget_id": urls["widget_id"],
                     "match_url": (
                         f"{reverse('compose_contact_match')}?"
                         f"{urlencode({'service': 'whatsapp', 'identifier': identifier})}"
@@ -331,6 +333,7 @@ class WhatsAppChatsList(WhatsAppContactsList):
                     "person_name": linked.person.name if linked else "",
                     "compose_page_url": urls["page_url"],
                     "compose_widget_url": urls["widget_url"],
+                    "compose_widget_id": urls["widget_id"],
                     "match_url": (
                         f"{reverse('compose_contact_match')}?"
                         f"{urlencode({'service': 'whatsapp', 'identifier': identifier})}"
@@ -384,6 +387,7 @@ class WhatsAppChatsList(WhatsAppContactsList):
                         "person_name": linked.person.name if linked else "",
                         "compose_page_url": urls["page_url"],
                         "compose_widget_url": urls["widget_url"],
+                        "compose_widget_id": urls["widget_id"],
                         "match_url": (
                             f"{reverse('compose_contact_match')}?"
                             f"{urlencode({'service': 'whatsapp', 'identifier': identifier})}"
@@ -417,6 +421,7 @@ class WhatsAppChatsList(WhatsAppContactsList):
                         "person_name": "",
                         "compose_page_url": urls["page_url"],
                         "compose_widget_url": urls["widget_url"],
+                        "compose_widget_id": urls["widget_id"],
                         "match_url": "",
                         "last_ts": int(link.updated_at.timestamp()),
                     }
