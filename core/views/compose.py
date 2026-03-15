@@ -44,7 +44,6 @@ from core.models import (
     ChatSession,
     ChatTaskSource,
     CommandAction,
-    ConversationEvent,
     CommandChannelBinding,
     CommandProfile,
     Message,
@@ -3796,56 +3795,6 @@ class ComposeCancelSend(LoginRequiredMixin, View):
             return JsonResponse({"ok": True, "cancelled": [command_id] if ok else []})
         cancelled = transport.cancel_runtime_commands_for_recipient(service, identifier)
         return JsonResponse({"ok": True, "cancelled": cancelled})
-
-
-class ComposeTypingEvent(LoginRequiredMixin, View):
-    """Record an operator typing_started or typing_stopped event.
-
-    Used by the compose panel to instrument operator composing behaviour for
-    Delay I.1–I.4 (operator chain metrics). Events are stored as
-    ConversationEvent with direction='out'.
-
-    POST params: service, identifier, event_type, revision, reason (optional).
-    """
-
-    ALLOWED_EVENT_TYPES = {"typing_started", "typing_stopped", "conversation_opened"}
-
-    def post(self, request):
-        service, identifier, _ = _request_scope(request, "POST")
-        event_type = str(request.POST.get("event_type") or "").strip().lower()
-        if event_type not in self.ALLOWED_EVENT_TYPES:
-            return HttpResponse(status=400)
-        if not identifier:
-            return HttpResponse(status=400)
-        revision = max(1, int(str(request.POST.get("revision") or "1").strip() or "1"))
-        reason = str(request.POST.get("reason") or "").strip().lower()
-        person_identifier = PersonIdentifier.objects.filter(
-            user=request.user,
-            service=service,
-            identifier=identifier,
-        ).first()
-        if person_identifier is None:
-            return HttpResponse(status=400)
-        session, _ = ChatSession.objects.get_or_create(
-            user=request.user,
-            identifier=person_identifier,
-        )
-        ts = int(time.time() * 1000)
-        payload: dict = {"revision": revision}
-        if reason:
-            payload["reason"] = reason
-        ConversationEvent.objects.create(
-            user=request.user,
-            session=session,
-            ts=ts,
-            event_type=event_type,
-            direction="out",
-            origin_transport=str(service or ""),
-            origin_chat_id=str(identifier or ""),
-            actor_identifier=str(identifier or ""),
-            payload=payload,
-        )
-        return HttpResponse(status=204)
 
 
 class ComposeCommandResult(LoginRequiredMixin, View):

@@ -15,22 +15,144 @@
     {% endfor %}
   </div>
 
-  {% for group_key, group in behavioral_groups.items %}
-    <section class="mb-4">
-      <div class="mb-3">
-        <p class="is-size-7 has-text-weight-semibold has-text-grey mb-1">{{ group.eyebrow }}</p>
-        <h3 class="title is-5 mb-1">{{ group.title }}</h3>
-        <p class="is-size-7">{{ group.summary }}</p>
-      </div>
-      <div class="columns is-multiline">
-        {% for graph in graph_cards %}
-          {% if graph.group == group_key %}
-            <div class="column is-12-mobile is-6-desktop">
-              {% include "partials/behavioral-graph-card.html" with graph=graph person=person graphs_widget_url=graphs_widget_url %}
-            </div>
-          {% endif %}
-        {% endfor %}
-      </div>
-    </section>
-  {% endfor %}
+  {# Contact / Operator tab strip — one strip governs all paired sections below #}
+  <div class="tabs is-toggle is-small gia-inline-tabs gia-behavior-perspective-tabs mb-4" role="tablist">
+    <ul>
+      <li role="none">
+        <a role="tab" class="js-behavior-tab" data-tab="contact" aria-selected="true">
+          <span class="icon is-small"><i class="fa-solid fa-user" aria-hidden="true"></i></span>
+          <span>Contact</span>
+        </a>
+      </li>
+      <li role="none">
+        <a role="tab" class="js-behavior-tab" data-tab="operator" aria-selected="false">
+          <span class="icon is-small"><i class="fa-solid fa-headset" aria-hidden="true"></i></span>
+          <span>Operator</span>
+        </a>
+      </li>
+    </ul>
+  </div>
+
+  {# Message State pair: MS (contact) and OMS (operator) #}
+  {% with ms_group=behavioral_groups.ms om_group=behavioral_groups.om %}
+    <div class="gia-behavior-tab-panel" data-panel="contact">
+      {% if ms_group %}
+        <section class="mb-4">
+          <div class="mb-3">
+            <p class="is-size-7 has-text-weight-semibold has-text-grey mb-1">{{ ms_group.eyebrow }}</p>
+            <h3 class="title is-5 mb-1">{{ ms_group.title }}</h3>
+            <p class="is-size-7">{{ ms_group.summary }}</p>
+          </div>
+          <div class="columns is-multiline">
+            {% for graph in graph_cards %}
+              {% if graph.group == "ms" %}
+                <div class="column is-12-mobile is-6-desktop">
+                  {% include "partials/behavioral-graph-card.html" with graph=graph person=person graphs_widget_url=graphs_widget_url %}
+                </div>
+              {% endif %}
+            {% endfor %}
+          </div>
+        </section>
+      {% endif %}
+    </div>
+    <div class="gia-behavior-tab-panel" data-panel="operator">
+      {% if om_group %}
+        <section class="mb-4">
+          <div class="mb-3">
+            <p class="is-size-7 has-text-weight-semibold has-text-grey mb-1">{{ om_group.eyebrow }}</p>
+            <h3 class="title is-5 mb-1">{{ om_group.title }}</h3>
+            <p class="is-size-7">{{ om_group.summary }}</p>
+          </div>
+          <div class="columns is-multiline">
+            {% for graph in graph_cards %}
+              {% if graph.group == "om" %}
+                <div class="column is-12-mobile is-6-desktop">
+                  {% include "partials/behavioral-graph-card.html" with graph=graph person=person graphs_widget_url=graphs_widget_url %}
+                </div>
+              {% endif %}
+            {% endfor %}
+          </div>
+        </section>
+      {% endif %}
+    </div>
+  {% endwith %}
+
+  {# Presence State pair: PS (contact) and OPS (operator) #}
+  {% with ps_group=behavioral_groups.ps op_group=behavioral_groups.op %}
+    <div class="gia-behavior-tab-panel" data-panel="contact">
+      {% if ps_group %}
+        <section class="mb-4">
+          <div class="mb-3">
+            <p class="is-size-7 has-text-weight-semibold has-text-grey mb-1">{{ ps_group.eyebrow }}</p>
+            <h3 class="title is-5 mb-1">{{ ps_group.title }}</h3>
+            <p class="is-size-7">{{ ps_group.summary }}</p>
+          </div>
+          <div class="columns is-multiline">
+            {% for graph in graph_cards %}
+              {% if graph.group == "ps" %}
+                <div class="column is-12-mobile is-6-desktop">
+                  {% include "partials/behavioral-graph-card.html" with graph=graph person=person graphs_widget_url=graphs_widget_url %}
+                </div>
+              {% endif %}
+            {% endfor %}
+          </div>
+        </section>
+      {% endif %}
+    </div>
+    <div class="gia-behavior-tab-panel" data-panel="operator">
+      {% if op_group %}
+        <section class="mb-4">
+          <div class="mb-3">
+            <p class="is-size-7 has-text-weight-semibold has-text-grey mb-1">{{ op_group.eyebrow }}</p>
+            <h3 class="title is-5 mb-1">{{ op_group.title }}</h3>
+            <p class="is-size-7">{{ op_group.summary }}</p>
+          </div>
+          <div class="columns is-multiline">
+            {% for graph in graph_cards %}
+              {% if graph.group == "op" %}
+                <div class="column is-12-mobile is-6-desktop">
+                  {% include "partials/behavioral-graph-card.html" with graph=graph person=person graphs_widget_url=graphs_widget_url %}
+                </div>
+              {% endif %}
+            {% endfor %}
+          </div>
+        </section>
+      {% endif %}
+    </div>
+  {% endwith %}
+
 </div>
+
+<script>
+(function () {
+  var STORAGE_KEY = "gia-behavior-tab";
+  var shell = document.querySelector(".gia-behavior-shell");
+  if (!shell) { return; }
+
+  function applyTab(tab) {
+    shell.querySelectorAll(".gia-behavior-tab-panel").forEach(function (el) {
+      el.style.display = el.dataset.panel === tab ? "" : "none";
+    });
+    shell.querySelectorAll(".js-behavior-tab").forEach(function (el) {
+      var li = el.parentElement;
+      var active = el.dataset.tab === tab;
+      if (active) { li.classList.add("is-active"); } else { li.classList.remove("is-active"); }
+      el.setAttribute("aria-selected", active ? "true" : "false");
+    });
+  }
+
+  var saved = (function () {
+    try { return localStorage.getItem(STORAGE_KEY); } catch (e) { return null; }
+  })();
+  applyTab(saved === "operator" ? "operator" : "contact");
+
+  shell.querySelectorAll(".js-behavior-tab").forEach(function (el) {
+    el.addEventListener("click", function (e) {
+      e.preventDefault();
+      var tab = el.dataset.tab;
+      try { localStorage.setItem(STORAGE_KEY, tab); } catch (e) {}
+      applyTab(tab);
+    });
+  });
+})();
+</script>

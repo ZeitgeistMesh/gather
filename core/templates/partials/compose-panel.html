@@ -7,8 +7,7 @@
   data-capability-send="{{ capability_send|yesno:'true,false' }}"
   data-initial-typing="{{ typing_state_json|default:'{}'|escape }}"
   data-cancel-send-url="{% url 'compose_cancel_send' %}"
-  data-command-result-url="{% url 'compose_command_result' %}"
-  data-typing-event-url="{% url 'compose_typing_event' %}">
+  data-command-result-url="{% url 'compose_command_result' %}">
   <div class="compose-shell-head is-flex is-justify-content-space-between is-align-items-flex-start is-flex-wrap-wrap is-gap-2 mb-1">
     <div>
       <p class="compose-shell-eyebrow is-size-7 has-text-weight-semibold mb-1">Manual Text Mode</p>

@@ -40,10 +40,10 @@ BEHAVIORAL_GROUPS = {
     },
     "om": {
         "title": "Operator Message State (OMS)",
-        "eyebrow": "contact sent -> GIA received -> operator opened -> typing -> replied",
+        "eyebrow": "contact sent -> received -> operator opened -> typing -> replied",
         "summary": (
-            "Tracks the operator's own response journey: how fast GIA receives "
-            "messages, how quickly the operator opens and replies, and how the "
+            "Tracks the operator's own response journey: how quickly messages are "
+            "received, how fast the operator opens and replies, and how the "
             "operator composes responses. The mirror of MS for the operator side."
         ),
     },

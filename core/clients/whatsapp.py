@@ -55,6 +55,7 @@ class WhatsAppClient(ClientBase):
         self._qr_handler_supported = False
         self._event_hook_callable = False
         self._last_send_error = ""
+        self._presence_subscribed = set()
         self.reply_debug_chat = str(
             getattr(settings, "WHATSAPP_REPLY_DEBUG_CHAT", "120363402761690215")
         ).strip()
@@ -127,10 +128,11 @@ class WhatsAppClient(ClientBase):
             from neonize.aioze.client import NewAClient
 
             try:
-                from neonize.utils.enum import ChatPresence, ChatPresenceMedia
+                from neonize.utils.enum import ChatPresence, ChatPresenceMedia, Presence as WaPresence
             except Exception:
                 ChatPresence = None
                 ChatPresenceMedia = None
+                WaPresence = None
             try:
                 from neonize.utils import build_jid as wa_build_jid
             except Exception:
@@ -168,6 +170,7 @@ class WhatsAppClient(ClientBase):
         self._build_jid = wa_build_jid
         self._chat_presence = ChatPresence
         self._chat_presence_media = ChatPresenceMedia
+        self._wa_presence = WaPresence
         try:
             db_dir = os.path.dirname(self.session_db)
             if db_dir:
@@ -560,6 +563,13 @@ class WhatsAppClient(ClientBase):
                     connected_at=int(time.time()),
                     last_error="",
                 )
+                # Mark ourselves as online so WhatsApp sends us typing/presence events.
+                if self._wa_presence is not None:
+                    try:
+                        await self._client.send_presence(self._wa_presence.AVAILABLE)
+                        self.log.info("whatsapp presence set to available")
+                    except Exception as exc:
+                        self.log.warning("whatsapp send_presence failed: %s", exc)
                 await self._sync_contacts_from_client()
 
             self._register_event(connected_ev, on_connected)
@@ -1655,6 +1665,33 @@ class WhatsAppClient(ClientBase):
                 last_event=event_name,
                 last_error="" if groups else "",
             )
+
+        # Subscribe to presence for contacts we haven't subscribed yet.
+        # This is required for WhatsApp to send typing/presence events.
+        if contacts and self._client is not None and self._build_jid is not None:
+            new_subs = 0
+            for contact in contacts:
+                identifier = contact.get("identifier", "")
+                if not identifier or identifier in self._presence_subscribed:
+                    continue
+                if ":" in identifier:
+                    continue
+                try:
+                    jid = self._build_jid(identifier)
+                    await self._client.subscribe_presence(jid)
+                    self._presence_subscribed.add(identifier)
+                    new_subs += 1
+                except Exception as exc:
+                    self.log.warning(
+                        "whatsapp presence subscribe failed for %s: %s",
+                        identifier, exc,
+                    )
+            if new_subs:
+                self.log.info(
+                    "whatsapp presence subscribed: new=%s total=%s",
+                    new_subs,
+                    len(self._presence_subscribed),
+                )
 
     async def _sync_contacts_from_sqlite(self):
         def _extract():

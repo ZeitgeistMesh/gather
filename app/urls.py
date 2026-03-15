@@ -328,11 +328,6 @@ urlpatterns = [
         name="compose_cancel_send",
     ),
     path(
-        "compose/typing-event/",
-        compose.ComposeTypingEvent.as_view(),
-        name="compose_typing_event",
-    ),
-    path(
         "compose/command-result/",
         compose.ComposeCommandResult.as_view(),
         name="compose_command_result",
