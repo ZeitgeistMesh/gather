@@ -6,7 +6,7 @@ from typing import Any, Callable
 
 from django.utils import timezone as dj_timezone
 
-from core.models import ChatSession, ConversationEvent, Message, PersonIdentifier
+from core.models import ChatSession, ConversationEvent, Message
 from core.workspace.sampling import downsample_points
 
 MS_MINUTE = 60 * 1000
@@ -36,6 +36,24 @@ BEHAVIORAL_GROUPS = {
             "Tracks return-from-absence behavior: how long someone stayed away, "
             "how fast they typed on return, and whether that typing converted into "
             "a sent response."
+        ),
+    },
+    "om": {
+        "title": "Operator Message State (OMS)",
+        "eyebrow": "contact sent -> GIA received -> operator opened -> typing -> replied",
+        "summary": (
+            "Tracks the operator's own response journey: how fast GIA receives "
+            "messages, how quickly the operator opens and replies, and how the "
+            "operator composes responses. The mirror of MS for the operator side."
+        ),
+    },
+    "op": {
+        "title": "Operator Presence State (OPS)",
+        "eyebrow": "operator away -> returns -> typing -> sent/stopped",
+        "summary": (
+            "Tracks operator return-from-absence behaviour: how long the operator "
+            "is away, how fast they respond on return, and whether their return "
+            "compositions are sent or abandoned. The mirror of PS for the operator side."
         ),
     },
 }
@@ -73,8 +91,11 @@ BEHAVIORAL_METRIC_SPECS = (
             "messages."
         ),
         "psychology": (
-            "Attention allocation. Shrinking read time usually means rising "
-            "salience; growing read time usually means declining priority."
+            "Attention allocation. Humans selectively attend to notifications based "
+            "on a rapid cost-benefit assessment: perceived relationship value, current "
+            "cognitive load, and contextual norms. Shrinking B means rising salience; "
+            "growing B means declining priority. Consistent B regardless of time-of-day "
+            "can indicate anxious monitoring."
         ),
     },
     {
@@ -91,8 +112,10 @@ BEHAVIORAL_METRIC_SPECS = (
             "the same session."
         ),
         "psychology": (
-            "How long they appraise before engaging. High values often reflect "
-            "deliberation, emotional load, or uncertainty."
+            "Cognitive appraisal phase — the period in which the contact decides "
+            "what to say. Sensitive to message weight (emotionally charged messages "
+            "require longer appraisal), relationship uncertainty, and emotional "
+            "arousal. High C.1 is not avoidance; it often reflects careful processing."
         ),
     },
     {
@@ -144,8 +167,10 @@ BEHAVIORAL_METRIC_SPECS = (
             "Average number of typing revisions before an inbound message is sent."
         ),
         "psychology": (
-            "Repeated stop/start cycles imply self-censorship, uncertainty, or "
-            "heightened concern about how the message will land."
+            "Each revision cycle is a moment where the contact stopped, reconsidered, "
+            "and started again — the most direct measurable indicator of self-censorship "
+            "and impression management anxiety. High values with one contact but not "
+            "others means that contact specifically provokes self-monitoring."
         ),
     },
     {
@@ -162,8 +187,11 @@ BEHAVIORAL_METRIC_SPECS = (
             "composing_abandoned event."
         ),
         "psychology": (
-            "Approach without expression. Repeated abandonment often signals "
-            "suppression, avoidance, or unresolved ambivalence."
+            "Abandoned composition is the strongest signal of ambivalence, avoidance, "
+            "or active suppression. The contact chose to engage, began composing, and "
+            "chose not to send. Maps directly onto expressive suppression and avoidant "
+            "attachment patterns. Chronic C.4 with one contact is a reliable marker "
+            "of unresolved relational tension."
         ),
     },
     {
@@ -191,14 +219,16 @@ BEHAVIORAL_METRIC_SPECS = (
         "icon": "fa-solid fa-moon",
         "unit": "duration",
         "aggregate": "mean",
-        "state_label": "Delay E",
+        "state_label": "Delay D",
         "calculation": (
             "Average time between presence_unavailable and the next "
             "presence_available event."
         ),
         "psychology": (
-            "Context window. This is not engagement by itself, but it frames how "
-            "meaningful their return behavior is."
+            "Context window. D frames how meaningful their return behaviour is — "
+            "a 10-second absence followed by immediate typing means something very "
+            "different from a 12-hour absence followed by the same. GIA uses D to "
+            "normalise Delay E."
         ),
     },
     {
@@ -209,14 +239,17 @@ BEHAVIORAL_METRIC_SPECS = (
         "icon": "fa-solid fa-bolt",
         "unit": "duration",
         "aggregate": "mean",
-        "state_label": "Delay F",
+        "state_label": "Delay E",
         "calculation": (
             "Average time from a return-to-available event until the first inbound "
             "typing start after that return."
         ),
         "psychology": (
-            "Priority on return. Very short values after long absences are strong "
-            "signals of attentional rank."
+            "Priority on return — arguably the clearest attentional rank signal in "
+            "the system. When someone comes back online they face a queue of pending "
+            "interactions; how quickly they type to you reveals your position in that "
+            "queue. Very short E after a long D indicates they were thinking about "
+            "this conversation during their absence."
         ),
     },
     {
@@ -227,14 +260,15 @@ BEHAVIORAL_METRIC_SPECS = (
         "icon": "fa-solid fa-keyboard",
         "unit": "duration",
         "aggregate": "mean",
-        "state_label": "Delay G.1",
+        "state_label": "Delay F.1",
         "calculation": (
             "Average typing duration for the first composing cycle that starts "
             "after a presence return."
         ),
         "psychology": (
-            "How much effort or self-editing happens once the contact actively "
-            "chooses your conversation as part of their return sequence."
+            "Effort and self-editing at re-entry. The contact chose this "
+            "conversation as their return action, then invested time composing. "
+            "High values suggest care or uncertainty about what to say after being away."
         ),
     },
     {
@@ -245,14 +279,16 @@ BEHAVIORAL_METRIC_SPECS = (
         "icon": "fa-solid fa-circle-stop",
         "unit": "count",
         "aggregate": "sum",
-        "state_label": "Delay G.2",
+        "state_label": "Delay F.2",
         "calculation": (
             "Count of first post-return composing cycles that are abandoned "
             "instead of sent."
         ),
         "psychology": (
-            "A high-signal approach-avoidance marker: they returned, chose your "
-            "thread, started to type, and still withdrew."
+            "A high-signal approach-avoidance marker: the contact returned, chose "
+            "this thread as their re-entry point, started to type, and still withdrew. "
+            "This is the strongest single indicator of rehearsed engagement followed "
+            "by last-moment suppression."
         ),
     },
     {
@@ -263,13 +299,263 @@ BEHAVIORAL_METRIC_SPECS = (
         "icon": "fa-solid fa-chart-pie",
         "unit": "percent",
         "aggregate": "mean",
-        "state_label": "Delay G.2",
+        "state_label": "Delay F.2",
         "calculation": (
             "Share of first post-return composing cycles that end abandoned."
         ),
         "psychology": (
-            "One of the strongest signals of hesitation specifically during "
-            "re-entry into the conversation."
+            "A steadier hesitation signal than the raw count because it normalises "
+            "for how often the contact returns and types at all. Chronically high "
+            "values indicate repeated approach-avoidance specifically at conversation "
+            "re-entry."
+        ),
+    },
+    # ── Operator chain: message journey (G H I) ──────────────────────────────
+    {
+        "slug": "om_received_time",
+        "group": "om",
+        "title": "Received Time",
+        "menu_title": "Received time",
+        "icon": "fa-solid fa-inbox",
+        "unit": "duration",
+        "aggregate": "mean",
+        "state_label": "Delay G",
+        "calculation": (
+            "Average time from the contact's message timestamp to GIA's processing "
+            "of that message (wall-clock receipt minus message ts)."
+        ),
+        "psychology": (
+            "Connectivity and infrastructure indicator. Mirrors Delay A on the "
+            "operator side. Persistent growth signals degraded connectivity, "
+            "delayed delivery, or GIA processing lag."
+        ),
+    },
+    {
+        "slug": "om_open_time",
+        "group": "om",
+        "title": "Open Time",
+        "menu_title": "Open time",
+        "icon": "fa-solid fa-envelope-open",
+        "unit": "duration",
+        "aggregate": "mean",
+        "state_label": "Delay H",
+        "calculation": (
+            "Average time from the inbound message arrival until the operator "
+            "opens the conversation (first read receipt sent to the contact)."
+        ),
+        "psychology": (
+            "Operator attention. Mirrors Delay B for the contact side. "
+            "Short H means the operator monitors actively; long H suggests lower "
+            "urgency or competing priorities. B − H is the attentional asymmetry "
+            "index: who opens messages faster, the contact or the operator?"
+        ),
+    },
+    {
+        "slug": "om_decision_latency",
+        "group": "om",
+        "title": "Decision Latency",
+        "menu_title": "Decision latency",
+        "icon": "fa-solid fa-hourglass-half",
+        "unit": "duration",
+        "aggregate": "mean",
+        "state_label": "Delay I.1",
+        "calculation": (
+            "Average time from when the operator opens the conversation until "
+            "the operator starts composing a reply."
+        ),
+        "psychology": (
+            "Operator cognitive appraisal phase. Mirrors C.1. High I.1 can "
+            "indicate the operator is carefully considering the message, "
+            "managing their emotional response, or is distracted."
+        ),
+    },
+    {
+        "slug": "om_received_to_replied",
+        "group": "om",
+        "title": "Reply Time",
+        "menu_title": "Reply time",
+        "icon": "fa-solid fa-reply",
+        "unit": "duration",
+        "aggregate": "mean",
+        "state_label": "Delay I",
+        "calculation": (
+            "Average time from the last inbound message to the operator's next "
+            "outbound message in the same session."
+        ),
+        "psychology": (
+            "Full operator response window. Mirrors Delay C. C − I is the "
+            "response asymmetry index: consistently higher I than C means the "
+            "operator invests more deliberation per message than the contact does."
+        ),
+    },
+    {
+        "slug": "om_typing_duration",
+        "group": "om",
+        "title": "Composing Time",
+        "menu_title": "Composing time",
+        "icon": "fa-solid fa-keyboard",
+        "unit": "duration",
+        "aggregate": "mean",
+        "state_label": "Delay I.2",
+        "calculation": (
+            "Average time the operator spent actively composing before sending "
+            "each outbound message."
+        ),
+        "psychology": (
+            "Operator effort and impression management. Mirrors C.2. Higher I.2 "
+            "than C.2 suggests the operator crafts responses more carefully than "
+            "the contact does."
+        ),
+    },
+    {
+        "slug": "om_revision_cycles",
+        "group": "om",
+        "title": "Revision Cycles",
+        "menu_title": "Revision cycles",
+        "icon": "fa-solid fa-rotate",
+        "unit": "cycles",
+        "aggregate": "mean",
+        "state_label": "Delay I.3",
+        "calculation": (
+            "Average number of composing revisions the operator makes before "
+            "sending each reply."
+        ),
+        "psychology": (
+            "Operator self-censorship and impression management. Mirrors C.3. "
+            "High I.3 with a specific contact indicates the operator experiences "
+            "self-monitoring pressure in that relationship."
+        ),
+    },
+    {
+        "slug": "om_aborted_count",
+        "group": "om",
+        "title": "Aborted Messages",
+        "menu_title": "Aborted messages",
+        "icon": "fa-solid fa-ban",
+        "unit": "count",
+        "aggregate": "sum",
+        "state_label": "Delay I.4",
+        "calculation": (
+            "Count of operator composing cycles that end without a sent message."
+        ),
+        "psychology": (
+            "Operator suppression and ambivalence. Mirrors C.4. The operator "
+            "chose to engage, began composing, and chose not to send. High I.4 "
+            "toward a specific contact indicates relational tension the operator "
+            "is not expressing."
+        ),
+    },
+    {
+        "slug": "om_aborted_rate",
+        "group": "om",
+        "title": "Aborted Rate",
+        "menu_title": "Aborted rate",
+        "icon": "fa-solid fa-percent",
+        "unit": "percent",
+        "aggregate": "mean",
+        "state_label": "Delay I.4",
+        "calculation": (
+            "Share of operator composing cycles that end abandoned instead of sent."
+        ),
+        "psychology": (
+            "Steadier operator suppression signal than the raw count. C.4 − I.4 "
+            "compares who suppresses more: a higher I.4 than C.4 means the "
+            "operator withholds more than the contact does."
+        ),
+    },
+    # ── Operator chain: return window (J K L) ────────────────────────────────
+    {
+        "slug": "op_offline_duration",
+        "group": "op",
+        "title": "Offline Duration",
+        "menu_title": "Offline duration",
+        "icon": "fa-solid fa-moon",
+        "unit": "duration",
+        "aggregate": "mean",
+        "state_label": "Delay J",
+        "calculation": (
+            "Average time the operator's GIA session was inactive between "
+            "conversation windows."
+        ),
+        "psychology": (
+            "Operator absence window. Mirrors Delay D. J frames whether K is "
+            "meaningful: an operator who types immediately after a 12-hour absence "
+            "signals something very different from one who types after 30 seconds."
+        ),
+    },
+    {
+        "slug": "op_available_to_typing",
+        "group": "op",
+        "title": "Typing On Return",
+        "menu_title": "Typing on return",
+        "icon": "fa-solid fa-bolt",
+        "unit": "duration",
+        "aggregate": "mean",
+        "state_label": "Delay K",
+        "calculation": (
+            "Average time from the operator returning to GIA until the first "
+            "outbound composing event toward this contact."
+        ),
+        "psychology": (
+            "Operator priority on return. Mirrors Delay E. E − K is the return "
+            "priority asymmetry: if K < E consistently, the operator tends to "
+            "reach out first after absence; if E < K, the contact does."
+        ),
+    },
+    {
+        "slug": "op_typing_duration",
+        "group": "op",
+        "title": "Typing After Return",
+        "menu_title": "Typing after return",
+        "icon": "fa-solid fa-keyboard",
+        "unit": "duration",
+        "aggregate": "mean",
+        "state_label": "Delay L.1",
+        "calculation": (
+            "Average typing duration for the first operator composing cycle "
+            "after returning to GIA."
+        ),
+        "psychology": (
+            "Operator effort at re-entry. Mirrors F.1. High L.1 suggests "
+            "the operator chooses this contact as their return focus and "
+            "invests care in the first message back."
+        ),
+    },
+    {
+        "slug": "op_aborted_count",
+        "group": "op",
+        "title": "Aborted On Return",
+        "menu_title": "Aborted after return",
+        "icon": "fa-solid fa-circle-stop",
+        "unit": "count",
+        "aggregate": "sum",
+        "state_label": "Delay L.2",
+        "calculation": (
+            "Count of first post-return operator composing cycles that are "
+            "abandoned instead of sent."
+        ),
+        "psychology": (
+            "Operator approach-avoidance on return. Mirrors F.2. The operator "
+            "returned, chose this contact as their re-entry focus, started typing, "
+            "and still withdrew."
+        ),
+    },
+    {
+        "slug": "op_aborted_rate",
+        "group": "op",
+        "title": "Aborted On Return Rate",
+        "menu_title": "Aborted on return rate",
+        "icon": "fa-solid fa-chart-pie",
+        "unit": "percent",
+        "aggregate": "mean",
+        "state_label": "Delay L.2",
+        "calculation": (
+            "Share of first post-return operator composing cycles that end abandoned."
+        ),
+        "psychology": (
+            "Steadier operator return-hesitation signal than the raw count. "
+            "Mirrors F.2 rate. Chronically high L.2 indicates repeated "
+            "approach-avoidance specifically at conversation re-entry."
         ),
     },
 )
@@ -424,7 +710,7 @@ def _graph_geometry(points: list[dict]) -> dict[str, Any]:
     }
 
 
-def _collect_messages(user, session_ids: list[str], person_identifiers: set[str]) -> dict[str, list[dict]]:
+def _collect_messages(user, session_ids: list[str]) -> dict[str, list[dict]]:
     rows = (
         Message.objects.filter(user=user, session_id__in=session_ids)
         .order_by("session_id", "ts")
@@ -440,7 +726,7 @@ def _collect_messages(user, session_ids: list[str], person_identifiers: set[str]
     grouped: dict[str, list[dict]] = defaultdict(list)
     for row in rows:
         sender = str(row.get("sender_uuid") or "").strip()
-        direction = "in" if sender and sender in person_identifiers else "out"
+        direction = "in" if sender else "out"
         grouped[str(row.get("session_id") or "")].append(
             {
                 "id": str(row.get("id") or ""),
@@ -453,7 +739,11 @@ def _collect_messages(user, session_ids: list[str], person_identifiers: set[str]
     return grouped
 
 
-def _collect_events(user, session_ids: list[str]) -> dict[str, list[dict]]:
+def _collect_events(
+    user,
+    session_ids: list[str],
+    contact_identifiers: set[str] | None = None,
+) -> dict[str, list[dict]]:
     rows = (
         ConversationEvent.objects.filter(
             user=user,
@@ -466,12 +756,14 @@ def _collect_events(user, session_ids: list[str]) -> dict[str, list[dict]]:
                 "presence_available",
                 "presence_unavailable",
                 "read_receipt",
+                "conversation_opened",
             ],
         )
         .order_by("session_id", "ts", "created_at")
         .values(
             "session_id",
             "ts",
+            "created_at",
             "event_type",
             "direction",
             "payload",
@@ -482,12 +774,29 @@ def _collect_events(user, session_ids: list[str]) -> dict[str, list[dict]]:
         payload = row.get("payload") or {}
         if not isinstance(payload, dict):
             payload = {}
+        event_type = str(row.get("event_type") or "").strip().lower()
+        direction = str(row.get("direction") or "").strip().lower()
+        ts = _safe_int(row.get("ts"), 0)
+        # Compute created_at as milliseconds (used for Delay G).
+        raw_ca = row.get("created_at")
+        created_at_ms = int(raw_ca.timestamp() * 1000) if raw_ca else 0
+        # Map conversation_opened (operator compose-panel open) → operator_presence_available.
+        if event_type == "conversation_opened":
+            event_type = "operator_presence_available"
+        # Split read_receipt into operator vs contact based on read_by JID.
+        if event_type == "read_receipt":
+            read_by = str(payload.get("read_by") or "").lower()
+            if contact_identifiers and any(cid in read_by for cid in contact_identifiers):
+                event_type = "contact_read_receipt"
+            else:
+                event_type = "operator_read_receipt"
         grouped[str(row.get("session_id") or "")].append(
             {
                 "session_id": str(row.get("session_id") or ""),
-                "ts": _safe_int(row.get("ts"), 0),
-                "event_type": str(row.get("event_type") or "").strip().lower(),
-                "direction": str(row.get("direction") or "").strip().lower(),
+                "ts": ts,
+                "created_at_ms": created_at_ms,
+                "event_type": event_type,
+                "direction": direction,
                 "payload": payload,
             }
         )
@@ -544,12 +853,54 @@ def _session_message_samples(messages: list[dict], store: dict[str, list[dict]])
                 response_ts - read_ts,
             )
 
+    # Delay I: operator response time — first outbound message after each inbound sequence.
+    last_inbound_ts = 0
+    waiting_for_reply = False
+    for message in messages:
+        direction = message.get("direction")
+        ts = _safe_int(message.get("ts"), 0)
+        if direction == "in":
+            last_inbound_ts = ts
+            waiting_for_reply = True
+        elif direction == "out" and waiting_for_reply and last_inbound_ts > 0:
+            if ts > last_inbound_ts:
+                _append_sample(store, "om_received_to_replied", ts, ts - last_inbound_ts)
+            waiting_for_reply = False
+
 
 def _session_event_samples(events: list[dict], store: dict[str, list[dict]]) -> None:
+    # Contact chain state (A–F)
     typing_state: dict[str, Any] | None = None
     pending_read_ts = 0
     available_state: dict[str, Any] | None = None
     unavailable_ts = 0
+    # Operator chain state (G–L)
+    last_inbound_msg_ts = 0
+    pending_operator_read_ts = 0
+    operator_typing_state: dict[str, Any] | None = None
+    operator_available_state: dict[str, Any] | None = None
+    operator_unavailable_ts = 0
+    # Gap-based presence: last time operator opened the compose panel.
+    # J fires when consecutive opens are >= 10 minutes apart.
+    OP_OFFLINE_THRESHOLD_MS = 10 * 60 * 1000
+    last_operator_open_ts = 0
+
+    def _resolve_operator_typing_as_abort(ts: int) -> None:
+        nonlocal operator_typing_state
+        if operator_typing_state is None:
+            return
+        _append_sample(store, "om_aborted_count", ts, 1)
+        _append_sample(store, "om_aborted_rate", ts, 1)
+        _append_sample(
+            store,
+            "om_revision_cycles",
+            ts,
+            max(1, _safe_int(operator_typing_state.get("revision"), 1)),
+        )
+        if operator_typing_state.get("after_return"):
+            _append_sample(store, "op_aborted_count", ts, 1)
+            _append_sample(store, "op_aborted_rate", ts, 1)
+        operator_typing_state = None
 
     for event in events:
         event_type = str(event.get("event_type") or "")
@@ -559,6 +910,7 @@ def _session_event_samples(events: list[dict], store: dict[str, list[dict]]) -> 
         if not isinstance(payload, dict):
             payload = {}
 
+        # ── Contact chain: presence (D) ───────────────────────────────────────
         if event_type == "presence_unavailable":
             unavailable_ts = ts_ms
             available_state = None
@@ -579,10 +931,51 @@ def _session_event_samples(events: list[dict], store: dict[str, list[dict]]) -> 
             unavailable_ts = 0
             continue
 
-        if event_type == "read_receipt":
+        # ── Contact chain: read receipt anchor for C.1 ───────────────────────
+        if event_type == "contact_read_receipt":
             pending_read_ts = ts_ms
             continue
 
+        # ── Operator chain: G (received time) and H (open time) ──────────────
+        if event_type == "message_created" and direction == "in":
+            last_inbound_msg_ts = ts_ms
+            # G: wall-clock receipt vs message timestamp.
+            created_at_ms = _safe_int(event.get("created_at_ms"), 0)
+            if created_at_ms > 0 and created_at_ms >= ts_ms:
+                _append_sample(store, "om_received_time", ts_ms, created_at_ms - ts_ms)
+            # Contact chain: inbound message resolves a contact typing cycle.
+            if typing_state is None:
+                pending_read_ts = 0
+            else:
+                duration_ms = max(0, ts_ms - _safe_int(typing_state.get("started_ts"), 0))
+                _append_sample(store, "ms_typing_duration", ts_ms, duration_ms)
+                _append_sample(
+                    store,
+                    "ms_revision_cycles",
+                    ts_ms,
+                    max(1, _safe_int(typing_state.get("revision"), 1)),
+                )
+                _append_sample(store, "ms_aborted_rate", ts_ms, 0)
+                if typing_state.get("after_return"):
+                    _append_sample(store, "ps_typing_duration", ts_ms, duration_ms)
+                    _append_sample(store, "ps_aborted_rate", ts_ms, 0)
+                typing_state = None
+                pending_read_ts = 0
+            continue
+
+        if event_type == "operator_read_receipt":
+            # H: time from last inbound message to operator opening/reading it.
+            if last_inbound_msg_ts > 0 and ts_ms >= last_inbound_msg_ts:
+                _append_sample(
+                    store,
+                    "om_open_time",
+                    ts_ms,
+                    ts_ms - last_inbound_msg_ts,
+                )
+            pending_operator_read_ts = ts_ms
+            continue
+
+        # ── Contact chain: contact typing (C.1–C.3) ──────────────────────────
         if event_type == "typing_started" and direction == "in":
             revision = max(1, _safe_int(payload.get("revision"), 1))
             if typing_state is None:
@@ -620,26 +1013,6 @@ def _session_event_samples(events: list[dict], store: dict[str, list[dict]]) -> 
                 )
             continue
 
-        if event_type == "message_created" and direction == "in":
-            if typing_state is None:
-                pending_read_ts = 0
-                continue
-            duration_ms = max(0, ts_ms - _safe_int(typing_state.get("started_ts"), 0))
-            _append_sample(store, "ms_typing_duration", ts_ms, duration_ms)
-            _append_sample(
-                store,
-                "ms_revision_cycles",
-                ts_ms,
-                max(1, _safe_int(typing_state.get("revision"), 1)),
-            )
-            _append_sample(store, "ms_aborted_rate", ts_ms, 0)
-            if typing_state.get("after_return"):
-                _append_sample(store, "ps_typing_duration", ts_ms, duration_ms)
-                _append_sample(store, "ps_aborted_rate", ts_ms, 0)
-            typing_state = None
-            pending_read_ts = 0
-            continue
-
         if event_type == "composing_abandoned" and direction == "in":
             if typing_state is None:
                 _append_sample(store, "ms_aborted_count", ts_ms, 1)
@@ -658,6 +1031,114 @@ def _session_event_samples(events: list[dict], store: dict[str, list[dict]]) -> 
                 _append_sample(store, "ps_aborted_rate", ts_ms, 1)
             typing_state = None
             continue
+
+        # ── Operator chain: I.1 decision latency, I.2/I.3 typing ─────────────
+        if event_type == "typing_started" and direction == "out":
+            revision = max(1, _safe_int(payload.get("revision"), 1))
+            if operator_typing_state is None:
+                # I.1: time from operator opening the conversation to start typing.
+                if pending_operator_read_ts > 0 and ts_ms >= pending_operator_read_ts:
+                    _append_sample(
+                        store,
+                        "om_decision_latency",
+                        ts_ms,
+                        ts_ms - pending_operator_read_ts,
+                    )
+                after_return = bool(
+                    operator_available_state
+                    and not bool(operator_available_state.get("consumed"))
+                    and ts_ms >= _safe_int(operator_available_state.get("ts"), 0)
+                )
+                if after_return:
+                    op_available_ts = _safe_int(operator_available_state.get("ts"), 0)
+                    _append_sample(
+                        store,
+                        "op_available_to_typing",
+                        ts_ms,
+                        ts_ms - op_available_ts,
+                    )
+                    operator_available_state["consumed"] = True
+                operator_typing_state = {
+                    "started_ts": ts_ms,
+                    "revision": revision,
+                    "after_return": after_return,
+                }
+            else:
+                operator_typing_state["revision"] = max(
+                    int(operator_typing_state.get("revision") or 1),
+                    revision,
+                )
+            continue
+
+        if event_type == "message_created" and direction == "out":
+            if operator_typing_state is not None:
+                duration_ms = max(
+                    0, ts_ms - _safe_int(operator_typing_state.get("started_ts"), 0)
+                )
+                _append_sample(store, "om_typing_duration", ts_ms, duration_ms)
+                _append_sample(
+                    store,
+                    "om_revision_cycles",
+                    ts_ms,
+                    max(1, _safe_int(operator_typing_state.get("revision"), 1)),
+                )
+                _append_sample(store, "om_aborted_rate", ts_ms, 0)
+                if operator_typing_state.get("after_return"):
+                    _append_sample(store, "op_typing_duration", ts_ms, duration_ms)
+                    _append_sample(store, "op_aborted_rate", ts_ms, 0)
+                operator_typing_state = None
+            pending_operator_read_ts = 0
+            continue
+
+        if event_type == "typing_stopped" and direction == "out":
+            reason = str(payload.get("reason") or "").strip().lower()
+            if reason in ("context_switch", "cleared", "page_unload"):
+                # Operator definitively left — resolve as abandoned.
+                _resolve_operator_typing_as_abort(ts_ms)
+            # reason=timeout: operator went quiet for 4s — session stays pending,
+            # they may resume and send. reason=message_sent: redundant with
+            # message_created. Both are no-ops here.
+            continue
+
+        # ── Operator chain: J/K/L presence ───────────────────────────────────
+        if event_type == "operator_presence_unavailable":
+            operator_unavailable_ts = ts_ms
+            operator_available_state = None
+            continue
+
+        if event_type == "operator_presence_available":
+            # If there is a pending typing session, the operator left and returned
+            # without sending — that is an abandoned composition.
+            _resolve_operator_typing_as_abort(ts_ms)
+            # Gap-based J: if operator was absent >= 10 min between opens, record duration.
+            gap_ms = ts_ms - last_operator_open_ts if last_operator_open_ts > 0 else 0
+            if gap_ms >= OP_OFFLINE_THRESHOLD_MS:
+                _append_sample(store, "op_offline_duration", ts_ms, gap_ms)
+                operator_available_state = {"ts": ts_ms, "consumed": False}
+            # Also honour explicit unavailability signals if present.
+            elif operator_unavailable_ts > 0 and ts_ms >= operator_unavailable_ts:
+                _append_sample(
+                    store,
+                    "op_offline_duration",
+                    ts_ms,
+                    ts_ms - operator_unavailable_ts,
+                )
+                operator_available_state = {"ts": ts_ms, "consumed": False}
+            else:
+                # Short gap — not a true return, just a conversation re-open.
+                # Don't set a return window (no K/L eligibility).
+                operator_available_state = None
+            last_operator_open_ts = ts_ms
+            operator_unavailable_ts = 0
+            continue
+
+    # End-of-events cleanup: any pending operator typing session was never resolved
+    # by a send or explicit leave — treat as abandoned.
+    if operator_typing_state is not None:
+        abort_ts = _safe_int(operator_typing_state.get("started_ts"), 0) or (
+            last_operator_open_ts or 0
+        )
+        _resolve_operator_typing_as_abort(abort_ts)
 
 
 def _aggregate_bucket(spec: dict, rows: list[dict]) -> float | int | None:
@@ -736,14 +1217,19 @@ def build_behavioral_graph_payload(*, user, person, range_key: str = "90d", dens
         .order_by("identifier__service", "identifier__identifier")
     )
     session_ids = [str(session.id) for session in sessions]
-    identifiers = set(
-        PersonIdentifier.objects.filter(user=user, person=person).values_list(
-            "identifier", flat=True
-        )
-    )
+    # Collect contact identifier strings used to distinguish operator vs contact
+    # read receipts (operator read receipts drive Delay H; contact read receipts
+    # drive Delay C.1).
+    contact_identifiers: set[str] = set()
+    for session in sessions:
+        ident = str(getattr(session.identifier, "identifier", None) or "").strip().lower()
+        if ident:
+            contact_identifiers.add(ident)
+            contact_identifiers.add(f"{ident}@s.whatsapp.net")
+            contact_identifiers.add(f"{ident}@signal.phone")
     samples: dict[str, list[dict]] = defaultdict(list)
-    messages_by_session = _collect_messages(user, session_ids, identifiers)
-    events_by_session = _collect_events(user, session_ids)
+    messages_by_session = _collect_messages(user, session_ids)
+    events_by_session = _collect_events(user, session_ids, contact_identifiers)
     for session_id in session_ids:
         _session_message_samples(messages_by_session.get(session_id, []), samples)
         _session_event_samples(events_by_session.get(session_id, []), samples)

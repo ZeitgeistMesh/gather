@@ -47,7 +47,6 @@ GIA/
 │   └── util/logs.py      # Custom colored logger — use logs.get_logger("name")
 ├── Makefile              # Podman + quadlet orchestration commands
 ├── scripts/quadlet/      # Podman lifecycle scripts and unit rendering
-├── Dockerfile            # Python 3.11, venv at /venv
 ├── requirements.txt      # Pinned deps (django, openai, neonize, slixmpp, etc.)
 ├── stack.env             # Runtime env vars (from stack.env.example)
 └── LLM_CODING_STANDARDS.md # Project-specific coding rules (READ THIS)
@@ -57,7 +56,7 @@ GIA/
 
 ```bash
 # All commands run via Podman + quadlet with stack.env
-make build                          # Build Docker images
+make build                          # Build shared python-base image (../python-base)
 make run                            # Start all services (quadlet manager)
 make stop                           # Stop all services
 make log                            # Tail logs

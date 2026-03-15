@@ -1298,6 +1298,10 @@
     layoutWorkspace();
   }
 
+  function getLockedWidgetIds() {
+    return [];
+  }
+
   function getSnapCandidateIds(excludeId, options) {
     const config = options || {};
     const candidates = [];

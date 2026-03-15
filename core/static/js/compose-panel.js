@@ -7,6 +7,7 @@
   const core = window.GIAComposePanelCore;
   const threadModule = window.GIAComposePanelThread;
   const sendModule = window.GIAComposePanelSend;
+  const typingModule = window.GIAComposePanelTyping;
   if (!core || !threadModule || !sendModule) {
     return;
   }
@@ -160,11 +161,42 @@
       thread: thread,
     });
 
-    threadController.setBeforeContextReset(sendController.resetForContextSwitch);
+    const typingController = typingModule
+      ? typingModule.createController({
+          csrfToken: String(panel.dataset.csrfToken || ""),
+          panel: panel,
+          queryParams: threadController.queryParams,
+          textarea: textarea,
+        })
+      : null;
+
+    threadController.setBeforeContextReset(function () {
+      sendController.resetForContextSwitch();
+      if (typingController) {
+        typingController.resetForContextSwitch();
+      }
+    });
     autosize();
     textarea.addEventListener("input", autosize);
     threadController.init();
     sendController.init();
+    if (typingController) {
+      typingController.init();
+    }
+
+    // Notify typing controller when a message is successfully sent.
+    const origSendResultHandler = state.sendResultHandler;
+    if (origSendResultHandler && typingController) {
+      document.body.removeEventListener("composeSendResult", origSendResultHandler);
+      state.sendResultHandler = function (event) {
+        const detail = (event && event.detail) || {};
+        if (detail.ok) {
+          typingController.onMessageSent();
+        }
+        origSendResultHandler(event);
+      };
+      document.body.addEventListener("composeSendResult", state.sendResultHandler);
+    }
   };
 
   const initAll = function (root) {

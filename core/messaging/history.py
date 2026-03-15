@@ -299,29 +299,69 @@ async def apply_read_receipts(
     Persist delivery/read metadata for one identifier's messages.
     """
     ts_values = []
+    raw_ids = []
     for item in message_timestamps or []:
         try:
             ts_values.append(int(item))
         except Exception:
-            continue
-    if not ts_values:
-        return 0
-
+            raw_str = str(item).strip()
+            if raw_str:
+                raw_ids.append(raw_str)
     try:
         read_at = int(read_ts) if read_ts else None
     except Exception:
         read_at = None
+
+    if not ts_values and not raw_ids and not read_at:
+        return 0
+
     normalized_event_type = str(receipt_event_type or "read_receipt").strip().lower()
     if normalized_event_type not in {"read_receipt", "delivery_receipt"}:
         normalized_event_type = "read_receipt"
 
-    rows = await sync_to_async(list)(
-        Message.objects.filter(
-            user=user,
-            session__identifier=identifier,
-            ts__in=ts_values,
-        ).select_related("session")
-    )
+    if ts_values:
+        rows = await sync_to_async(list)(
+            Message.objects.filter(
+                user=user,
+                session__identifier=identifier,
+                ts__in=ts_values,
+            ).select_related("session")
+        )
+    else:
+        rows = []
+    # WhatsApp (neonize) receipts carry hex message IDs, not timestamps.
+    # Fall back to source_message_id matching when timestamp lookup yields nothing.
+    if not rows and raw_ids:
+        rows = await sync_to_async(list)(
+            Message.objects.filter(
+                user=user,
+                session__identifier=identifier,
+                source_message_id__in=raw_ids,
+            ).select_related("session")
+        )
+    # WhatsApp batch receipts carry only a Timestamp and no MessageIDs — this
+    # means "all outbound messages in this session up to Timestamp are acked".
+    # Match unacknowledged outbound messages in the ts window.
+    # For read_receipt: skip if the reader is GIA's own linked device (@lid JID)
+    # so that Delay B reflects when the contact reads the message, not when GIA
+    # views the thread on another device.
+    reader = str(read_by_identifier or "").strip().lower()
+    batch_is_own_device = reader.endswith("@lid")
+    if not rows and read_at and not ts_values and not raw_ids:
+        if not (normalized_event_type == "read_receipt" and batch_is_own_device):
+            qs_filter = dict(
+                user=user,
+                session__identifier=identifier,
+                ts__lte=read_at,
+                custom_author__in=["USER", "BOT"],
+            )
+            if normalized_event_type == "delivery_receipt":
+                qs_filter["delivered_ts__isnull"] = True
+            else:
+                qs_filter["read_ts__isnull"] = True
+            rows = await sync_to_async(list)(
+                Message.objects.filter(**qs_filter).select_related("session")[:50]
+            )
     updated = 0
     for message in rows:
         dirty = []
@@ -1020,7 +1060,25 @@ async def save_bridge_ref(
         source_key,
         merged,
     )
-    await sync_to_async(target.save)(update_fields=["receipt_payload"])
+    update_fields = ["receipt_payload"]
+    # Update source_message_id to the upstream hex ID so apply_read_receipts
+    # can match receipts (which carry neonize hex IDs) against this message.
+    # Only update if the upstream ID is a non-integer string (hex ID) and the
+    # current source_message_id is blank or an integer timestamp.
+    upstream_hex = row["upstream_message_id"]
+    if upstream_hex:
+        try:
+            int(upstream_hex)
+            upstream_is_hex = False
+        except ValueError:
+            upstream_is_hex = True
+        existing_src = str(target.source_message_id or "").strip()
+        existing_is_ts = not existing_src or existing_src.lstrip("-").isdigit()
+        if upstream_is_hex and existing_is_ts:
+            target.source_message_id = upstream_hex
+            target.source_service = source_key
+            update_fields += ["source_message_id", "source_service"]
+    await sync_to_async(target.save)(update_fields=update_fields)
     return {
         "local_message_id": str(target.id),
         "local_ts": int(target.ts or 0),

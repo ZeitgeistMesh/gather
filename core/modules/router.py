@@ -94,7 +94,10 @@ class UnifiedRouter(object):
         self._typing_stop_tasks[key] = self.loop.create_task(_timer())
 
     def _behavior_direction(self, protocol: str) -> str:
-        return "out" if str(protocol or "").strip().lower() == "xmpp" else "in"
+        # Contact-initiated events (typing, presence) are always direction="in"
+        # regardless of protocol. direction="out" is reserved for operator-side
+        # events emitted by the compose view.
+        return "in"
 
     def _event_ts_from_kwargs(self, kwargs: dict) -> int | None:
         payload = dict(kwargs.get("payload") or {})
@@ -294,14 +297,16 @@ class UnifiedRouter(object):
         )
 
     async def message_read(self, protocol, *args, **kwargs):
-        self.log.info(f"Message read ({protocol}) {args} {kwargs}")
         identifier = kwargs.get("identifier")
         timestamps = kwargs.get("message_timestamps") or []
         read_ts = kwargs.get("read_ts")
         payload = kwargs.get("payload") or {}
         payload_type = str((payload or {}).get("type") or "").strip().lower()
+        # neonize sends numeric receipt types: 1=device delivery, 2=server ack, 4=read.
+        # Legacy string values: "delivered" and "server" also map to delivery.
+        _DELIVERY_TYPES = {"delivered", "server", "1", "2"}
         receipt_event_type = (
-            "delivery_receipt" if payload_type == "delivered" else "read_receipt"
+            "delivery_receipt" if payload_type in _DELIVERY_TYPES else "read_receipt"
         )
         trace_id = (
             ensure_trace_id(payload=payload)
@@ -312,7 +317,7 @@ class UnifiedRouter(object):
 
         identifiers = await self._resolve_identifier_objects(protocol, identifier)
         for row in identifiers:
-            await history.apply_read_receipts(
+            updated = await history.apply_read_receipts(
                 user=row.user,
                 identifier=row,
                 message_timestamps=timestamps,
@@ -323,6 +328,28 @@ class UnifiedRouter(object):
                 trace_id=trace_id,
                 receipt_event_type=receipt_event_type,
             )
+            if updated == 0 and read_ts:
+                try:
+                    await self._append_identifier_event(
+                        identifier_row=row,
+                        event_type=receipt_event_type,
+                        protocol=protocol,
+                        direction="system",
+                        ts=int(read_ts),
+                        payload={
+                            "read_ts": int(read_ts),
+                            "read_by": str(read_by or row.identifier),
+                            "receipt_event_type": receipt_event_type,
+                        },
+                        raw_payload=dict(payload or {}),
+                        actor_identifier=str(read_by or row.identifier),
+                    )
+                except Exception as exc:
+                    self.log.warning(
+                        "Failed to append receipt event for %s: %s",
+                        row.identifier,
+                        exc,
+                    )
             record_native_signal(
                 AvailabilitySignal(
                     user=row.user,

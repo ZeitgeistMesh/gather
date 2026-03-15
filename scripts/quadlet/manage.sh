@@ -135,7 +135,7 @@ run_worker_container() {
   if [[ "$with_whatsapp" == "1" ]]; then
     args+=( -v "$WHATSAPP_DATA_DIR:${WHATSAPP_DB_DIR:-/var/tmp/whatsapp}" )
   fi
-  podman run -d "${args[@]}" localhost/xf/gia:prod sh -c "$cmd" >/dev/null
+  podman run -d "${args[@]}" localhost/xf/python-base:latest sh -c "$cmd" >/dev/null
 }
 
 run_oneshot_container() {
@@ -160,7 +160,7 @@ run_oneshot_container() {
   if [[ "$with_whatsapp" == "1" ]]; then
     args+=( -v "$WHATSAPP_DATA_DIR:${WHATSAPP_DB_DIR:-/var/tmp/whatsapp}" )
   fi
-  podman run "${args[@]}" localhost/xf/gia:prod sh -c "$cmd" >/dev/null
+  podman run "${args[@]}" localhost/xf/python-base:latest sh -c "$cmd" >/dev/null
 }
 
 down_stack() {
@@ -238,7 +238,7 @@ start_stack() {
     --cpus "0.2" \
     -e MODE=native \
     -v "$ROOT_DIR/signal-cli-config:/home/.local/share/signal-cli" \
-    localhost/gia-signal:latest >/dev/null
+    docker.io/bbernhard/signal-cli-rest-api:latest >/dev/null
 
   if [[ "$PROSODY_ENABLED" == "true" ]]; then
     podman run -d \
@@ -264,7 +264,7 @@ start_stack() {
   run_oneshot_container "$COLLECTSTATIC_CONTAINER" ". /venv/bin/activate && python manage.py collectstatic --noinput"
 
   run_worker_container "$APP_CONTAINER" "if [ \"\$OPERATION\" = \"uwsgi\" ] ; then . /venv/bin/activate && uwsgi --ini /conf/uwsgi.ini ; else . /venv/bin/activate && exec python manage.py runserver 0.0.0.0:8000; fi" 1 1 0.5
-  run_worker_container "$ASGI_CONTAINER" "rm -f /var/run/asgi-gia.sock && . /venv/bin/activate && python -m pip install --disable-pip-version-check -q uvicorn && python -m uvicorn app.asgi:application --uds /var/run/asgi-gia.sock --workers 1" 0 1 0.3
+  run_worker_container "$ASGI_CONTAINER" "rm -f /var/run/asgi-gia.sock && . /venv/bin/activate && python -m uvicorn app.asgi:application --uds /var/run/asgi-gia.sock --workers 1" 0 1 0.3
   run_worker_container "$UR_CONTAINER" ". /venv/bin/activate && python manage.py ur" 1 1 0.5
   run_worker_container "$SCHED_CONTAINER" ". /venv/bin/activate && python manage.py scheduling" 1 0 0.3
 }
@@ -279,15 +279,29 @@ case "${1:-}" in
     ;;
   up)
     start_stack
-    trap 'down_stack; exit 0' INT TERM
-    if is_remote; then
-      podman logs -f "$APP_CONTAINER" || true
-    else
-      podman logs -f "$APP_CONTAINER" "$ASGI_CONTAINER" "$UR_CONTAINER" "$SCHED_CONTAINER" "$REDIS_CONTAINER" "$SIGNAL_CONTAINER" || true
+    WATCHDOG_LOG="$ROOT_DIR/.podman/watchdog.log"
+    WATCHDOG_PID_FILE="$ROOT_DIR/.podman/watchdog.pid"
+    if [[ -f "$WATCHDOG_PID_FILE" ]]; then
+      old_pid="$(cat "$WATCHDOG_PID_FILE" 2>/dev/null || true)"
+      if [[ -n "$old_pid" ]] && kill -0 "$old_pid" 2>/dev/null; then
+        kill "$old_pid" 2>/dev/null || true
+      fi
+      rm -f "$WATCHDOG_PID_FILE"
     fi
+    nohup bash "$ROOT_DIR/scripts/quadlet/watchdog.sh" >> "$WATCHDOG_LOG" 2>&1 &
+    echo $! > "$WATCHDOG_PID_FILE"
+    echo "GIA stack started (watchdog PID $(cat "$WATCHDOG_PID_FILE")). Use 'make log' to follow logs."
     ;;
   down)
     require_podman
+    WATCHDOG_PID_FILE="$ROOT_DIR/.podman/watchdog.pid"
+    if [[ -f "$WATCHDOG_PID_FILE" ]]; then
+      old_pid="$(cat "$WATCHDOG_PID_FILE" 2>/dev/null || true)"
+      if [[ -n "$old_pid" ]] && kill -0 "$old_pid" 2>/dev/null; then
+        kill "$old_pid" 2>/dev/null || true
+      fi
+      rm -f "$WATCHDOG_PID_FILE"
+    fi
     down_stack
     ;;
   restart)

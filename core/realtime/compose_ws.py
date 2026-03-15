@@ -249,7 +249,7 @@ async def compose_ws_application(scope, receive, send):
         outgoing_payload = {}
         if messages:
             last_ts = max(last_ts, latest)
-            outgoing_payload["messages"] = messages
+            outgoing_payload["messages_html"] = _render_compose_message_rows(messages)
             outgoing_payload["last_ts"] = last_ts
         else:
             last_ts = max(last_ts, latest)

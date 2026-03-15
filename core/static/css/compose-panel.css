@@ -74,6 +74,26 @@
   color: var(--bulma-success, #257953);
 }
 
+/* Full-page compose: constrain shell to viewport so the thread scrolls
+   internally rather than expanding the page. */
+#compose-page-panel > .compose-shell {
+  height: calc(100dvh - 9rem);
+  min-height: 20rem;
+  overflow: hidden;
+}
+
+#compose-page-panel > .compose-shell .compose-shell-head,
+#compose-page-panel > .compose-shell .compose-status,
+#compose-page-panel > .compose-shell .compose-form {
+  flex: 0 0 auto;
+}
+
+#compose-page-panel > .compose-shell .compose-thread {
+  flex: 1 1 0;
+  min-height: 0;
+  max-height: none;
+}
+
 .gia-widget-control.gia-widget-control-no-scroll > .compose-shell {
   height: 100%;
   min-height: 0;

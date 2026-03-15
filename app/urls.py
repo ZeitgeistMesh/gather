@@ -328,6 +328,11 @@ urlpatterns = [
         name="compose_cancel_send",
     ),
     path(
+        "compose/typing-event/",
+        compose.ComposeTypingEvent.as_view(),
+        name="compose_typing_event",
+    ),
+    path(
         "compose/command-result/",
         compose.ComposeCommandResult.as_view(),
         name="compose_command_result",
@@ -381,6 +386,11 @@ urlpatterns = [
         "compose/contacts/match/",
         compose.ComposeContactMatch.as_view(),
         name="compose_contact_match",
+    ),
+    path(
+        "compose/contacts/match/widget/",
+        compose.ComposeContactMatchWidget.as_view(),
+        name="compose_contact_match_widget",
     ),
     path(
         "compose/contacts/create/",

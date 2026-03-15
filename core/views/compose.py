@@ -19,6 +19,7 @@ from django.http import (
     HttpResponse,
     HttpResponseBadRequest,
     HttpResponseNotFound,
+    HttpResponseRedirect,
     JsonResponse,
 )
 from django.shortcuts import get_object_or_404, render
@@ -43,6 +44,7 @@ from core.models import (
     ChatSession,
     ChatTaskSource,
     CommandAction,
+    ConversationEvent,
     CommandChannelBinding,
     CommandProfile,
     Message,
@@ -872,8 +874,16 @@ def _format_gap_duration(ms_value):
     return f"{hours}h {rem_minutes}m"
 
 
-def _serialize_messages_with_artifacts(messages):
+def _serialize_messages_with_artifacts(
+    messages,
+    *,
+    seed_previous=None,
+    counterpart_identifiers=None,
+    conversation=None,
+):
     rows = list(messages or [])
+    if seed_previous is not None and (not rows or rows[0].id != seed_previous.id):
+        rows = [seed_previous] + rows
     serialized = [_serialize_message(msg) for msg in rows]
     attachment_images = _attachment_image_urls_by_message(rows)
     for idx, msg in enumerate(rows):
@@ -3045,7 +3055,11 @@ class ComposeContactMatch(LoginRequiredMixin, View):
         }
 
     def get(self, request):
-        return render(request, self.template_name, self._context(request))
+        widget_url = reverse("compose_contact_match_widget")
+        qs = request.GET.urlencode()
+        if qs:
+            widget_url = f"{widget_url}?{qs}"
+        return render(request, self.template_name, {"widget_url": widget_url})
 
     def _signal_companion_identifiers(self, identifier: str) -> set[str]:
         value = str(identifier or "").strip()
@@ -3156,27 +3170,105 @@ class ComposeContactMatch(LoginRequiredMixin, View):
         )
 
 
-class ComposeContactCreate(LoginRequiredMixin, View):
-    template_name = "pages/compose-contact-match.html"
+class ComposeContactMatchWidget(ComposeContactMatch):
+    widget_template = "mixins/wm/widget.html"
 
+    def _widget_context(self, request, notice="", level="info"):
+        ctx = self._context(request, notice, level)
+        ctx.update(
+            {
+                "title": "Contact Match",
+                "unique": "compose-contact-match",
+                "widget_icon": "fa-solid fa-link",
+                "window_content": "partials/compose-contact-match-widget.html",
+                "widget_options": 'gs-w="12" gs-h="14" gs-x="0" gs-y="0" gs-min-w="6"',
+            }
+        )
+        return ctx
+
+    def get(self, request):
+        return render(request, self.widget_template, self._widget_context(request))
+
+    def post(self, request):
+        # Reuse parent post logic but capture and re-render as widget.
+        person_id = str(request.POST.get("person_id") or "").strip()
+        person_name = str(request.POST.get("person_name") or "").strip()
+        service = _default_service(request.POST.get("service"))
+        identifier = str(request.POST.get("identifier") or "").strip()
+        if not identifier:
+            return render(
+                request,
+                self.widget_template,
+                self._widget_context(request, "Identifier is required.", "warning"),
+            )
+        person = None
+        if person_id:
+            person = Person.objects.filter(id=person_id, user=request.user).first()
+        if person is None and person_name:
+            person = Person.objects.create(user=request.user, name=person_name)
+        if person is None:
+            return render(
+                request,
+                self.widget_template,
+                self._widget_context(request, "Select a person or create one.", "warning"),
+            )
+        row = PersonIdentifier.objects.filter(
+            user=request.user, service=service, identifier=identifier
+        ).first()
+        if row is None:
+            PersonIdentifier.objects.create(
+                user=request.user, person=person, service=service, identifier=identifier
+            )
+            message = f"Linked {identifier} ({service}) to {person.name}."
+        else:
+            if row.person_id != person.id:
+                row.person = person
+                row.save(update_fields=["person"])
+                message = f"Re-linked {identifier} ({service}) to {person.name}."
+            else:
+                message = f"{identifier} ({service}) is already linked to {person.name}."
+        linked_companions = 0
+        skipped_companions = 0
+        if service == "signal":
+            companions = self._signal_companion_identifiers(identifier)
+            for candidate in companions:
+                existing = PersonIdentifier.objects.filter(
+                    user=request.user, service="signal", identifier=candidate
+                ).first()
+                if existing is None:
+                    PersonIdentifier.objects.create(
+                        user=request.user, person=person, service="signal", identifier=candidate
+                    )
+                    linked_companions += 1
+                    continue
+                if existing.person_id != person.id:
+                    skipped_companions += 1
+            if linked_companions:
+                message = (
+                    f"{message} Added {linked_companions} companion Signal identifier"
+                    f"{'' if linked_companions == 1 else 's'}."
+                )
+            if skipped_companions:
+                message = (
+                    f"{message} Skipped {skipped_companions} companion identifier"
+                    f"{'' if skipped_companions == 1 else 's'} already linked to another person."
+                )
+        return render(
+            request,
+            self.widget_template,
+            self._widget_context(request, message, "success"),
+        )
+
+
+class ComposeContactCreate(LoginRequiredMixin, View):
     def post(self, request):
         service = _default_service(request.POST.get("service"))
         identifier = str(request.POST.get("identifier") or "").strip()
         person_name = str(request.POST.get("person_name") or "").strip()
+        match_url = reverse("compose_contact_match")
 
-        if not identifier:
-            return render(
-                request,
-                self.template_name,
-                self._context(request, "Identifier is required.", "warning"),
-            )
-
-        if not person_name:
-            return render(
-                request,
-                self.template_name,
-                self._context(request, "Person name is required.", "warning"),
-            )
+        if not identifier or not person_name:
+            return HttpResponseRedirect(match_url)
 
         existing = PersonIdentifier.objects.filter(
             user=request.user,
@@ -3185,31 +3277,16 @@ class ComposeContactCreate(LoginRequiredMixin, View):
         ).first()
 
         if existing and existing.person:
-            return render(
-                request,
-                self.template_name,
-                self._context(
-                    request,
-                    f"{identifier} ({service}) is already linked to {existing.person.name}.",
-                    "warning",
-                ),
-            )
+            return HttpResponseRedirect(match_url)
 
         person = Person.objects.create(user=request.user, name=person_name)
-
         PersonIdentifier.objects.create(
             user=request.user,
             person=person,
             service=service,
             identifier=identifier,
         )
-
-        message = f"Created person '{person_name}' and linked {identifier} ({service})."
-        return render(
-            request,
-            self.template_name,
-            self._context(request, message, "success"),
-        )
+        return HttpResponseRedirect(match_url)
 
 
 class ComposeContactCreateAll(LoginRequiredMixin, View):
@@ -3276,11 +3353,7 @@ class ComposeContactCreateAll(LoginRequiredMixin, View):
             message = f"No new contacts to create. {skipped_count} already linked or without names."
             level = "info"
 
-        return render(
-            request,
-            self.template_name,
-            self._context(request, message, level),
-        )
+        return HttpResponseRedirect(reverse("compose_contact_match"))
 
 
 class ComposePage(LoginRequiredMixin, View):
@@ -3723,6 +3796,56 @@ class ComposeCancelSend(LoginRequiredMixin, View):
             return JsonResponse({"ok": True, "cancelled": [command_id] if ok else []})
         cancelled = transport.cancel_runtime_commands_for_recipient(service, identifier)
         return JsonResponse({"ok": True, "cancelled": cancelled})
+
+
+class ComposeTypingEvent(LoginRequiredMixin, View):
+    """Record an operator typing_started or typing_stopped event.
+
+    Used by the compose panel to instrument operator composing behaviour for
+    Delay I.1–I.4 (operator chain metrics). Events are stored as
+    ConversationEvent with direction='out'.
+
+    POST params: service, identifier, event_type, revision, reason (optional).
+    """
+
+    ALLOWED_EVENT_TYPES = {"typing_started", "typing_stopped", "conversation_opened"}
+
+    def post(self, request):
+        service, identifier, _ = _request_scope(request, "POST")
+        event_type = str(request.POST.get("event_type") or "").strip().lower()
+        if event_type not in self.ALLOWED_EVENT_TYPES:
+            return HttpResponse(status=400)
+        if not identifier:
+            return HttpResponse(status=400)
+        revision = max(1, int(str(request.POST.get("revision") or "1").strip() or "1"))
+        reason = str(request.POST.get("reason") or "").strip().lower()
+        person_identifier = PersonIdentifier.objects.filter(
+            user=request.user,
+            service=service,
+            identifier=identifier,
+        ).first()
+        if person_identifier is None:
+            return HttpResponse(status=400)
+        session, _ = ChatSession.objects.get_or_create(
+            user=request.user,
+            identifier=person_identifier,
+        )
+        ts = int(time.time() * 1000)
+        payload: dict = {"revision": revision}
+        if reason:
+            payload["reason"] = reason
+        ConversationEvent.objects.create(
+            user=request.user,
+            session=session,
+            ts=ts,
+            event_type=event_type,
+            direction="out",
+            origin_transport=str(service or ""),
+            origin_chat_id=str(identifier or ""),
+            actor_identifier=str(identifier or ""),
+            payload=payload,
+        )
+        return HttpResponse(status=204)
 
 
 class ComposeCommandResult(LoginRequiredMixin, View):

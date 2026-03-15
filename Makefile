@@ -12,7 +12,7 @@ run:
 	bash $(QUADLET_MGR) up
 
 build:
-	OPERATION=uwsgi podman build --build-arg OPERATION=uwsgi -t localhost/xf/gia:prod -f Dockerfile .
+	$(MAKE) -C ../python-base build
 
 stop:
 	bash $(QUADLET_MGR) down

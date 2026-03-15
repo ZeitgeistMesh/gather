@@ -3019,7 +3019,12 @@ class WhatsAppClient(ClientBase):
                     value = int(item)
                     timestamps.append(value * 1000 if value < 10**12 else value)
                 except Exception:
-                    continue
+                    # neonize hex message IDs cannot be parsed as integers;
+                    # pass them through as raw strings so apply_read_receipts
+                    # can match via source_message_id.
+                    raw_str = str(item).strip()
+                    if raw_str:
+                        timestamps.append(raw_str)
         read_ts = self._normalize_timestamp(
             self._pluck(event, "Timestamp")
             or self._pluck(event, "timestamp")

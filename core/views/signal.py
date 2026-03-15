@@ -208,31 +208,23 @@ class SignalContactsList(SuperUserRequiredMixin, ObjectList):
                 f"{base}/v1/identities/{self.kwargs['pk']}", timeout=15
             )
             response.raise_for_status()
-            identities = _sanitize_signal_rows(response.json() or [])
-        except requests.RequestException:
-            identities = []
-        except ValueError:
-            identities = []
+            raw = response.json() or []
+        except (requests.RequestException, ValueError):
+            raw = []
 
-        try:
-            response = requests.get(
-                f"{base}/v1/contacts/{self.kwargs['pk']}", timeout=15
-            )
-            response.raise_for_status()
-            contacts = _sanitize_signal_rows(response.json() or [])
-        except requests.RequestException:
-            contacts = []
-        except ValueError:
-            contacts = []
-
-        # add identities to contacts
-        for contact in contacts:
-            for identity in identities:
-                if contact["number"] == identity["number"]:
-                    contact["identity"] = identity
+        contacts = []
+        for row in raw:
+            if not isinstance(row, dict):
+                continue
+            contacts.append({
+                "number": str(row.get("number") or ""),
+                "name": str(row.get("name") or ""),
+                "uuid": str(row.get("uuid") or ""),
+                "blocked": bool(row.get("blocked")),
+                "identity": {"status": str(row.get("status") or "")},
+            })
 
         obj = {
-            # "identity": identity,
             "contacts": contacts,
         }
         self.extra_context = {"pretty": list(obj.keys())}

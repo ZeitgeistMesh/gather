@@ -447,21 +447,6 @@ def list_accounts(service: str):
     service_key = _service_key(service)
     state = get_runtime_state(service_key)
     accounts = state.get("accounts") or []
-    if service_key == "whatsapp" and not accounts:
-        contacts = state.get("contacts") or []
-        recovered = []
-        seen = set()
-        for row in contacts:
-            if not isinstance(row, dict):
-                continue
-            candidate = str(row.get("identifier") or row.get("jid") or "").strip()
-            if not candidate or candidate in seen:
-                continue
-            seen.add(candidate)
-            recovered.append(candidate)
-        if recovered:
-            accounts = recovered
-            update_runtime_state(service_key, accounts=recovered)
     if isinstance(accounts, list):
         return accounts
     return []

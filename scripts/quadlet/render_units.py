@@ -214,7 +214,7 @@ WantedBy={target_ref}
             f"Requires={requires}",
             "",
             "[Container]",
-            "Image=localhost/xf/gia:prod",
+            "Image=localhost/xf/python-base:latest",
             f"ContainerName={container_name}",
             f"Pod={pod_ref}",
             f"User={host_uid}:{host_gid}",
