@@ -163,6 +163,39 @@ class ComposeSendCapabilityTests(TestCase):
 
         self.assertEqual(200, response.status_code)
         self.assertContains(response, reverse("compose_workspace"))
+        self.assertContains(
+            response,
+            f'hx-get="{reverse("compose_contacts_dropdown")}?all=1"',
+            html=False,
+        )
+
+    def test_compose_contacts_dropdown_hides_fetch_button_once_full_list_is_requested(self):
+        response = self.client.get(
+            reverse("compose_contacts_dropdown"),
+            {"all": "1"},
+        )
+
+        self.assertEqual(200, response.status_code)
+        self.assertNotContains(
+            response,
+            f'hx-get="{reverse("compose_contacts_dropdown")}?all=1"',
+            html=False,
+        )
+
+    def test_home_compose_link_uses_preview_only_until_fetch_contacts(self):
+        response = self.client.get(reverse("home"))
+
+        self.assertEqual(200, response.status_code)
+        content = response.content.decode("utf-8")
+        self.assertIn(
+            f'data-preview-url="{reverse("compose_contacts_dropdown")}"',
+            content,
+        )
+        compose_link_start = content.index('id="nav-compose-link"')
+        compose_dropdown_start = content.index('id="nav-compose-contacts"')
+        compose_link_markup = content[compose_link_start:compose_dropdown_start]
+        self.assertNotIn('hx-get="', compose_link_markup)
+        self.assertNotIn("?all=1", compose_link_markup)
 
     def test_removed_compose_quick_insights_endpoint_returns_404(self):
         response = self.client.get("/compose/quick-insights/")

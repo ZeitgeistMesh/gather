@@ -13,8 +13,8 @@
   const DESKTOP_MEDIA_QUERY = "(min-width: 1216px)";
   const GRID_COLUMNS = 12;
   const GRID_ROWS = 12;
-  const MIN_QUARTER_TILE_HEIGHT = 340;
-  const MIN_QUARTER_TILE_WIDTH = 420;
+  const MIN_QUARTER_TILE_HEIGHT = 380;
+  const MIN_QUARTER_TILE_WIDTH = 460;
   const assetPromises = {
     styles: {},
     scripts: {},
@@ -156,6 +156,15 @@
 
   function executeWidgetScript(scriptNode) {
     if (!scriptNode) {
+      return;
+    }
+    const type = String(scriptNode.getAttribute("type") || "").trim().toLowerCase();
+    if (
+      type
+      && type !== "text/javascript"
+      && type !== "application/javascript"
+      && type !== "module"
+    ) {
       return;
     }
     const replacement = document.createElement("script");
@@ -716,15 +725,14 @@
     const isMobile = window.matchMedia(MOBILE_MEDIA_QUERY).matches;
     const isDesktop = window.matchMedia(DESKTOP_MEDIA_QUERY).matches;
     const viewport = getGridViewportMetrics();
-    const canFitQuarterTiles = (
-      isDesktop
-      && viewport.width >= MIN_QUARTER_TILE_WIDTH * 2
-      && viewport.height >= MIN_QUARTER_TILE_HEIGHT * 2
-    );
+    const columns = Math.max(1, Math.floor((viewport.width || 0) / MIN_QUARTER_TILE_WIDTH));
+    const rows = Math.max(1, Math.floor((viewport.height || 0) / MIN_QUARTER_TILE_HEIGHT));
+    const capacity = columns * rows;
+    const canFitQuarterTiles = isDesktop && columns >= 2 && rows >= 2;
     return {
       isMobile: isMobile,
       isDesktop: isDesktop,
-      maxVisible: isMobile ? 1 : canFitQuarterTiles ? 4 : 2,
+      maxVisible: isMobile ? 1 : isDesktop ? Math.min(4, Math.max(capacity, canFitQuarterTiles ? 4 : 2)) : 2,
     };
   }
 
@@ -1522,6 +1530,11 @@
       if (window.GIAComposePanel && typeof window.GIAComposePanel.initAll === "function") {
         window.GIAComposePanel.initAll(liveWidget);
       }
+      document.dispatchEvent(
+        new CustomEvent("gia:widget-ready", {
+          detail: { root: liveWidget },
+        })
+      );
       if (spawnContext.sourceId && spawnContext.sourceId !== liveWidget.id) {
         flashSpawnedWidget(liveWidget);
       }

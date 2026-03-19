@@ -1,0 +1,340 @@
+(function () {
+  function getWidgetShell(root) {
+    return root && root.closest ? root.closest(".js-gia-widget-shell") : null;
+  }
+
+  function readChartPayload(root) {
+    var scriptId = root && root.getAttribute("data-gather-chart-payload-id");
+    if (!scriptId) {
+      return null;
+    }
+    var payloadNode = document.getElementById(scriptId);
+    if (!payloadNode) {
+      return null;
+    }
+    try {
+      return JSON.parse(payloadNode.textContent || "{}");
+    } catch (_error) {
+      return null;
+    }
+  }
+
+  function formatTimeLabel(raw, chartData) {
+    if (chartData.chart_kind === "bar") {
+      return raw;
+    }
+    var date = new Date(raw);
+    if (Number.isNaN(date.getTime())) {
+      return raw;
+    }
+    var labels = Array.isArray(chartData.labels) ? chartData.labels : [];
+    var sameDay = labels.length > 1 && labels.every(function (label) {
+      var candidate = new Date(label);
+      return !Number.isNaN(candidate.getTime())
+        && candidate.getUTCFullYear() === date.getUTCFullYear()
+        && candidate.getUTCMonth() === date.getUTCMonth()
+        && candidate.getUTCDate() === date.getUTCDate();
+    });
+    if (sameDay) {
+      return date.toLocaleTimeString([], {
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+    }
+    return date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  }
+
+  function chartReloadUrl(root, chartData, kind) {
+    var definitionSelect = root.querySelector("[data-gather-chart-definition]");
+    var definition = definitionSelect ? definitionSelect.value : chartData.definition_id;
+    if (!definition) {
+      return "";
+    }
+    return "/gather/graphs/widget/chart/?definition="
+      + encodeURIComponent(definition)
+      + "&chart=" + encodeURIComponent(kind || chartData.graph_type || "line")
+      + "&range=" + encodeURIComponent(chartData.range_key || "90d");
+  }
+
+  function updateChartSummary(root, chartData, chart) {
+    var summary = root.querySelector("[data-gather-chart-summary]");
+    if (!summary) {
+      return;
+    }
+    var count = Array.isArray(chartData.values)
+      ? chartData.values.length
+      : (chart && chart.data && chart.data.datasets && chart.data.datasets[0] && chart.data.datasets[0].data
+        ? chart.data.datasets[0].data.length
+        : 0);
+    if (!count) {
+      summary.textContent = "No captures in this range yet.";
+      return;
+    }
+    summary.textContent = count + " point" + (count === 1 ? "" : "s") + " in view.";
+  }
+
+  function updateChartFromLiveEntry(root, chartData, chart, entry) {
+    if (String(entry.definition_id || "") !== String(chartData.definition_id || "")) {
+      return;
+    }
+
+    function reload() {
+      var url = chartReloadUrl(root, chartData, chartData.graph_type);
+      var shell = getWidgetShell(root);
+      if (url && shell && window.htmx) {
+        window.htmx.ajax("GET", url, { target: shell, swap: "outerHTML" });
+      }
+    }
+
+    if (
+      chartData.graph_type === "weekly_bars"
+      || chartData.graph_type === "hourly_bars"
+      || chartData.graph_type === "weekday_bars"
+      || chartData.graph_type === "daily_average"
+      || chartData.graph_type === "daily_max"
+      || chartData.graph_type === "rolling_average"
+    ) {
+      reload();
+      return;
+    }
+
+    if (chartData.graph_type === "monthly_bars") {
+      var month = new Date(entry.created_at || "");
+      var monthLabel = Number.isNaN(month.getTime())
+        ? ""
+        : month.toLocaleDateString(undefined, { month: "short", year: "numeric" });
+      if (!monthLabel) {
+        return;
+      }
+      var monthIndex = chart.data.labels.indexOf(monthLabel);
+      if (monthIndex >= 0) {
+        chart.data.datasets[0].data[monthIndex] = Number(chart.data.datasets[0].data[monthIndex] || 0) + Number(entry.value || 0);
+      } else {
+        chart.data.labels.push(monthLabel);
+        chart.data.datasets[0].data.push(Number(entry.value || 0));
+        chartData.labels = chart.data.labels.slice();
+      }
+    } else if (chartData.graph_type === "daily_bars") {
+      var day = new Date(entry.created_at || "");
+      var dayLabel = Number.isNaN(day.getTime())
+        ? ""
+        : day.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+      if (!dayLabel) {
+        return;
+      }
+      var dayIndex = chart.data.labels.indexOf(dayLabel);
+      if (dayIndex >= 0) {
+        chart.data.datasets[0].data[dayIndex] = Number(chart.data.datasets[0].data[dayIndex] || 0) + Number(entry.value || 0);
+      } else {
+        chart.data.labels.push(dayLabel);
+        chart.data.datasets[0].data.push(Number(entry.value || 0));
+        chartData.labels = chart.data.labels.slice();
+      }
+    } else if (chartData.graph_type === "cumulative") {
+      chart.data.labels.push(entry.created_at || "");
+      var previous = Number(chart.data.datasets[0].data[chart.data.datasets[0].data.length - 1] || 0);
+      chart.data.datasets[0].data.push(previous + Number(entry.value || 0));
+      chartData.labels = chart.data.labels.slice();
+    } else {
+      chart.data.labels.push(entry.created_at || "");
+      chart.data.datasets[0].data.push(Number(entry.value || 0));
+      chartData.labels = chart.data.labels.slice();
+    }
+
+    chartData.values = chart.data.datasets[0].data.slice();
+    chart.update();
+    updateChartSummary(root, chartData, chart);
+  }
+
+  function bindChartWidget(root) {
+    if (!root || root.dataset.gatherChartBound === "1") {
+      return;
+    }
+    var chartData = readChartPayload(root);
+    var canvas = root.querySelector("[data-gather-chart-canvas]");
+    if (!canvas || !window.Chart || !chartData) {
+      return;
+    }
+    root.dataset.gatherChartBound = "1";
+
+    var definitionSelect = root.querySelector("[data-gather-chart-definition]");
+    var typeSelect = root.querySelector("[data-gather-chart-type]");
+    var css = window.getComputedStyle(document.documentElement);
+    var axisText = (css.getPropertyValue("--gia-text-soft") || "").trim() || "#748399";
+    var axisTextStrong = (css.getPropertyValue("--gia-text") || "").trim() || "#0f172a";
+    var axisGrid = (css.getPropertyValue("--gia-border") || "").trim() || "rgba(15, 23, 42, 0.12)";
+    var axisBorder = (css.getPropertyValue("--gia-border-strong") || "").trim() || "rgba(15, 23, 42, 0.2)";
+
+    var chart = new window.Chart(canvas.getContext("2d"), {
+      type: chartData.chart_kind === "bar" ? "bar" : "line",
+      data: {
+        labels: chartData.labels || [],
+        datasets: [{
+          label: chartData.title || "Gather",
+          data: chartData.values || [],
+          borderColor: "rgb(27, 99, 214)",
+          backgroundColor: chartData.chart_kind === "bar"
+            ? "rgba(27, 99, 214, 0.24)"
+            : "rgba(27, 99, 214, 0.12)",
+          tension: 0.28,
+          pointRadius: chartData.chart_kind === "bar" ? 0 : 2,
+          fill: !!chartData.fill,
+        }]
+      },
+      options: {
+        animation: false,
+        responsive: true,
+        maintainAspectRatio: false,
+        layout: {
+          padding: {
+            bottom: 18,
+            left: 4,
+            right: 6
+          }
+        },
+        plugins: {
+          legend: { display: false }
+        },
+        scales: {
+          x: {
+            grid: {
+              color: chartData.chart_kind === "bar" ? axisGrid : "transparent",
+              borderColor: axisBorder,
+              drawTicks: false
+            },
+            ticks: {
+              autoSkip: true,
+              maxTicksLimit: 8,
+              color: axisTextStrong,
+              padding: 10,
+              font: {
+                size: 13,
+                weight: "500"
+              },
+              maxRotation: 0,
+              minRotation: 0,
+              callback: function (value, index) {
+                var raw = (chartData.labels || [])[index] || "";
+                return formatTimeLabel(raw, chartData);
+              }
+            }
+          },
+          y: {
+            beginAtZero: chartData.chart_kind === "bar",
+            grid: {
+              color: axisGrid,
+              borderColor: axisBorder,
+              drawTicks: false
+            },
+            ticks: {
+              color: axisText,
+              padding: 6,
+              font: {
+                size: 11,
+                weight: "500"
+              }
+            }
+          }
+        }
+      }
+    });
+    root._gatherChart = chart;
+    function refreshAfterLayout() {
+      if (!root.isConnected || root._gatherChart !== chart) {
+        return;
+      }
+      chart.resize();
+      chart.update("none");
+      updateChartSummary(root, chartData, chart);
+    }
+    window.requestAnimationFrame(function () {
+      window.requestAnimationFrame(refreshAfterLayout);
+    });
+    updateChartSummary(root, chartData, chart);
+
+    function reload(kind) {
+      var url = chartReloadUrl(root, chartData, kind);
+      var shell = getWidgetShell(root);
+      if (url && shell && window.htmx) {
+        window.htmx.ajax("GET", url, { target: shell, swap: "outerHTML" });
+      }
+    }
+
+    if (definitionSelect) {
+      definitionSelect.addEventListener("change", function () {
+        reload(typeSelect ? typeSelect.value : chartData.graph_type || "line");
+      });
+    }
+    if (typeSelect) {
+      typeSelect.addEventListener("change", function () {
+        reload(typeSelect.value || "line");
+      });
+    }
+
+    root._gatherLiveHandler = function (event) {
+      updateChartFromLiveEntry(root, chartData, chart, (event && event.detail) || {});
+    };
+    document.addEventListener("gather-live-entry", root._gatherLiveHandler);
+  }
+
+  function bindLauncherWidget(root) {
+    if (!root || root.dataset.gatherGraphsLauncherBound === "1") {
+      return;
+    }
+    root.dataset.gatherGraphsLauncherBound = "1";
+    var definitionSelect = root.querySelector("[data-gather-graphs-definition]");
+    var rangeSelect = root.querySelector("[data-gather-graphs-range]");
+    root.querySelectorAll("[data-gather-chart-kind]").forEach(function (button) {
+      button.addEventListener("click", function () {
+        var definition = definitionSelect ? definitionSelect.value : "";
+        var rangeKey = rangeSelect ? rangeSelect.value : "90d";
+        if (!definition) {
+          return;
+        }
+        var kind = button.getAttribute("data-gather-chart-kind") || "line";
+        var url = "/gather/graphs/widget/chart/?definition="
+          + encodeURIComponent(definition)
+          + "&chart=" + encodeURIComponent(kind)
+          + "&range=" + encodeURIComponent(rangeKey);
+        button.setAttribute("data-widget-url", url);
+        button.setAttribute("hx-get", url);
+      });
+    });
+  }
+
+  function scan(scope) {
+    var root = scope && scope.querySelectorAll ? scope : document;
+    root.querySelectorAll("[data-gather-chart-widget]").forEach(bindChartWidget);
+    root.querySelectorAll("[data-gather-graphs-launcher]").forEach(bindLauncherWidget);
+    if (root.matches && root.matches("[data-gather-chart-widget]")) {
+      bindChartWidget(root);
+    }
+    if (root.matches && root.matches("[data-gather-graphs-launcher]")) {
+      bindLauncherWidget(root);
+    }
+  }
+
+  document.addEventListener("DOMContentLoaded", function () {
+    scan(document);
+  });
+
+  document.addEventListener("gia:widget-ready", function (event) {
+    scan((event && event.detail && event.detail.root) || document);
+  });
+
+  document.addEventListener("htmx:beforeSwap", function (event) {
+    var target = event && event.detail ? event.detail.target : null;
+    var outgoing = target && target.querySelector ? target.querySelector("[data-gather-chart-widget]") : null;
+    if (!outgoing) {
+      return;
+    }
+    if (outgoing._gatherLiveHandler) {
+      document.removeEventListener("gather-live-entry", outgoing._gatherLiveHandler);
+      delete outgoing._gatherLiveHandler;
+    }
+    if (outgoing._gatherChart) {
+      outgoing._gatherChart.destroy();
+      delete outgoing._gatherChart;
+    }
+  });
+})();

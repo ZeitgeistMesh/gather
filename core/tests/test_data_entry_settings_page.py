@@ -193,6 +193,18 @@ class DataEntrySettingsPageTests(TestCase):
         self.assertEqual(302, response.status_code)
         self.assertEqual(reverse("data_entry_settings"), response["Location"])
 
+    def test_gather_routes_use_top_level_paths(self):
+        self.assertEqual("/gather/", reverse("data_entry_settings"))
+        self.assertEqual("/gather/graphs/", reverse("gather_graphs"))
+
+        response = self.client.get("/settings/gather/")
+        self.assertEqual(302, response.status_code)
+        self.assertEqual("/gather/", response["Location"])
+
+        response = self.client.get("/settings/gather/graphs/")
+        self.assertEqual(302, response.status_code)
+        self.assertEqual("/gather/graphs/", response["Location"])
+
     def test_graphs_page_renders(self):
         DataEntryDefinition.objects.create(
             user=self.user,

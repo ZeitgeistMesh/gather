@@ -19,7 +19,11 @@
     </a>
   {% endfor %}
 {% else %}
-  <a class="navbar-item is-disabled">No contacts found.</a>
+  {% if is_preview %}
+    <a class="navbar-item is-disabled">Open Compose to browse recent contacts, or fetch the full list below.</a>
+  {% else %}
+    <a class="navbar-item is-disabled">No contacts found.</a>
+  {% endif %}
 {% endif %}
 <hr class="navbar-divider" style="margin: 0.2rem 0;">
 <a class="navbar-item" href="{{ match_url }}">

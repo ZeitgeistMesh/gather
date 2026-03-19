@@ -1,3 +1,4 @@
+import json
 from os import getenv
 from urllib.parse import urlparse
 
@@ -8,11 +9,62 @@ def _csv_env(name: str, default: str) -> list[str]:
     return [item.strip() for item in getenv(name, default).split(",") if item.strip()]
 
 
+def _project_switcher_items(
+    *,
+    current_item: dict[str, str],
+    default_other_items: list[dict[str, str]],
+) -> list[dict[str, str]]:
+    defaults_by_key = {
+        str(item.get("key") or "").strip(): item for item in default_other_items if item.get("key")
+    }
+    raw = (getenv("PROJECT_SWITCHER_ITEMS_JSON", "") or "").strip()
+    raw_items = default_other_items if not raw else raw
+    if isinstance(raw_items, str):
+        try:
+            parsed = json.loads(raw_items)
+        except json.JSONDecodeError:
+            parsed = default_other_items
+    else:
+        parsed = raw_items
+    if not isinstance(parsed, list):
+        parsed = default_other_items
+    items: list[dict[str, str]] = [current_item]
+    seen_keys = {current_item["key"]}
+    for entry in parsed:
+        if not isinstance(entry, dict):
+            continue
+        label = str(entry.get("label") or "").strip()
+        url = str(entry.get("url") or "").strip()
+        key = str(entry.get("key") or label.lower()).strip() or label.lower()
+        default_item = defaults_by_key.get(key, {})
+        detail = str(
+            entry.get("detail")
+            or default_item.get("detail")
+            or urlparse(url).hostname
+            or url
+        ).strip()
+        if not label or not url or key in seen_keys:
+            continue
+        items.append(
+            {
+                "key": key,
+                "label": label,
+                "url": url,
+                "detail": detail,
+            }
+        )
+        seen_keys.add(key)
+    return items
+
+
 # URLs
 DOMAIN = getenv("DOMAIN", "example.com")
 URL = getenv("URL", f"https://{DOMAIN}")
 URL_HOST = urlparse(URL).hostname or ""
 DEBUG = getenv("DEBUG", "false").lower() in trues
+APP_NAME = (getenv("APP_NAME", "GIA") or "").strip() or "GIA"
+APP_SLUG = (getenv("APP_SLUG", "gia") or "").strip() or "gia"
+APP_SWITCHER_DETAIL = "Compose, gather, automation"
 
 # Access control
 ALLOWED_HOSTS = _csv_env(
@@ -74,7 +126,33 @@ if DEBUG:
         ]
     )
 
-SETTINGS_EXPORT = ["BILLING_ENABLED", "REGISTRATION_OPEN"]
+PROJECT_SWITCHER_CURRENT_KEY = APP_SLUG
+PROJECT_SWITCHER_CURRENT_LABEL = APP_NAME
+PROJECT_SWITCHER_ITEMS = _project_switcher_items(
+    current_item={
+        "key": PROJECT_SWITCHER_CURRENT_KEY,
+        "label": PROJECT_SWITCHER_CURRENT_LABEL,
+        "url": URL,
+        "detail": APP_SWITCHER_DETAIL,
+    },
+    default_other_items=[
+        {
+            "key": "hub",
+            "label": "Hub",
+            "url": "https://hub.zm.is/",
+            "detail": "Identity, switching, billing",
+        }
+    ],
+)
+
+SETTINGS_EXPORT = [
+    "APP_NAME",
+    "BILLING_ENABLED",
+    "PROJECT_SWITCHER_CURRENT_KEY",
+    "PROJECT_SWITCHER_CURRENT_LABEL",
+    "PROJECT_SWITCHER_ITEMS",
+    "REGISTRATION_OPEN",
+]
 
 AUTHELIA_TRUST_HEADERS = getenv("AUTHELIA_TRUST_HEADERS", "true").lower() in trues
 AUTHELIA_AUTH_PORTAL_URL = getenv("AUTHELIA_AUTH_PORTAL_URL", "https://auth.zm.is/")

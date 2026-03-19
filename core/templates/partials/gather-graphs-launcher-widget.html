@@ -74,31 +74,4 @@
       </div>
     </article>
   {% endif %}
-
-  <script>
-    (function() {
-      const widget = document.currentScript && document.currentScript.closest(".js-gia-widget-shell");
-      if (!widget || widget.dataset.gatherGraphsLauncherBound === "1") return;
-      widget.dataset.gatherGraphsLauncherBound = "1";
-      const definitionSelect = widget.querySelector("[data-gather-graphs-definition]");
-      const rangeSelect = widget.querySelector("[data-gather-graphs-range]");
-      widget.querySelectorAll("[data-gather-chart-kind]").forEach(function(button) {
-        button.addEventListener("click", function() {
-          const definition = definitionSelect ? definitionSelect.value : "";
-          const rangeKey = rangeSelect ? rangeSelect.value : "90d";
-          if (!definition) return;
-          const kind = button.getAttribute("data-gather-chart-kind") || "line";
-          const url = "{% url 'gather_graphs_chart_widget' %}"
-            + "?definition=" + encodeURIComponent(definition)
-            + "&chart=" + encodeURIComponent(kind)
-            + "&range=" + encodeURIComponent(rangeKey);
-          button.setAttribute("data-widget-url", url);
-          button.setAttribute("hx-get", url);
-          if (window.htmx) {
-            window.htmx.trigger(button, "click");
-          }
-        });
-      });
-    })();
-  </script>
 </div>

@@ -215,38 +215,62 @@ urlpatterns = [
         automation.TranslationSettings.as_view(),
         name="translation_settings",
     ),
+    path("gather/", data_entry.DataEntrySettingsPage.as_view(), name="data_entry_settings"),
     path(
         "settings/gather/",
-        data_entry.DataEntrySettingsPage.as_view(),
-        name="data_entry_settings",
+        RedirectView.as_view(pattern_name="data_entry_settings", permanent=False),
     ),
     path(
         "settings/data-entry/",
         RedirectView.as_view(pattern_name="data_entry_settings", permanent=False),
     ),
+    path("gather/graphs/", data_entry.GatherGraphsPage.as_view(), name="gather_graphs"),
     path(
         "settings/gather/graphs/",
-        data_entry.GatherGraphsPage.as_view(),
-        name="gather_graphs",
+        RedirectView.as_view(pattern_name="gather_graphs", permanent=False),
     ),
     path(
         "settings/data-entry/graphs/",
         RedirectView.as_view(pattern_name="gather_graphs", permanent=False),
     ),
     path(
-        "settings/gather/graphs/widget/launcher/",
+        "gather/graphs/widget/launcher/",
         data_entry.GatherGraphsLauncherWidget.as_view(),
         name="gather_graphs_launcher_widget",
     ),
     path(
-        "settings/gather/graphs/widget/viewer/",
+        "settings/gather/graphs/widget/launcher/",
+        RedirectView.as_view(
+            pattern_name="gather_graphs_launcher_widget",
+            permanent=False,
+            query_string=True,
+        ),
+    ),
+    path(
+        "gather/graphs/widget/viewer/",
         data_entry.GatherGraphsViewerWidget.as_view(),
         name="gather_graphs_viewer_widget",
     ),
     path(
-        "settings/gather/graphs/widget/chart/",
+        "settings/gather/graphs/widget/viewer/",
+        RedirectView.as_view(
+            pattern_name="gather_graphs_viewer_widget",
+            permanent=False,
+            query_string=True,
+        ),
+    ),
+    path(
+        "gather/graphs/widget/chart/",
         data_entry.GatherGraphsChartWidget.as_view(),
         name="gather_graphs_chart_widget",
+    ),
+    path(
+        "settings/gather/graphs/widget/chart/",
+        RedirectView.as_view(
+            pattern_name="gather_graphs_chart_widget",
+            permanent=False,
+            query_string=True,
+        ),
     ),
     path(
         "settings/business-plans/",

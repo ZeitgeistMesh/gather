@@ -1,6 +1,12 @@
 {% extends "index.html" %}
+{% load static %}
 
 {% block browser_title %}Gather Graphs{% endblock %}
+
+{% block extra_head_assets %}
+  {{ block.super }}
+  <script defer src="{% static 'js/gather-graphs-live.js' %}"></script>
+{% endblock %}
 
 {% block load_widgets %}
   {% include "partials/workspace-widget-loader.html" with widget_url=launcher_widget_url %}

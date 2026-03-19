@@ -836,6 +836,7 @@ class GatherGraphsLauncherWidget(LoginRequiredMixin, View):
                 "viewer_widget_url": reverse("gather_graphs_viewer_widget"),
                 "graphs_page_url": reverse("gather_graphs"),
                 "graph_types": GRAPH_TYPE_DEFINITIONS,
+                "widget_script_srcs": [static("js/gather-graphs-widgets.js")],
                 "range_options": (
                     ("24h", "24 hours"),
                     ("7d", "7 days"),
@@ -902,6 +903,7 @@ class GatherGraphsViewerWidget(LoginRequiredMixin, View):
                     "custom": "Custom range",
                 }.get(range_key, "Last 90 days"),
                 "gather_graph_ws_token": _gather_graph_ws_token(request.user),
+                "widget_script_srcs": [static("js/gather-graphs-live.js")],
             },
         )
 
@@ -965,6 +967,7 @@ class GatherGraphsChartWidget(LoginRequiredMixin, View):
             )
 
         suffix = selected_definition.normalized_name if selected_definition is not None else "empty"
+        chart_payload_script_id = f"gather-chart-payload-{uuid.uuid4().hex[:12]}"
         return render(
             request,
             "mixins/wm/widget.html",
@@ -974,12 +977,16 @@ class GatherGraphsChartWidget(LoginRequiredMixin, View):
                 "window_content": "partials/gather-graphs-chart-widget.html",
                 "widget_icon": f"fa-solid {graph_spec['icon']}",
                 "widget_options": 'gs-w="6" gs-h="6" gs-x="0" gs-y="5"',
-                "chart_payload": json.dumps(chart_payload),
+                "chart_payload": chart_payload,
+                "chart_payload_script_id": chart_payload_script_id,
                 "definitions": definitions,
                 "selected_definition_id": chart_payload["definition_id"],
                 "graph_types": GRAPH_TYPE_DEFINITIONS,
                 "graph_type": graph_spec["key"],
-                "widget_script_srcs": [static("js/chart.js")],
+                "widget_script_srcs": [
+                    static("js/chart.js"),
+                    static("js/gather-graphs-widgets.js"),
+                ],
                 "widget_control_class": "gia-widget-control-no-scroll",
             },
         )

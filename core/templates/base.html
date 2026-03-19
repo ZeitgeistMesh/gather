@@ -35,8 +35,8 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{% block browser_title %}{% firstof page_browser_title page_title as explicit_title %}{% if explicit_title %}{{ explicit_title }} · GIA{% else %}{% with route_value=request.resolver_match.url_name|default:request.path_info|humanize_route %}{% if route_value %}{{ route_value }} · GIA{% else %}GIA{% endif %}{% endwith %}{% endif %}{% endblock %}</title>
-    <link rel="icon" type="image/png" href="{% static 'favicon.png' %}?v=sq3" data-gia-favicon="icon">
-    <link rel="shortcut icon" href="{% static 'favicon.png' %}?v=sq3" data-gia-favicon="shortcut">
+    <link rel="icon" type="image/png" href="{% static 'favicon.png' %}?v=g20260319b" data-gia-favicon="icon">
+    <link rel="shortcut icon" href="{% static 'favicon.png' %}?v=g20260319b" data-gia-favicon="shortcut">
     <link rel="manifest" href="{% static 'manifest.webmanifest' %}">
     {# Managed by tools/frontend_assets/asset-manifest.json and scripts/vendor_frontend_assets.py. #}
     <link rel="preload" href="{% static 'vendor/fontawesome/webfonts/fa-solid-900.woff2' %}" as="font" type="font/woff2" integrity="sha512-Ph1xTLhfMycYSW+wUN8oL3Ggl56nGIS95EHiKWggcL/GbMNjPdib1Hreb1D4COlMxdiGCkk43nspQnpDuTjgQg==" crossorigin="anonymous">
@@ -49,7 +49,7 @@
     <script defer src="{% static 'js/remove-me.js' %}" integrity="sha512-uhE4kDw2+tXdJPDKSttOEYhVnwYq310+d5DMQnTjafJ58QLlYPyx0RTCNbjcrTiGfCjAhaQob4AumEUa2m3TaQ==" crossorigin="anonymous"></script>
     <script>
       (function () {
-        var FAVICON_VERSION = "sq3";
+        var FAVICON_VERSION = "g20260319b";
         var STORAGE_KEY = "theme";
         var THEME_DARK = "dark";
         var THEME_LIGHT = "light";
@@ -266,7 +266,7 @@
         if (!composeLink || !composeDropdown) {
           return;
         }
-        composeLink.addEventListener("mouseenter", function () {
+        var loadComposePreview = function () {
           var previewUrl = composeLink.dataset.previewUrl || "";
           if (!previewUrl || composePreviewLoaded || composePreviewLoading) {
             return;
@@ -293,7 +293,11 @@
             .finally(function () {
               composePreviewLoading = false;
             });
-        });
+        };
+
+        composeLink.addEventListener("mouseenter", loadComposePreview);
+        composeLink.addEventListener("focus", loadComposePreview);
+        composeLink.addEventListener("click", loadComposePreview);
       });
     </script>
   </head>
@@ -301,76 +305,94 @@
   <body class="{% if a11y_settings and a11y_settings.disable_animations %}reduced-motion {% endif %}{% block body_class %}{% endblock %}">
 
     <nav class="navbar" role="navigation" aria-label="main navigation">
-      <div class="navbar-brand">
-        <div class="navbar-item">
-          <span class="gia-brand-shell">
-            {% if user.is_authenticated %}
-              <button class="gia-brand-logo brand-theme-toggle js-theme-toggle" type="button" data-theme-mode="light" aria-label="Theme toggle">
-                <svg class="brand-theme-logo" viewBox="0 0 213.35 150.85" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
+      <div class="container gia-navbar-shell">
+        <div class="navbar-brand">
+          <div class="navbar-item gia-brand-row">
+            <a href="{% url 'home' %}" class="gia-brand-pill" aria-label="GIA home">
+              <span class="gia-brand-mark" aria-hidden="true">
+                <svg class="brand-theme-logo" viewBox="0 0 213.35 150.85" xmlns="http://www.w3.org/2000/svg" focusable="false">
                   <g transform="translate(38.831 -7.4316)">
                     <g transform="matrix(.99287 0 0 .99911 1.2367 -30.308)">
                       <path class="brand-theme-stroke" d="m-32.645 113.03a115.16 122.5 0 0 1 99.73-61.25 115.16 122.5 0 0 1 99.73 61.25" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="15.42"/>
                       <path class="brand-theme-stroke" d="m67.006 89.591a42.374 42.374 0 0 1 39.148 26.158 42.374 42.374 0 0 1-9.1855 46.179 42.374 42.374 0 0 1-46.179 9.1855 42.374 42.374 0 0 1-26.158-39.148" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="16.251"/>
-                      <circle cx="67.003" cy="131.96" r="13.151" fill="#740101"/>
+                      <circle class="brand-theme-accent" cx="67.003" cy="131.96" r="13.151"/>
                     </g>
                   </g>
                 </svg>
-                <span class="is-sr-only" data-theme-label>Auto</span>
-              </button>
-            {% else %}
-              <a href="{% url 'home' %}" class="gia-brand-logo" aria-label="GIA home">
-                <svg class="brand-theme-logo" viewBox="0 0 213.35 150.85" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
-                  <g transform="translate(38.831 -7.4316)">
-                    <g transform="matrix(.99287 0 0 .99911 1.2367 -30.308)">
-                      <path class="brand-theme-stroke" d="m-32.645 113.03a115.16 122.5 0 0 1 99.73-61.25 115.16 122.5 0 0 1 99.73 61.25" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="15.42"/>
-                      <path class="brand-theme-stroke" d="m67.006 89.591a42.374 42.374 0 0 1 39.148 26.158 42.374 42.374 0 0 1-9.1855 46.179 42.374 42.374 0 0 1-46.179 9.1855 42.374 42.374 0 0 1-26.158-39.148" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="16.251"/>
-                      <circle cx="67.003" cy="131.96" r="13.151" fill="#740101"/>
-                    </g>
-                  </g>
-                </svg>
-              </a>
+              </span>
+              <span class="gia-brand-copy">
+                <span class="gia-brand-name">GIA</span>
+              </span>
+            </a>
+            {% if user.is_authenticated and settings.PROJECT_SWITCHER_ITEMS %}
+              <div class="dropdown gia-app-switcher" data-gia-dropdown>
+                <button
+                  class="button gia-app-switcher-trigger js-gia-dropdown-toggle"
+                  type="button"
+                  aria-haspopup="true"
+                  aria-expanded="false"
+                  title="{{ settings.PROJECT_SWITCHER_CURRENT_LABEL }}">
+                  <span class="gia-app-switcher-copy">
+                    <span class="gia-app-switcher-eyebrow">Switch</span>
+                    <span class="gia-app-switcher-current">{{ settings.PROJECT_SWITCHER_CURRENT_LABEL }}</span>
+                  </span>
+                </button>
+                <div class="dropdown-menu" role="menu">
+                  <div class="dropdown-content gia-app-switcher-menu">
+                    <div class="gia-app-switcher-section">
+                      <p class="gia-app-switcher-label">Apps</p>
+                      <div class="gia-app-switcher-grid">
+                        {% for item in settings.PROJECT_SWITCHER_ITEMS %}
+                          {% if item.key == settings.PROJECT_SWITCHER_CURRENT_KEY %}
+                            <div class="dropdown-item gia-app-switcher-card is-current-route" aria-current="page">
+                              <span class="gia-app-switcher-icon">{{ item.label|slice:":1" }}</span>
+                              <span class="gia-app-switcher-card-copy">
+                                <span class="gia-app-switcher-title">{{ item.label }}</span>
+                                <span class="gia-app-switcher-url">{{ item.detail }}</span>
+                              </span>
+                            </div>
+                          {% else %}
+                            <a
+                              class="dropdown-item gia-app-switcher-card"
+                              href="{{ item.url }}">
+                              <span class="gia-app-switcher-icon">{{ item.label|slice:":1" }}</span>
+                              <span class="gia-app-switcher-card-copy">
+                                <span class="gia-app-switcher-title">{{ item.label }}</span>
+                                <span class="gia-app-switcher-url">{{ item.detail }}</span>
+                              </span>
+                            </a>
+                          {% endif %}
+                        {% endfor %}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
             {% endif %}
-          </span>
+          </div>
+
+          <a role="button" class="navbar-burger" aria-label="menu" aria-expanded="false" data-target="bar">
+            <span aria-hidden="true"></span>
+            <span aria-hidden="true"></span>
+            <span aria-hidden="true"></span>
+          </a>
         </div>
 
-        <a role="button" class="navbar-burger" aria-label="menu" aria-expanded="false" data-target="bar">
-          <span aria-hidden="true"></span>
-          <span aria-hidden="true"></span>
-          <span aria-hidden="true"></span>
-        </a>
-      </div>
-
-      <div id="bar" class="navbar-menu">
+        <div id="bar" class="navbar-menu">
         <div class="navbar-start">
-          <a class="navbar-item" href="{% url 'home' %}">
-            Home
-          </a>
           {% if user.is_authenticated %}
             <div class="navbar-item has-dropdown is-hoverable">
               <a
                 id="nav-compose-link"
                 class="navbar-link"
-                data-preview-url="{% url 'compose_contacts_dropdown' %}"
-                data-full-url="{% url 'compose_contacts_dropdown' %}?all=1"
-                hx-get="{% url 'compose_contacts_dropdown' %}?all=1"
-                hx-target="#nav-compose-contacts"
-                hx-trigger="click"
-                hx-swap="innerHTML">
+                data-preview-url="{% url 'compose_contacts_dropdown' %}">
                 <span class="icon is-small"><i class="fa-solid fa-paper-plane"></i></span>
                 <span style="margin-left: 0.35rem;">Compose</span>
               </a>
               <div class="navbar-dropdown" id="nav-compose-contacts">
-                <a
-                  class="navbar-item"
-                  hx-get="{% url 'compose_contacts_dropdown' %}?all=1"
-                  hx-target="#nav-compose-contacts"
-                  hx-swap="innerHTML">
-                  Open Contacts
-                </a>
-                <hr class="navbar-divider">
-                <a class="navbar-item" href="{% url 'ai_workspace' %}">
-                  AI Workspace
-                </a>
+                {% url 'compose_contacts_dropdown' as compose_contacts_dropdown_url %}
+                {% url 'compose_contact_match' as compose_contact_match_url %}
+                {% include "partials/nav-contacts-dropdown.html" with items=None is_preview=True fetch_contacts_url=compose_contacts_dropdown_url|add:'?all=1' match_url=compose_contact_match_url %}
               </div>
             </div>
             <a class="navbar-item{% if request.resolver_match.url_name == 'data_entry_settings' or request.resolver_match.url_name == 'gather_graphs' %} is-current-route{% endif %}" href="{% url 'data_entry_settings' %}">
@@ -511,6 +533,13 @@
                 </button>
               </div>
             </div>
+
+            <div class="navbar-item">
+              <button class="button is-light gia-action-button gia-navbar-theme-button js-theme-toggle" type="button" data-theme-mode="light" aria-label="Theme toggle">
+                Theme
+                <span class="is-sr-only" data-theme-label>Light</span>
+              </button>
+            </div>
           {% endif %}
 
           {% if not user.is_authenticated %}
@@ -528,6 +557,7 @@
             </div>
           {% endif %}
         </div>
+      </div>
       </div>
     </nav>
     <script>
@@ -569,7 +599,7 @@
     {% endblock %}
     {% block standard_page_shell %}
       <div class="gia-standard-page-shell">
-        <div class="container">
+        <div class="container gia-page-shell">
           {% include "partials/settings-hierarchy-nav.html" %}
           {% block content_wrapper %}
             {% block content %}
