@@ -4,10 +4,19 @@ import re
 
 from asgiref.sync import sync_to_async
 
+from core.gateway import data_entry
 from core.gateway.commands import (
     GatewayCommandContext,
     GatewayCommandRoute,
     dispatch_gateway_command,
+)
+from core.gateway.definitions import (
+    COMMAND_PREFIXES,
+    CommandResolution,
+    command_definitions,
+    help_lines_from_definitions,
+    resolve_command,
+    suggest_command,
 )
 from core.models import (
     DerivedTask,
@@ -16,23 +25,15 @@ from core.models import (
 )
 from core.tasks.engine import create_task_record_and_sync, mark_task_completed_and_sync
 
-TASK_COMMAND_MATCH_RE = re.compile(r"^\s*(?:\.tasks\b|\.l\b|\.list\b)", re.IGNORECASE)
-
-
+TASK_COMMAND_MATCH_RE = re.compile(
+    r"^\s*(?:[.!](?:tasks\b|l\b|list\b))", re.IGNORECASE
+)
 def gateway_help_lines() -> list[str]:
-    return [
-        "Gateway commands:",
-        "  .contacts — list contacts",
-        "  .whoami — show current user",
-        "  .help — show this help",
-        "Task commands:",
-        "  .l — shortcut for open task list",
-        "  .tasks list [status] [limit] — list tasks",
-        "  .tasks add <project> :: <title> — create task in project",
-        "  .tasks show #<ref> — show task details",
-        "  .tasks complete #<ref> — mark task complete",
-        "  .tasks undo #<ref> — remove task",
-    ]
+    return help_lines_from_definitions()
+
+
+def gateway_help_message() -> str:
+    return "\n".join(gateway_help_lines())
 
 
 def _parse_task_create(rest: str) -> tuple[str, str]:
@@ -46,6 +47,40 @@ def _parse_task_create(rest: str) -> tuple[str, str]:
     return "", ""
 
 
+def _rebuild_primary_command(resolved: CommandResolution) -> str:
+    primary = str(resolved.spec.name or "").strip().lower()
+    args = [str(item or "") for item in resolved.args]
+    token = f".{primary}"
+    if args:
+        return f"{token} {' '.join(args)}".strip()
+    return token
+
+
+def _resolved_name(value: str) -> str:
+    resolved = resolve_command(value)
+    if resolved is None:
+        return ""
+    return str(resolved.spec.name or "").strip().lower()
+
+
+def _parse_create_arguments(args: tuple[str, ...]) -> tuple[str, str, str]:
+    values = [str(item or "").strip() for item in args if str(item or "").strip()]
+    if len(values) < 2:
+        return "", "", ""
+    for type_index in range(len(values) - 1, 0, -1):
+        candidate_type = values[type_index]
+        if not data_entry._resolve_entry_type(candidate_type):
+            continue
+        candidate_name = " ".join(values[:type_index]).strip()
+        candidate_schedule = " ".join(values[type_index + 1 :]).strip()
+        if not candidate_name:
+            continue
+        if candidate_schedule and data_entry.parse_schedule_expression(candidate_schedule) is None:
+            continue
+        return candidate_name, candidate_type, candidate_schedule
+    return "", "", ""
+
+
 async def handle_tasks_command(
     user,
     body,
@@ -55,7 +90,12 @@ async def handle_tasks_command(
     channel_identifier: str = "",
     sender_identifier: str = "",
 ):
-    command = str(body or "").strip()
+    resolved = _resolve_builtin_command(body)
+    command = (
+        _rebuild_primary_command(resolved)
+        if resolved is not None and resolved.spec.name == "tasks"
+        else str(body or "").strip()
+    )
     lower_command = command.lower()
     if not TASK_COMMAND_MATCH_RE.match(command):
         return False
@@ -182,6 +222,9 @@ async def dispatch_builtin_gateway_command(
     emit,
 ) -> bool:
     text = str(command_text or "").strip()
+    resolved = resolve_command(text)
+    has_prefix = bool(text) and text[0] in COMMAND_PREFIXES
+    active_run = await data_entry.get_active_run(user)
 
     async def _contacts_handler(_ctx, out):
         persons = await sync_to_async(list)(Person.objects.filter(user=user).order_by("name"))
@@ -192,8 +235,11 @@ async def dispatch_builtin_gateway_command(
         return True
 
     async def _help_handler(_ctx, out):
-        for line in gateway_help_lines():
-            out(line)
+        if active_run is not None:
+            result = await data_entry.show_help(user)
+            out("\n".join(str(line or "") for line in result.responses if str(line or "").strip()))
+            return result.handled
+        out(gateway_help_message())
         return True
 
     async def _whoami_handler(_ctx, out):
@@ -210,31 +256,167 @@ async def dispatch_builtin_gateway_command(
             sender_identifier=sender_identifier,
         )
 
+    async def _create_handler(_ctx, out):
+        args = resolved.args if resolved is not None else ()
+        name, entry_type, schedule_expression = _parse_create_arguments(args)
+        if not name or not entry_type:
+            out("Usage: .create <name> <type> [schedule]")
+            out("Try .create pushups float 1d or .create morning journal text.")
+            return True
+        result = await data_entry.create_definition(
+            user,
+            name=name,
+            entry_type=entry_type,
+            schedule_expression=schedule_expression,
+        )
+        for line in result.responses:
+            out(line)
+        return result.handled
+
+    async def _start_handler(_ctx, out):
+        args = resolved.args if resolved is not None else ()
+        name = " ".join(args).strip()
+        result = await data_entry.start_run(
+            user,
+            name=name,
+            service=service,
+            channel_identifier=channel_identifier,
+            sender_identifier=sender_identifier,
+        )
+        for line in result.responses:
+            out(line)
+        return result.handled
+
+    async def _done_handler(_ctx, out):
+        result = await data_entry.finalize_run(user)
+        for line in result.responses:
+            out(line)
+        return result.handled
+
+    async def _cancel_handler(_ctx, out):
+        result = await data_entry.cancel_run(user)
+        for line in result.responses:
+            out(line)
+        return result.handled
+
+    async def _stopall_handler(_ctx, out):
+        args = resolved.args if resolved is not None else ()
+        name = " ".join(args).strip()
+        result = await data_entry.stop_all_runs(user, name=name)
+        for line in result.responses:
+            out(line)
+        return result.handled
+
+    async def _delete_handler(_ctx, out):
+        args = resolved.args if resolved is not None else ()
+        name = " ".join(args).strip()
+        if not name:
+            out("Usage: .delete <name>")
+            return True
+        result = await data_entry.delete_definition(user, name=name)
+        for line in result.responses:
+            out(line)
+        return result.handled
+
+    async def _undo_handler(_ctx, out):
+        result = await data_entry.undo_last_fragment(user)
+        for line in result.responses:
+            out(line)
+        return result.handled
+
+    async def _ai_handler(_ctx, out):
+        args = tuple(item.lower() for item in (resolved.args if resolved is not None else ()))
+        if not args:
+            result = await data_entry.preview_ai(user)
+        elif args[0] == "on":
+            result = await data_entry.set_ai_enabled(user, True)
+        elif args[0] == "off":
+            result = await data_entry.set_ai_enabled(user, False)
+        else:
+            result = data_entry.DataEntryActionResult(
+                handled=True,
+                responses=["Usage: .ai | .ai on | .ai off"],
+            )
+        for line in result.responses:
+            out(line)
+        return result.handled
+
+    async def _prompt_handler(_ctx, out):
+        args = resolved.args if resolved is not None else ()
+        if not args:
+            active = await data_entry.get_active_run(user)
+            if active is None:
+                result = data_entry.DataEntryActionResult(
+                    handled=True,
+                    responses=["No active gather."],
+                )
+            else:
+                prompt_text = str(active.prompt_text or "").strip() or "(empty)"
+                result = data_entry.DataEntryActionResult(
+                    handled=True,
+                    responses=[f"Prompt: {prompt_text}"],
+                )
+        elif len(args) == 1 and str(args[0]).strip().lower() == "ai":
+            result = await data_entry.improve_prompt_with_ai(user)
+        else:
+            result = await data_entry.set_prompt_text(user, " ".join(args).strip())
+        for line in result.responses:
+            out(line)
+        return result.handled
+
+    if resolved is None:
+        suggestion = suggest_command(text) if has_prefix else None
+        if suggestion is not None:
+            primary, matched = suggestion
+            alias_note = ""
+            if matched != primary:
+                alias_note = f" ({text[0]}{matched})"
+            emit(f"Did you mean: {text[0]}{primary}{alias_note}?")
+            return True
+        if active_run is not None:
+            result = await data_entry.append_fragment(
+                user,
+                text=text,
+                service=service,
+                channel_identifier=channel_identifier,
+                sender_identifier=sender_identifier,
+                source_message=source_message,
+            )
+            for line in result.responses:
+                emit(line)
+            return result.handled
+        if has_prefix:
+            emit("No active gather. Use .create <name> <type> [schedule] or .start <name>.")
+            return True
+        emit("Nothing was captured. Start a gatherer with .start <name> or use .help.")
+        return True
+
+    canonical_text = _rebuild_primary_command(resolved)
+
+    handler_map = {
+        "contacts": _contacts_handler,
+        "help": _help_handler,
+        "whoami": _whoami_handler,
+        "tasks": _tasks_handler,
+        "create": _create_handler,
+        "start": _start_handler,
+        "done": _done_handler,
+        "cancel": _cancel_handler,
+        "stopall": _stopall_handler,
+        "delete": _delete_handler,
+        "undo": _undo_handler,
+        "ai": _ai_handler,
+        "prompt": _prompt_handler,
+    }
     routes = [
         GatewayCommandRoute(
-            name="contacts",
-            scope_key="gateway.contacts",
-            matcher=lambda value: str(value or "").strip().lower() == ".contacts",
-            handler=_contacts_handler,
-        ),
-        GatewayCommandRoute(
-            name="help",
-            scope_key="gateway.help",
-            matcher=lambda value: str(value or "").strip().lower() == ".help",
-            handler=_help_handler,
-        ),
-        GatewayCommandRoute(
-            name="whoami",
-            scope_key="gateway.whoami",
-            matcher=lambda value: str(value or "").strip().lower() == ".whoami",
-            handler=_whoami_handler,
-        ),
-        GatewayCommandRoute(
-            name="tasks",
-            scope_key="gateway.tasks",
-            matcher=lambda value: bool(TASK_COMMAND_MATCH_RE.match(str(value or ""))),
-            handler=_tasks_handler,
-        ),
+            name=spec.name,
+            scope_key=str(spec.scope_key or f"gateway.{spec.name}"),
+            matcher=lambda value, command_name=spec.name: _resolved_name(value) == command_name,
+            handler=handler_map[spec.name],
+        )
+        for spec in command_definitions()
+        if spec.name in handler_map
     ]
 
     handled = await dispatch_gateway_command(
@@ -244,13 +426,11 @@ async def dispatch_builtin_gateway_command(
             service=str(service or "xmpp"),
             channel_identifier=str(channel_identifier or ""),
             sender_identifier=str(sender_identifier or ""),
-            message_text=text,
+            message_text=canonical_text,
             message_meta=dict(message_meta or {}),
             payload=dict(payload or {}),
         ),
         routes=routes,
         emit=emit,
     )
-    if not handled and text.startswith("."):
-        emit("No such command")
     return handled

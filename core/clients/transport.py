@@ -775,7 +775,12 @@ async def send_message_raw(
     Unified outbound send path used by models/views/UR.
     """
     service_key = _service_key(service)
-    if _capability_checks_enabled() and not supports(service_key, "send"):
+    runtime_queued_send_services = {"xmpp", "whatsapp"}
+    if (
+        _capability_checks_enabled()
+        and service_key not in runtime_queued_send_services
+        and not supports(service_key, "send")
+    ):
         reason = unsupported_reason(service_key, "send")
         log.warning(
             "capability-check failed service=%s feature=send: %s",
@@ -904,7 +909,43 @@ async def send_message_raw(
         )
 
     if service_key == "xmpp":
-        raise NotImplementedError("Direct XMPP send is handled by the XMPP client.")
+        runtime_client = get_runtime_client(service_key)
+        if runtime_client and hasattr(runtime_client, "send_message_raw"):
+            try:
+                runtime_result = await runtime_client.send_message_raw(
+                    recipient,
+                    text=text,
+                    attachments=attachments or [],
+                    metadata=dict(metadata or {}),
+                )
+                if runtime_result is not False and runtime_result is not None:
+                    return runtime_result
+            except Exception as exc:
+                log.warning("%s runtime send failed: %s", service_key, exc)
+        command_id = enqueue_runtime_command(
+            service_key,
+            "send_message_raw",
+            {
+                "recipient": recipient,
+                "text": text or "",
+                "attachments": attachments or [],
+                "metadata": dict(metadata or {}),
+            },
+        )
+        command_result = await wait_runtime_command_result(
+            service_key,
+            command_id,
+            timeout=20.0,
+        )
+        if isinstance(command_result, dict):
+            if command_result.get("ok"):
+                ts = _parse_timestamp(command_result)
+                return ts if ts else True
+            err = str(command_result.get("error") or "").strip()
+            log.warning("xmpp queued send failed: %s", err or "unknown")
+            return False
+        log.warning("xmpp queued send timed out waiting for runtime result")
+        return False
     raise NotImplementedError(f"Unsupported service: {service}")
 
 

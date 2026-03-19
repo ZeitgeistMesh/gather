@@ -445,6 +445,7 @@ class XMPPComponent(ComponentXMPP):
         self.ur = ur
         self._upload_config_warned = False
         self._reconnect_task = None
+        self._runtime_commands_task = None
         self._reconnect_delay_seconds = 1.0
         self._reconnect_delay_max_seconds = 30.0
         self._connect_inflight = False
@@ -1769,6 +1770,11 @@ class XMPPComponent(ComponentXMPP):
         # This client connects as an external component, not a user client;
         # XEP-0280 (carbons) is client-scoped and not valid here.
         self.log.debug("Skipping carbons enable for component session")
+        if self._runtime_commands_task and not self._runtime_commands_task.done():
+            self._runtime_commands_task.cancel()
+        self._runtime_commands_task = self.loop.create_task(
+            self._runtime_commands_loop()
+        )
         await self._bootstrap_omemo_for_authentic_channel()
 
     def on_privileges_advertised(self, *_args):
@@ -1819,11 +1825,137 @@ class XMPPComponent(ComponentXMPP):
         """
         self._session_live = False
         self._connect_inflight = False
+        if self._runtime_commands_task and not self._runtime_commands_task.done():
+            self._runtime_commands_task.cancel()
+        self._runtime_commands_task = None
         self.log.warning(
             "XMPP disconnected, scheduling reconnect attempt in %.1fs",
             float(self._reconnect_delay_seconds),
         )
         self._schedule_reconnect()
+
+    async def _runtime_commands_loop(self):
+        try:
+            while self._session_live:
+                try:
+                    await self._drain_runtime_commands()
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    self.log.warning("XMPP runtime command loop failed: %s", exc)
+                await asyncio.sleep(0.2)
+        except asyncio.CancelledError:
+            return
+
+    async def _drain_runtime_commands(self):
+        for _ in range(5):
+            command = transport.pop_runtime_command("xmpp")
+            if not command:
+                return
+            await self._execute_runtime_command(command)
+
+    async def _execute_runtime_command(self, command):
+        command_id = str((command or {}).get("id") or "").strip()
+        action = str((command or {}).get("action") or "").strip()
+        payload = dict((command or {}).get("payload") or {})
+        if not command_id:
+            return
+        if action == "send_message_raw":
+            recipient = str(payload.get("recipient") or "").strip()
+            text = payload.get("text")
+            attachments = payload.get("attachments") or []
+            metadata = dict(payload.get("metadata") or {})
+            try:
+                result = await self.send_message_raw(
+                    recipient=recipient,
+                    text=text,
+                    attachments=attachments,
+                    metadata=metadata,
+                )
+                if result is not False and result is not None:
+                    transport.set_runtime_command_result(
+                        "xmpp",
+                        command_id,
+                        {
+                            "ok": True,
+                            "timestamp": int(time.time() * 1000),
+                            "xmpp_message_id": str(result or ""),
+                        },
+                    )
+                    return
+                transport.set_runtime_command_result(
+                    "xmpp",
+                    command_id,
+                    {"ok": False, "error": "runtime_send_failed"},
+                )
+                return
+            except Exception as exc:
+                transport.set_runtime_command_result(
+                    "xmpp",
+                    command_id,
+                    {"ok": False, "error": str(exc)},
+                )
+                return
+        transport.set_runtime_command_result(
+            "xmpp",
+            command_id,
+            {"ok": False, "error": f"unsupported_action:{action or 'unknown'}"},
+        )
+
+    async def _component_omemo_enabled_for_recipient(self, recipient_jid: str) -> bool:
+        localpart = str(recipient_jid or "").split("@", 1)[0].strip()
+        if not localpart:
+            return True
+        try:
+            from core.models import UserXmppSecuritySettings
+
+            user = await sync_to_async(
+                lambda: User.objects.filter(username=localpart).first()
+            )()
+            if user is None:
+                return True
+            sec_settings = await sync_to_async(
+                lambda: UserXmppSecuritySettings.objects.filter(user=user).first()
+            )()
+            if sec_settings is None:
+                return True
+            return bool(
+                getattr(sec_settings, "encrypt_component_messages_with_omemo", True)
+            )
+        except Exception as exc:
+            self.log.warning(
+                "XMPP component OMEMO settings lookup failed for %s: %s",
+                recipient_jid,
+                exc,
+            )
+            return True
+
+    async def send_message_raw(
+        self,
+        recipient,
+        text=None,
+        attachments=None,
+        metadata: dict | None = None,
+    ):
+        recipient_jid = str(recipient or "").strip()
+        if not recipient_jid:
+            return False
+        if attachments:
+            raise NotImplementedError("XMPP runtime send_message_raw does not support attachments yet.")
+        sender_jid = str(self.boundjid.bare or "").strip()
+        if not sender_jid:
+            sender_jid = str(self.boundjid or "").strip()
+        meta = dict(metadata or {})
+        if "use_omemo_encryption" in meta:
+            use_omemo = bool(meta.get("use_omemo_encryption"))
+        else:
+            use_omemo = await self._component_omemo_enabled_for_recipient(recipient_jid)
+        return await self.send_xmpp_message(
+            recipient_jid,
+            sender_jid,
+            str(text or ""),
+            use_omemo_encryption=use_omemo,
+        )
 
     async def request_upload_slot(self, recipient, filename, content_type, size):
         """
@@ -2183,6 +2315,21 @@ class XMPPComponent(ComponentXMPP):
                 )
             )
 
+        async def _send_gateway_reply(line: str):
+            text_value = str(line or "").strip()
+            if not text_value:
+                return
+            payload = f"[>] {text_value}"
+            if not component_encrypt_with_omemo:
+                msg.reply(payload).send()
+                return
+            await self.send_xmpp_message(
+                sender_jid,
+                settings.XMPP_JID,
+                payload,
+                use_omemo_encryption=True,
+            )
+
         if (
             was_omemo_encrypted
             and omemo_decrypt_error
@@ -2200,34 +2347,28 @@ class XMPPComponent(ComponentXMPP):
 
         if recipient_jid == settings.XMPP_JID:
             self.log.debug("Handling command message sent to gateway JID")
-            if body.startswith("."):
-                gateway_replies = await self.execute_gateway_command(
-                    sender_user=sender_user,
-                    body=body,
-                    service="xmpp",
-                    channel_identifier=str(sender_jid or ""),
-                    sender_identifier=str(sender_jid or ""),
-                    sender_jid=sender_jid,
-                    recipient_jid=recipient_jid,
-                    local_message=None,
-                    message_meta={
-                        "xmpp": {
-                            "sender_jid": str(sender_jid or ""),
-                            "recipient_jid": str(recipient_jid or ""),
-                            "omemo_status": str(omemo_observation.get("status") or ""),
-                            "omemo_client_key": str(
-                                omemo_observation.get("client_key") or ""
-                            ),
-                        }
-                    },
-                )
-                for line in gateway_replies:
-                    await self.send_xmpp_message(
-                        sender_jid,
-                        settings.XMPP_JID,
-                        f"[>] {line}",
-                        use_omemo_encryption=component_encrypt_with_omemo,
-                    )
+            gateway_replies = await self.execute_gateway_command(
+                sender_user=sender_user,
+                body=body,
+                service="xmpp",
+                channel_identifier=str(sender_jid or ""),
+                sender_identifier=str(sender_jid or ""),
+                sender_jid=sender_jid,
+                recipient_jid=recipient_jid,
+                local_message=None,
+                message_meta={
+                    "xmpp": {
+                        "sender_jid": str(sender_jid or ""),
+                        "recipient_jid": str(recipient_jid or ""),
+                        "omemo_status": str(omemo_observation.get("status") or ""),
+                        "omemo_client_key": str(
+                            omemo_observation.get("client_key") or ""
+                        ),
+                    }
+                },
+            )
+            for line in gateway_replies:
+                await _send_gateway_reply(line)
         else:
             self.log.debug("Handling routed message to contact")
             if "|" in recipient_username:
@@ -3025,6 +3166,7 @@ class XMPPClient(ClientBase):
 
         # ensure slixmpp uses the same asyncio loop as the router
         self.client.loop = self.loop
+        transport.register_runtime_client("xmpp", self.client)
 
         self.client.connect()
 

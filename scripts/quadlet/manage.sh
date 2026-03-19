@@ -20,6 +20,7 @@ POD_NAME="$(name_with_stack "gia")"
 
 REDIS_CONTAINER="$(name_with_stack "redis_gia")"
 SIGNAL_CONTAINER="$(name_with_stack "signal")"
+MANTICORE_CONTAINER="$(name_with_stack "manticore_gia")"
 MIGRATION_CONTAINER="$(name_with_stack "migration_gia")"
 COLLECTSTATIC_CONTAINER="$(name_with_stack "collectstatic_gia")"
 APP_CONTAINER="$(name_with_stack "gia")"
@@ -29,6 +30,7 @@ SCHED_CONTAINER="$(name_with_stack "scheduling_gia")"
 PROSODY_CONTAINER="$(name_with_stack "prosody_gia")"
 
 REDIS_DATA_DIR="${QUADLET_REDIS_DATA_DIR:-$ROOT_DIR/.podman/gia_redis_data}"
+MANTICORE_DATA_DIR="${QUADLET_MANTICORE_DATA_DIR:-$ROOT_DIR/.podman/gia_manticore_data}"
 WHATSAPP_DATA_DIR="${QUADLET_WHATSAPP_DATA_DIR:-$ROOT_DIR/.podman/gia_whatsapp_data}"
 SQLITE_DATA_DIR="${QUADLET_SQLITE_DATA_DIR:-$ROOT_DIR/.podman/gia_sqlite_data}"
 PROSODY_CONFIG_FILE=""  # resolved after load_env in start_stack
@@ -82,7 +84,7 @@ require_podman() {
 }
 
 ensure_dirs() {
-  mkdir -p "$REDIS_DATA_DIR" "$WHATSAPP_DATA_DIR" "$SQLITE_DATA_DIR" "$VRUN_DIR" "$ROOT_DIR/signal-cli-config" "$PROSODY_CERTS_DIR" "$PROSODY_DATA_DIR" "$PROSODY_LOGS_DIR"
+  mkdir -p "$REDIS_DATA_DIR" "$MANTICORE_DATA_DIR" "$WHATSAPP_DATA_DIR" "$SQLITE_DATA_DIR" "$VRUN_DIR" "$ROOT_DIR/signal-cli-config" "$PROSODY_CERTS_DIR" "$PROSODY_DATA_DIR" "$PROSODY_LOGS_DIR"
   chmod 0777 "$SQLITE_DATA_DIR" 2>/dev/null || true
   # Container runs as uid 1000 (xf); rootless Podman remaps uids so plain
   # chown won't work — podman unshare translates to the correct host uid.
@@ -167,6 +169,7 @@ down_stack() {
   podman pod rm -f "$POD_NAME" >/dev/null 2>&1 || true
   rm_if_exists "$REDIS_CONTAINER"
   rm_if_exists "$SIGNAL_CONTAINER"
+  rm_if_exists "$MANTICORE_CONTAINER"
   rm_if_exists "$MIGRATION_CONTAINER"
   rm_if_exists "$COLLECTSTATIC_CONTAINER"
   rm_if_exists "$APP_CONTAINER"
@@ -230,6 +233,14 @@ start_stack() {
     -v "$VRUN_DIR:/var/run" \
     docker.io/library/redis:latest \
     redis-server /etc/redis.conf >/dev/null
+
+  podman run -d \
+    --replace \
+    --name "$MANTICORE_CONTAINER" \
+    --pod "$POD_NAME" \
+    --cpus "0.3" \
+    -v "$MANTICORE_DATA_DIR:/var/lib/manticore" \
+    docker.io/manticoresearch/manticore:latest >/dev/null
 
   podman run -d \
     --replace \
@@ -311,7 +322,7 @@ case "${1:-}" in
     require_podman
     load_env
     podman pod ps --format "table {{.Name}}\t{{.Status}}" | grep -E "^$POD_NAME\b" || true
-    podman ps --format "table {{.Names}}\t{{.Status}}" | grep -E "^($APP_CONTAINER|$ASGI_CONTAINER|$UR_CONTAINER|$SCHED_CONTAINER|$REDIS_CONTAINER|$SIGNAL_CONTAINER|$PROSODY_CONTAINER)\b" || true
+    podman ps --format "table {{.Names}}\t{{.Status}}" | grep -E "^($APP_CONTAINER|$ASGI_CONTAINER|$UR_CONTAINER|$SCHED_CONTAINER|$REDIS_CONTAINER|$SIGNAL_CONTAINER|$MANTICORE_CONTAINER|$PROSODY_CONTAINER)\b" || true
     ;;
   logs)
     require_podman
@@ -319,7 +330,7 @@ case "${1:-}" in
     if is_remote; then
       podman logs -f "$APP_CONTAINER"
     else
-      log_targets=("$APP_CONTAINER" "$ASGI_CONTAINER" "$UR_CONTAINER" "$SCHED_CONTAINER" "$REDIS_CONTAINER" "$SIGNAL_CONTAINER")
+      log_targets=("$APP_CONTAINER" "$ASGI_CONTAINER" "$UR_CONTAINER" "$SCHED_CONTAINER" "$REDIS_CONTAINER" "$SIGNAL_CONTAINER" "$MANTICORE_CONTAINER")
       if [[ "$PROSODY_ENABLED" == "true" ]]; then
         log_targets+=("$PROSODY_CONTAINER")
       fi

@@ -1,7 +1,9 @@
-<div id="notification">
-  {% if message is not None %}
-    <div class="notification is-{{ class }}" hx-ext="remove-me" remove-me="3s">
-      {{ message }}
-    </div>
-  {% endif %}
-</div>
+<div id="notification"></div>
+{% if message is not None %}
+  <div id="gia-toast-stack" class="gia-toast-stack" aria-live="polite" aria-atomic="true" hx-swap-oob="outerHTML">
+    <article class="notification gia-toast is-{{ class|default:'info' }} is-light" data-gia-toast>
+      <button class="delete gia-toast-close" type="button" aria-label="Dismiss notification"></button>
+      <div class="gia-toast-body">{{ message }}</div>
+    </article>
+  </div>
+{% endif %}

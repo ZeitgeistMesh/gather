@@ -21,17 +21,19 @@ from django.contrib.auth.views import LogoutView
 from django.urls import include, path
 from django.views.generic import RedirectView
 from two_factor.urls import urlpatterns as tf_urls
-from two_factor.views.profile import ProfileView
 
 from core.views import (
+    auth as auth_views,
     ais,
     automation,
     availability,
     base,
     compose,
+    data_entry,
     groups,
     identifiers,
     instagram,
+    live_state,
     manipulations,
     messages,
     notifications,
@@ -57,6 +59,27 @@ urlpatterns = [
     path("admin/", admin.site.urls),
     path(
         "account/two_factor/",
+        RedirectView.as_view(pattern_name="security_2fa", permanent=False),
+    ),
+    path(
+        "account/login/",
+        auth_views.AutheliaLoginRedirectView.as_view(),
+        name="auth_login",
+    ),
+    path(
+        "accounts/login/",
+        RedirectView.as_view(pattern_name="auth_login", permanent=False),
+    ),
+    path(
+        "account/two_factor/setup/",
+        RedirectView.as_view(pattern_name="security_2fa", permanent=False),
+    ),
+    path(
+        "account/two_factor/backup/tokens/",
+        RedirectView.as_view(pattern_name="security_2fa", permanent=False),
+    ),
+    path(
+        "account/two_factor/disable/",
         RedirectView.as_view(pattern_name="security_2fa", permanent=False),
     ),
     # 2FA login urls
@@ -100,7 +123,7 @@ urlpatterns = [
     ),
     path(
         "settings/security/2fa/",
-        ProfileView.as_view(),
+        auth_views.AutheliaSecurityView.as_view(),
         name="security_2fa",
     ),
     path(
@@ -191,6 +214,11 @@ urlpatterns = [
         "settings/translation/",
         automation.TranslationSettings.as_view(),
         name="translation_settings",
+    ),
+    path(
+        "settings/data-entry/",
+        data_entry.DataEntrySettingsPage.as_view(),
+        name="data_entry_settings",
     ),
     path(
         "settings/business-plans/",
@@ -692,6 +720,11 @@ urlpatterns = [
         name="manipulation_delete",
     ),
     # Sessions
+    path(
+        "live-state/",
+        live_state.LiveStatePage.as_view(),
+        name="live_state",
+    ),
     path(
         "session/<str:type>/",
         sessions.SessionList.as_view(),

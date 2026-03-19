@@ -1,0 +1,360 @@
+{% extends "base.html" %}
+
+{% block content %}
+<section class="section">
+  <div class="container">
+    <div class="is-flex is-align-items-center is-justify-content-space-between mb-3">
+      <div>
+        <p class="is-size-7 has-text-weight-semibold has-text-grey mb-0">Data</p>
+        <h1 class="title is-4 mb-0">Live State</h1>
+      </div>
+      <div class="is-flex is-align-items-center is-gap-2">
+        <span id="ls-status-dot" class="ls-status-dot ls-dot-connecting"></span>
+        <span id="ls-status-label" class="is-size-7 has-text-grey">connecting…</span>
+      </div>
+    </div>
+
+    <div id="ls-gallery" class="ls-gallery box p-0" data-ws-url="{{ ws_url }}">
+      <div id="ls-empty" class="ls-empty is-size-7 has-text-grey has-text-centered p-5">
+        Waiting for typing activity…
+      </div>
+    </div>
+  </div>
+</section>
+
+<style>
+.ls-gallery {
+  overflow: hidden;
+  font-family: ui-monospace, "SFMono-Regular", "Menlo", "Consolas", monospace;
+  font-size: 11px;
+  min-height: 80px;
+}
+.ls-empty {
+  font-family: inherit;
+}
+.ls-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 26px;
+  padding: 0 10px;
+  border-bottom: 1px solid rgba(0,0,0,0.06);
+}
+.ls-row:last-child { border-bottom: none; }
+.ls-left {
+  width: 140px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  overflow: hidden;
+}
+.ls-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #363636;
+  font-size: 11px;
+}
+.ls-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: #aaa;
+}
+.ls-dot-whatsapp { background: #25d366; }
+.ls-dot-signal   { background: #3a76f0; }
+.ls-dot-xmpp     { background: #9b59b6; }
+.ls-dot-instagram { background: #e1306c; }
+.ls-canvas-wrap {
+  flex: 1;
+  overflow: hidden;
+  height: 12px;
+  border-radius: 2px;
+  background: #f0f0f0;
+  position: relative;
+}
+.ls-canvas {
+  display: block;
+  width: 100%;
+  height: 12px;
+}
+.ls-badge {
+  width: 68px;
+  flex-shrink: 0;
+  text-align: right;
+  font-size: 10px;
+  color: #aaa;
+  white-space: nowrap;
+}
+.ls-badge.is-typing {
+  color: #22c55e;
+  font-weight: 600;
+}
+.ls-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+  background: #aaa;
+}
+.ls-status-dot.ls-dot-connecting { background: #f5a623; }
+.ls-status-dot.ls-dot-connected  { background: #22c55e; }
+.ls-status-dot.ls-dot-error      { background: #e74c3c; }
+</style>
+
+<script>
+(function () {
+  var WS_URL = document.getElementById("ls-gallery").dataset.wsUrl;
+  var WINDOW_MS = 90000;   // 90-second sliding window
+  var PX_PER_MS = 0;       // computed per canvas width
+
+  var TYPING_Y = 4;   // y offset of the 8px typing track within the 12px canvas
+  var TYPING_H = 8;   // height of typing track
+  var ONLINE_H = 2;   // height of the thin online presence line at y=0
+
+  // contacts[person_id] = {name, service, segments, canvas, badge, row, online}
+  // segment = {type:'typing'|'erasing'|'pause'|'message', startTs, endTs:null|number}
+  var contacts = {};
+  var gallery = document.getElementById("ls-gallery");
+  var emptyEl = document.getElementById("ls-empty");
+  var statusDot = document.getElementById("ls-status-dot");
+  var statusLabel = document.getElementById("ls-status-label");
+
+  function setStatus(state, label) {
+    statusDot.className = "ls-status-dot ls-dot-" + state;
+    statusLabel.textContent = label;
+  }
+
+  function ensureContact(person_id, name, service) {
+    if (contacts[person_id]) {
+      return contacts[person_id];
+    }
+    if (emptyEl) {
+      emptyEl.remove();
+      emptyEl = null;
+    }
+    var row = document.createElement("div");
+    row.className = "ls-row";
+    row.dataset.personId = person_id;
+
+    var left = document.createElement("div");
+    left.className = "ls-left";
+
+    var dot = document.createElement("span");
+    dot.className = "ls-dot ls-dot-" + (service || "");
+    left.appendChild(dot);
+
+    var nameEl = document.createElement("span");
+    nameEl.className = "ls-name";
+    nameEl.textContent = name;
+    left.appendChild(nameEl);
+
+    var wrap = document.createElement("div");
+    wrap.className = "ls-canvas-wrap";
+
+    var canvas = document.createElement("canvas");
+    canvas.className = "ls-canvas";
+    canvas.height = 12;
+    wrap.appendChild(canvas);
+
+    var badge = document.createElement("div");
+    badge.className = "ls-badge";
+
+    row.appendChild(left);
+    row.appendChild(wrap);
+    row.appendChild(badge);
+    gallery.appendChild(row);
+
+    contacts[person_id] = {
+      name: name,
+      service: service,
+      segments: [],
+      online: false,
+      canvas: canvas,
+      badge: badge,
+      row: row,
+    };
+    return contacts[person_id];
+  }
+
+  function handleEvent(evt) {
+    var pid = evt.person_id;
+    var ts = evt.ts || Date.now();
+    var c = ensureContact(pid, evt.name, evt.service);
+
+    if (evt.type === "started") {
+      var last = c.segments[c.segments.length - 1];
+      if (last && !last.endTs && last.type === "pause") {
+        last.endTs = ts;
+      }
+      c.segments.push({ type: "typing", startTs: ts, endTs: null });
+    } else if (evt.type === "stopped") {
+      var last = c.segments[c.segments.length - 1];
+      if (last && !last.endTs && last.type === "typing") {
+        last.endTs = ts;
+        // Short typing cycle (< 1500ms) = contact erased rather than composed.
+        if ((ts - last.startTs) < 1500) {
+          last.type = "erasing";
+        }
+      }
+      c.segments.push({ type: "pause", startTs: ts, endTs: null });
+    } else if (evt.type === "message") {
+      // Close any open typing segment — message sent ends composing immediately.
+      var lastSeg = c.segments[c.segments.length - 1];
+      if (lastSeg && !lastSeg.endTs && lastSeg.type === "typing") {
+        lastSeg.endTs = ts;
+      }
+      // Inbound message: instant marker. Store as a point segment (endTs = startTs).
+      c.segments.push({ type: "message", startTs: ts, endTs: ts });
+    } else if (evt.type === "online") {
+      c.online = !!evt.online;
+    }
+  }
+
+  function handleSnapshot(snapshot) {
+    for (var i = 0; i < snapshot.length; i++) {
+      var s = snapshot[i];
+      var c = ensureContact(s.person_id, s.name, s.service);
+      if (s.typing) {
+        c.segments.push({ type: "typing", startTs: s.updated_ts, endTs: null });
+      }
+      if (s.online) {
+        c.online = true;
+      }
+    }
+  }
+
+  function drawAll(now) {
+    for (var pid in contacts) {
+      drawContact(contacts[pid], now);
+    }
+  }
+
+  function drawContact(c, now) {
+    var canvas = c.canvas;
+    var W = canvas.offsetWidth;
+    if (W <= 0) { W = canvas.parentElement.clientWidth || 200; }
+    if (canvas.width !== W) { canvas.width = W; }
+    var H = 12;
+    var ctx = canvas.getContext("2d");
+    ctx.clearRect(0, 0, W, H);
+
+    var windowStart = now - WINDOW_MS;
+
+    // Prune very old segments to limit memory.
+    if (c.segments.length > 200) {
+      c.segments = c.segments.slice(-100);
+    }
+
+    // --- Typing track (y=TYPING_Y, height=TYPING_H) ---
+    for (var i = 0; i < c.segments.length; i++) {
+      var seg = c.segments[i];
+      if (seg.endTs && seg.endTs < windowStart) { continue; }
+
+      if (seg.type === "typing" || seg.type === "erasing") {
+        var segStart = Math.max(seg.startTs, windowStart);
+        var segEnd = seg.endTs || now;
+        var x1 = ((segStart - windowStart) / WINDOW_MS) * W;
+        var x2 = ((segEnd - windowStart) / WINDOW_MS) * W;
+        var sw = Math.max(x2 - x1, 2);
+        if (seg.type === "erasing") {
+          ctx.fillStyle = "#fca5a5"; // red history for erasure
+        } else {
+          ctx.fillStyle = seg.endTs ? "#86efac" : "#22c55e";
+        }
+        ctx.fillRect(x1, TYPING_Y, sw, TYPING_H);
+      } else if (seg.type === "message") {
+        // Inbound message: amber vertical tick through the typing track.
+        var mx = ((Math.max(seg.startTs, windowStart) - windowStart) / WINDOW_MS) * W;
+        ctx.fillStyle = "#f59e0b";
+        ctx.fillRect(Math.max(mx - 1, 0), TYPING_Y, 3, TYPING_H);
+      }
+    }
+
+    // Live cursor: blinking right edge if currently typing.
+    var lastSeg = c.segments[c.segments.length - 1];
+    var isTypingNow = lastSeg && !lastSeg.endTs && lastSeg.type === "typing";
+    if (isTypingNow) {
+      if (Math.floor(now / 450) % 2 === 0) {
+        ctx.fillStyle = "#16a34a";
+        ctx.fillRect(W - 3, TYPING_Y, 3, TYPING_H);
+      }
+      c.badge.textContent = "typing\u2026";
+      c.badge.className = "ls-badge is-typing";
+    } else {
+      c.badge.className = "ls-badge";
+      // Badge shows time since last typing or last message, whichever is more recent.
+      var lastTypingEnd = 0;
+      for (var j = c.segments.length - 1; j >= 0; j--) {
+        if ((c.segments[j].type === "typing" || c.segments[j].type === "erasing") && c.segments[j].endTs) {
+          lastTypingEnd = c.segments[j].endTs;
+          break;
+        }
+      }
+      if (lastTypingEnd) {
+        var ago = Math.round((now - lastTypingEnd) / 1000);
+        if (ago < 60) {
+          c.badge.textContent = ago + "s ago";
+        } else if (ago < 3600) {
+          c.badge.textContent = Math.round(ago / 60) + "m ago";
+        } else {
+          c.badge.textContent = "";
+        }
+      } else {
+        c.badge.textContent = "";
+      }
+    }
+
+    // --- Online presence line (y=0, height=ONLINE_H) ---
+    if (c.online) {
+      ctx.fillStyle = "#4ade80";
+      ctx.fillRect(0, 0, W, ONLINE_H);
+    }
+  }
+
+  // Animation loop.
+  function tick() {
+    drawAll(Date.now());
+    requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
+
+  // WebSocket.
+  function connect() {
+    setStatus("connecting", "connecting\u2026");
+    var ws;
+    try {
+      ws = new WebSocket((location.protocol === "https:" ? "wss" : "ws") + "://" + location.host + WS_URL);
+    } catch (e) {
+      setStatus("error", "failed");
+      return;
+    }
+
+    ws.onopen = function () {
+      setStatus("connected", "live");
+    };
+    ws.onmessage = function (ev) {
+      var msg;
+      try { msg = JSON.parse(ev.data); } catch (e) { return; }
+      if (msg.snapshot) { handleSnapshot(msg.snapshot); }
+      if (msg.events) {
+        for (var i = 0; i < msg.events.length; i++) {
+          handleEvent(msg.events[i]);
+        }
+      }
+    };
+    ws.onclose = function () {
+      setStatus("error", "disconnected \u2014 reconnecting");
+      setTimeout(connect, 3000);
+    };
+    ws.onerror = function () {
+      setStatus("error", "error");
+    };
+  }
+
+  connect();
+})();
+</script>
+{% endblock %}

@@ -19,7 +19,7 @@ from core.messaging import history
 from core.models import PersonIdentifier
 from core.observability.tracing import ensure_trace_id
 from core.presence import AvailabilitySignal, record_native_signal
-from core.realtime.typing_state import set_person_typing_state
+from core.realtime.typing_state import record_person_message, set_person_online, set_person_typing_state
 from core.translation.engine import process_inbound_translation
 from core.util import logs
 
@@ -190,6 +190,7 @@ class UnifiedRouter(object):
             }
             source_kind = "message_out" if outgoing else "message_in"
             confidence = 0.65 if outgoing else 0.75
+            seen_person_ids: set = set()
             for row in identifiers:
                 record_native_signal(
                     AvailabilitySignal(
@@ -208,6 +209,13 @@ class UnifiedRouter(object):
                         },
                     )
                 )
+                if not outgoing and row.person_id and row.person_id not in seen_person_ids:
+                    seen_person_ids.add(row.person_id)
+                    record_person_message(
+                        user_id=row.user_id,
+                        person_id=row.person_id,
+                        source_service=str(protocol or ""),
+                    )
         channel_identifier = ""
         if isinstance(identifier, PersonIdentifier):
             channel_identifier = str(identifier.identifier or "").strip()
@@ -388,6 +396,7 @@ class UnifiedRouter(object):
         payload = dict(kwargs.get("payload") or {})
 
         identifiers = await self._resolve_identifier_objects(protocol, identifier)
+        seen_person_ids_presence: set = set()
         for row in identifiers:
             record_native_signal(
                 AvailabilitySignal(
@@ -402,6 +411,14 @@ class UnifiedRouter(object):
                     payload=payload,
                 )
             )
+            if row.person_id and row.person_id not in seen_person_ids_presence:
+                seen_person_ids_presence.add(row.person_id)
+                set_person_online(
+                    user_id=row.user_id,
+                    person_id=row.person_id,
+                    online=(state == "available"),
+                    source_service=str(protocol or ""),
+                )
             state_event = None
             if state == "available":
                 state_event = "presence_available"

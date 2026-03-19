@@ -1,0 +1,519 @@
+from __future__ import annotations
+
+from asgiref.sync import async_to_sync
+from django.test import TestCase
+from django.utils import timezone
+
+from core.gateway import data_entry
+from core.gateway.builtin import dispatch_builtin_gateway_command
+from core.models import DataEntryDefinition, DataEntryEntry, DataEntryFragment, DataEntryRun, User
+
+
+class DataEntryGatewayTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            "data-entry-user",
+            "data-entry@example.com",
+            "x",
+        )
+
+    def _dispatch(self, text: str) -> list[str]:
+        rows: list[str] = []
+
+        def _emit(value: str) -> None:
+            rows.append(str(value or ""))
+
+        handled = async_to_sync(dispatch_builtin_gateway_command)(
+            user=self.user,
+            command_text=text,
+            service="xmpp",
+            channel_identifier="tester@example.com",
+            sender_identifier="tester@example.com",
+            source_message=None,
+            message_meta={},
+            payload={},
+            emit=_emit,
+        )
+        self.assertTrue(handled)
+        return rows
+
+    def test_create_start_and_numeric_auto_submit(self):
+        rows = self._dispatch(".create pushups float")
+        self.assertTrue(any("Created gatherer 'pushups'" in row for row in rows))
+
+        rows = self._dispatch(".sta pushups")
+        self.assertTrue(any("Started 'pushups'" in row for row in rows))
+
+        rows = self._dispatch("12.5")
+        self.assertTrue(any("Saved 'pushups'" in row for row in rows))
+
+        definition = DataEntryDefinition.objects.get(user=self.user, normalized_name="pushups")
+        run = DataEntryRun.objects.get(user=self.user, definition=definition)
+        entry = DataEntryEntry.objects.get(user=self.user, run=run)
+        self.assertEqual(DataEntryRun.Status.SUBMITTED, run.status)
+        self.assertEqual("12.5", entry.original_text)
+        self.assertEqual({"value": 12.5}, entry.structured_payload)
+
+    def test_create_supports_multiword_name_and_schedule_from_xmpp(self):
+        rows = self._dispatch(".create morning journal text 1m")
+        self.assertTrue(any("Created gatherer 'morning journal'" in row for row in rows))
+        definition = DataEntryDefinition.objects.get(
+            user=self.user,
+            normalized_name="morning journal",
+        )
+        self.assertEqual(DataEntryDefinition.EntryType.MANUAL_TEXT, definition.entry_type)
+        self.assertEqual("1m", definition.schedule_expression)
+
+    def test_unknown_prefixed_text_is_stored_as_content_during_active_run(self):
+        self._dispatch(".create journal text")
+        self._dispatch(".start journal")
+
+        rows = self._dispatch(".literal note")
+        self.assertEqual([], rows)
+
+        run = DataEntryRun.objects.get(user=self.user, status=DataEntryRun.Status.COLLECTING)
+        fragment = DataEntryFragment.objects.get(run=run, deleted_at__isnull=True)
+        self.assertEqual(".literal note", fragment.text)
+
+    def test_plain_text_without_active_gather_reports_no_capture(self):
+        rows = self._dispatch("hello there")
+        self.assertEqual(
+            ["Nothing was captured. Start a gatherer with .start <name> or use .help."],
+            rows,
+        )
+
+    def test_undo_removes_only_previous_fragment_from_final_entry(self):
+        self._dispatch(".create journal text")
+        self._dispatch(".start journal")
+        self._dispatch("first line")
+        self._dispatch("second line")
+
+        rows = self._dispatch(".undo")
+        self.assertTrue(any("Removed the previous fragment" in row for row in rows))
+
+        rows = self._dispatch(".done")
+        self.assertTrue(any("Saved 'journal'" in row for row in rows))
+
+        definition = DataEntryDefinition.objects.get(user=self.user, normalized_name="journal")
+        run = DataEntryRun.objects.get(user=self.user, definition=definition)
+        entry = DataEntryEntry.objects.get(user=self.user, run=run)
+        fragments = list(DataEntryFragment.objects.filter(run=run).order_by("ordinal"))
+        self.assertEqual("first line", entry.original_text)
+        self.assertEqual(2, len(fragments))
+        self.assertIsNone(fragments[0].deleted_at)
+        self.assertIsNotNone(fragments[1].deleted_at)
+
+    def test_typo_suggestion_prefers_primary_command_and_alias(self):
+        self._dispatch(".create journal text")
+        self._dispatch(".start journal")
+
+        rows = self._dispatch(".remore")
+        self.assertEqual(["Did you mean: .undo (.remove)?"], rows)
+
+    def test_help_is_context_aware_for_numeric_entry(self):
+        self._dispatch(".create weight float")
+        self._dispatch(".start weight")
+
+        rows = self._dispatch(".help")
+        rendered = "\n".join(rows)
+        self.assertIn("Active gather: weight", rendered)
+        self.assertIn("To leave this capture now, use .cancel.", rendered)
+        self.assertIn("To leave this capture, clear queued future prompts, and pause this gatherer, use .stopall.", rendered)
+        self.assertIn("Enter one numeric value", rendered)
+        self.assertIn(".done", rendered)
+
+    def test_ai_cannot_be_enabled_for_numeric_gather(self):
+        self._dispatch(".create weight float")
+        self._dispatch(".start weight")
+
+        rows = self._dispatch(".ai on")
+
+        rendered = "\n".join(rows)
+        self.assertIn("AI is not available for float gathers.", rendered)
+
+    def test_ai_preview_is_rejected_for_numeric_gather(self):
+        self._dispatch(".create weight float")
+        self._dispatch(".start weight")
+
+        rows = self._dispatch(".ai")
+
+        rendered = "\n".join(rows)
+        self.assertIn("AI preview is not available for float gathers.", rendered)
+
+    def test_delete_gatherer_removes_definition_and_entries(self):
+        self._dispatch(".create journal text")
+        self._dispatch(".start journal")
+        self._dispatch("first line")
+        self._dispatch(".done")
+
+        rows = self._dispatch(".delete journal")
+
+        self.assertTrue(any("Deleted gatherer 'journal'" in row for row in rows))
+        self.assertFalse(
+            DataEntryDefinition.objects.filter(user=self.user, normalized_name="journal").exists()
+        )
+
+    def test_start_promotes_matching_scheduled_run(self):
+        self._dispatch(".create journal text 1d")
+        definition = DataEntryDefinition.objects.get(
+            user=self.user,
+            normalized_name="journal",
+        )
+        DataEntryRun.objects.create(
+            user=self.user,
+            definition=definition,
+            status=DataEntryRun.Status.SCHEDULED,
+            scheduled_for=timezone.now(),
+            service="xmpp",
+        )
+
+        self._dispatch(".start journal")
+        run = DataEntryRun.objects.get(user=self.user, definition=definition)
+        self.assertEqual(DataEntryRun.Status.COLLECTING, run.status)
+
+    def test_scheduler_queues_due_runs_without_interrupting_active_capture(self):
+        due_definition = DataEntryDefinition.objects.create(
+            user=self.user,
+            name="journal",
+            normalized_name="journal",
+            entry_type=DataEntryDefinition.EntryType.MANUAL_TEXT,
+            schedule_expression="1d",
+        )
+        due_definition.created_at = timezone.now() - timezone.timedelta(days=2)
+        due_definition.save(update_fields=["created_at", "updated_at"])
+
+        active_definition = DataEntryDefinition.objects.create(
+            user=self.user,
+            name="mood",
+            normalized_name="mood",
+            entry_type=DataEntryDefinition.EntryType.MANUAL_TEXT,
+        )
+        DataEntryRun.objects.create(
+            user=self.user,
+            definition=active_definition,
+            status=DataEntryRun.Status.COLLECTING,
+            service="xmpp",
+            channel_identifier="data-entry-user@example.test",
+            sender_identifier="data-entry-user@example.test",
+        )
+
+        summary = data_entry.enqueue_due_runs(now=timezone.now())
+
+        self.assertEqual(1, summary["created"])
+        active_run = data_entry._current_active_run(self.user)
+        self.assertIsNotNone(active_run)
+        self.assertEqual(active_definition.id, active_run.definition_id)
+        self.assertTrue(
+            DataEntryRun.objects.filter(
+                user=self.user,
+                definition=due_definition,
+                status=DataEntryRun.Status.SCHEDULED,
+            ).exists()
+        )
+
+    def test_finalize_promotes_next_scheduled_run(self):
+        current_definition = DataEntryDefinition.objects.create(
+            user=self.user,
+            name="current",
+            normalized_name="current",
+            entry_type=DataEntryDefinition.EntryType.MANUAL_TEXT,
+        )
+        next_definition = DataEntryDefinition.objects.create(
+            user=self.user,
+            name="next",
+            normalized_name="next",
+            entry_type=DataEntryDefinition.EntryType.MANUAL_TEXT,
+        )
+        current_run = DataEntryRun.objects.create(
+            user=self.user,
+            definition=current_definition,
+            status=DataEntryRun.Status.COLLECTING,
+            service="xmpp",
+            channel_identifier="data-entry-user@example.test",
+            sender_identifier="data-entry-user@example.test",
+        )
+        DataEntryFragment.objects.create(
+            user=self.user,
+            run=current_run,
+            ordinal=1,
+            text="hello",
+            source_service="xmpp",
+        )
+        DataEntryRun.objects.create(
+            user=self.user,
+            definition=next_definition,
+            status=DataEntryRun.Status.SCHEDULED,
+            service="xmpp",
+            scheduled_for=timezone.now(),
+        )
+
+        result = async_to_sync(data_entry.finalize_run)(self.user)
+
+        self.assertIn("Saved 'current'.", result.responses)
+        self.assertIn("Started 'next' (Manual Text).", result.responses)
+        promoted = DataEntryRun.objects.get(
+            user=self.user,
+            definition=next_definition,
+        )
+        self.assertEqual(DataEntryRun.Status.COLLECTING, promoted.status)
+
+    def test_dismiss_scheduled_runs_keeps_active_run(self):
+        definition = DataEntryDefinition.objects.create(
+            user=self.user,
+            name="current",
+            normalized_name="current",
+            entry_type=DataEntryDefinition.EntryType.MANUAL_TEXT,
+            schedule_expression="1m",
+        )
+        DataEntryRun.objects.create(
+            user=self.user,
+            definition=definition,
+            status=DataEntryRun.Status.COLLECTING,
+            service="xmpp",
+        )
+        DataEntryRun.objects.create(
+            user=self.user,
+            definition=definition,
+            status=DataEntryRun.Status.SCHEDULED,
+            service="xmpp",
+        )
+        DataEntryRun.objects.create(
+            user=self.user,
+            definition=definition,
+            status=DataEntryRun.Status.SCHEDULED,
+            service="xmpp",
+        )
+
+        result = async_to_sync(data_entry.dismiss_scheduled_runs)(
+            self.user,
+            definition=definition,
+        )
+
+        self.assertIn("Dismissed 2 queued prompt(s) for 'current'.", result.responses)
+        self.assertEqual(
+            0,
+            DataEntryRun.objects.filter(
+                user=self.user,
+                definition=definition,
+                status=DataEntryRun.Status.SCHEDULED,
+            ).count(),
+        )
+        self.assertEqual(
+            1,
+            DataEntryRun.objects.filter(
+                user=self.user,
+                definition=definition,
+                status=DataEntryRun.Status.COLLECTING,
+            ).count(),
+        )
+
+    def test_stopall_cancels_active_and_dismisses_future_runs(self):
+        definition = DataEntryDefinition.objects.create(
+            user=self.user,
+            name="journal",
+            normalized_name="journal",
+            entry_type=DataEntryDefinition.EntryType.MANUAL_TEXT,
+            schedule_expression="1m",
+        )
+        DataEntryRun.objects.create(
+            user=self.user,
+            definition=definition,
+            status=DataEntryRun.Status.COLLECTING,
+            service="xmpp",
+        )
+        DataEntryRun.objects.create(
+            user=self.user,
+            definition=definition,
+            status=DataEntryRun.Status.SCHEDULED,
+            service="xmpp",
+        )
+
+        rows = self._dispatch(".stopall")
+
+        rendered = "\n".join(rows)
+        self.assertIn("Cancelled 'journal'.", rendered)
+        self.assertIn("Dismissed 1 queued prompt(s) for 'journal'.", rendered)
+        self.assertIn("Paused 'journal' for future prompts.", rendered)
+        self.assertEqual(
+            0,
+            DataEntryRun.objects.filter(
+                user=self.user,
+                definition=definition,
+                status=DataEntryRun.Status.SCHEDULED,
+            ).count(),
+        )
+        definition.refresh_from_db()
+        self.assertFalse(definition.active)
+
+    def test_timeout_stale_runs_marks_old_active_runs(self):
+        definition = DataEntryDefinition.objects.create(
+            user=self.user,
+            name="notes",
+            normalized_name="notes",
+            entry_type=DataEntryDefinition.EntryType.MANUAL_TEXT,
+        )
+        run = DataEntryRun.objects.create(
+            user=self.user,
+            definition=definition,
+            status=DataEntryRun.Status.COLLECTING,
+            service="xmpp",
+        )
+        stale_updated_at = timezone.now() - timezone.timedelta(hours=24)
+        DataEntryRun.objects.filter(id=run.id).update(updated_at=stale_updated_at)
+
+        summary = data_entry.timeout_stale_runs(now=timezone.now())
+
+        self.assertEqual(1, summary["timed_out"])
+        run.refresh_from_db()
+        self.assertEqual(DataEntryRun.Status.TIMED_OUT, run.status)
+        self.assertIsNotNone(run.timed_out_at)
+
+    def test_timeout_does_not_mark_scheduled_runs(self):
+        definition = DataEntryDefinition.objects.create(
+            user=self.user,
+            name="notes",
+            normalized_name="notes",
+            entry_type=DataEntryDefinition.EntryType.MANUAL_TEXT,
+            schedule_expression="1m",
+        )
+        run = DataEntryRun.objects.create(
+            user=self.user,
+            definition=definition,
+            status=DataEntryRun.Status.SCHEDULED,
+            service="xmpp",
+            scheduled_for=timezone.now() - timezone.timedelta(minutes=5),
+        )
+        stale_updated_at = timezone.now() - timezone.timedelta(hours=24)
+        DataEntryRun.objects.filter(id=run.id).update(updated_at=stale_updated_at)
+
+        summary = data_entry.timeout_stale_runs(now=timezone.now())
+
+        self.assertEqual(0, summary["timed_out"])
+        run.refresh_from_db()
+        self.assertEqual(DataEntryRun.Status.SCHEDULED, run.status)
+
+    def test_scheduler_promotes_existing_scheduled_backlog(self):
+        definition = DataEntryDefinition.objects.create(
+            user=self.user,
+            name="journal",
+            normalized_name="journal",
+            entry_type=DataEntryDefinition.EntryType.MANUAL_TEXT,
+            schedule_expression="1m",
+        )
+        DataEntryRun.objects.create(
+            user=self.user,
+            definition=definition,
+            status=DataEntryRun.Status.SCHEDULED,
+            service="xmpp",
+            scheduled_for=timezone.now() - timezone.timedelta(minutes=1),
+        )
+
+        summary = async_to_sync(data_entry.process_scheduler_tick)(now=timezone.now())
+
+        self.assertEqual(1, summary["promoted"])
+        collecting = DataEntryRun.objects.filter(
+            user=self.user,
+            definition=definition,
+            status=DataEntryRun.Status.COLLECTING,
+        ).count()
+        scheduled = DataEntryRun.objects.filter(
+            user=self.user,
+            definition=definition,
+            status=DataEntryRun.Status.SCHEDULED,
+        ).count()
+        self.assertEqual(1, collecting)
+        self.assertGreaterEqual(scheduled, 1)
+
+    def test_all_entry_types_can_be_captured(self):
+        cases = [
+            (
+                "journal",
+                "text",
+                ["line one", "line two", ".done"],
+                {"text": "line one\nline two", "transformed_text": "line one\nline two"},
+            ),
+            (
+                "journal_ai",
+                "text_ai",
+                ["line one", ".done"],
+                {"text": "line one", "transformed_text": "line one"},
+            ),
+            (
+                "bullets",
+                "bullets",
+                ["first", "second", ".done"],
+                {"items": ["first", "second"], "transformed_items": ["first", "second"]},
+            ),
+            (
+                "bullets_ai",
+                "bullets_ai",
+                ["first", "second", ".done"],
+                {"items": ["first", "second"], "transformed_items": ["first", "second"]},
+            ),
+            (
+                "whole_number",
+                "int",
+                ["7"],
+                {"value": 7},
+            ),
+            (
+                "fractional",
+                "float",
+                ["7.5"],
+                {"value": 7.5},
+            ),
+            (
+                "photo",
+                "image",
+                ["https://example.test/photo.jpg", ".done"],
+                {
+                    "media_type": "image",
+                    "items": [{"url": "https://example.test/photo.jpg"}],
+                    "text": "https://example.test/photo.jpg",
+                    "transformed_text": "https://example.test/photo.jpg",
+                },
+            ),
+            (
+                "clip",
+                "video",
+                ["https://example.test/clip.mp4", ".done"],
+                {
+                    "media_type": "video",
+                    "items": [{"url": "https://example.test/clip.mp4"}],
+                    "text": "https://example.test/clip.mp4",
+                    "transformed_text": "https://example.test/clip.mp4",
+                },
+            ),
+            (
+                "memo",
+                "audio",
+                ["https://example.test/memo.ogg", ".done"],
+                {
+                    "media_type": "audio",
+                    "items": [{"url": "https://example.test/memo.ogg"}],
+                    "text": "https://example.test/memo.ogg",
+                    "transformed_text": "https://example.test/memo.ogg",
+                },
+            ),
+        ]
+
+        for name, entry_type, commands, expected_payload in cases:
+            with self.subTest(entry_type=entry_type):
+                self._dispatch(f".create {name} {entry_type}")
+                self._dispatch(f".start {name}")
+                last_rows = []
+                for command in commands:
+                    last_rows = self._dispatch(command)
+                definition = DataEntryDefinition.objects.get(
+                    user=self.user,
+                    normalized_name=name,
+                )
+                run = DataEntryRun.objects.filter(
+                    user=self.user,
+                    definition=definition,
+                ).latest("created_at")
+                entry = DataEntryEntry.objects.get(user=self.user, run=run)
+                self.assertEqual(expected_payload, entry.structured_payload)
+                self.assertEqual(DataEntryRun.Status.SUBMITTED, run.status)
+                if entry_type in {"int", "float"}:
+                    self.assertTrue(any("Saved" in row for row in last_rows))

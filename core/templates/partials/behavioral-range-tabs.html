@@ -1,5 +1,31 @@
 <div class="tabs is-toggle is-small gia-inline-tabs">
   <ul>
+    <li{% if range_key == "1h" %} class="is-active"{% endif %}>
+      {% if behavioral_show_widget_actions %}
+        <a
+          class="button is-white is-small js-widget-spawn-trigger"
+          href="{{ behavioral_range_urls.1h }}"
+          data-widget-url="{{ behavioral_range_urls.1h }}"
+          hx-get="{{ behavioral_range_urls.1h }}"
+          hx-target="#widgets-here"
+          hx-swap="beforeend">1h</a>
+      {% else %}
+        <a href="{{ behavioral_range_urls.1h }}">1h</a>
+      {% endif %}
+    </li>
+    <li{% if range_key == "24h" %} class="is-active"{% endif %}>
+      {% if behavioral_show_widget_actions %}
+        <a
+          class="button is-white is-small js-widget-spawn-trigger"
+          href="{{ behavioral_range_urls.24h }}"
+          data-widget-url="{{ behavioral_range_urls.24h }}"
+          hx-get="{{ behavioral_range_urls.24h }}"
+          hx-target="#widgets-here"
+          hx-swap="beforeend">24h</a>
+      {% else %}
+        <a href="{{ behavioral_range_urls.24h }}">24h</a>
+      {% endif %}
+    </li>
     <li{% if range_key == "30d" %} class="is-active"{% endif %}>
       {% if behavioral_show_widget_actions %}
         <a

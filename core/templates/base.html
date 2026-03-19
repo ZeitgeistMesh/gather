@@ -43,7 +43,7 @@
     <link rel="preload" href="{% static 'vendor/fontawesome/webfonts/fa-regular-400.woff2' %}" as="font" type="font/woff2" integrity="sha512-qioT43fXB5q4Bbpn8sPQE9OIZLjKD0c0lVmpm6KmT8k34LM6gkRcOOMi1BOl2lohFG/7p9tzKfTP5G563BQq1g==" crossorigin="anonymous">
     <link rel="stylesheet" href="{% static 'css/bulma.min.css' %}" integrity="sha512-yh2RE0wZCVZeysGiqTwDTO/dKelCbS9bP2L94UvOFtl/FKXcNAje3Y2oBg/ZMZ3LS1sicYk4dYVGtDex75fvvA==" crossorigin="anonymous">
     <link rel="stylesheet" href="{% static 'vendor/fontawesome/css/all.css' %}" integrity="sha512-UKBBxJ5N3/MYiSsYTlEsARsp4vELKVRIklED4Mb6wpuVFOgy5Blt+sXUdz1TDReqWsm64xxBA2QoBJRCxI0x5Q==" crossorigin="anonymous">
-    <link rel="stylesheet" href="{% static 'css/gia-theme.css' %}" integrity="sha512-Lnmy74rBeyPt8DwWBqsRj9hFqTXuXZqkIgIeIm+inhoXpOfGjsvlealaDwRNVv/ou0Bta6h/RmOkjOJYOkALCw==" crossorigin="anonymous">
+    <link rel="stylesheet" href="{% static 'css/gia-theme.css' %}?v=g20260318b">
     {% block extra_head_assets %}{% endblock %}
     <script src="{% static 'js/htmx.min.js' %}" integrity="sha512-CGXFnDNv5q48ciFeIyWFcfZhqYW0sSBiPO+HZDO3XLM+p8xjhezz5CCxtkXVDKfCbvF+iUhel7xoeSp19o7x7g==" crossorigin="anonymous"></script>
     <script defer src="{% static 'js/remove-me.js' %}" integrity="sha512-uhE4kDw2+tXdJPDKSttOEYhVnwYq310+d5DMQnTjafJ58QLlYPyx0RTCNbjcrTiGfCjAhaQob4AumEUa2m3TaQ==" crossorigin="anonymous"></script>
@@ -347,13 +347,14 @@
                   hx-swap="innerHTML">
                   Open Contacts
                 </a>
+                <hr class="navbar-divider">
+                <a class="navbar-item" href="{% url 'ai_workspace' %}">
+                  AI Workspace
+                </a>
               </div>
             </div>
-            <a class="navbar-item" href="{% url 'tasks_hub' %}">
-              Task Inbox
-            </a>
-            <a class="navbar-item" href="{% url 'ai_workspace' %}">
-              AI
+            <a class="navbar-item{% if request.resolver_match.url_name == 'data_entry_settings' %} is-current-route{% endif %}" href="{% url 'data_entry_settings' %}">
+              Gather
             </a>
           {% endif %}
         </div>
@@ -384,6 +385,12 @@
               </a>
 
               <div class="navbar-dropdown is-right gia-navbar-dropdown">
+                <a class="navbar-item{% if request.resolver_match.url_name == 'tasks_hub' %} is-current-route{% endif %}" href="{% url 'tasks_hub' %}">
+                  Task Inbox
+                </a>
+                <a class="navbar-item{% if request.resolver_match.url_name == 'live_state' %} is-current-route{% endif %}" href="{% url 'live_state' %}">
+                  Live State
+                </a>
                 <a class="navbar-item" href="{% url 'sessions' type='page' %}">
                   Sessions
                 </a>
@@ -457,6 +464,13 @@
                 </a>
                 <hr class="navbar-divider">
                 <div class="navbar-item has-text-weight-semibold is-size-7 has-text-grey">
+                  Gatherers
+                </div>
+                <a class="navbar-item{% if request.resolver_match.url_name == 'data_entry_settings' %} is-current-route{% endif %}" href="{% url 'data_entry_settings' %}">
+                  Gatherers
+                </a>
+                <hr class="navbar-divider">
+                <div class="navbar-item has-text-weight-semibold is-size-7 has-text-grey">
                   Automation
                 </div>
                 <a class="navbar-item{% if request.resolver_match.url_name == 'queues' %} is-current-route{% endif %}" href="{% url 'queues' type='page' %}">
@@ -479,11 +493,13 @@
           {% if not user.is_authenticated %}
             <div class="navbar-item">
               <div class="buttons">
-                <a class="button is-info" href="{% url 'signup' %}">
-                  <strong>Sign up</strong>
-                </a>
-                <a class="button" href="{% url 'two_factor:login' %}">
-                  Log in
+                {% if settings.REGISTRATION_OPEN|default:False %}
+                  <a class="button is-info" href="{% url 'signup' %}">
+                    <strong>Sign up</strong>
+                  </a>
+                {% endif %}
+                <a class="button" href="{% url 'auth_login' %}">
+                  Continue with Passkey
                 </a>
               </div>
             </div>
@@ -539,11 +555,72 @@
         </div>
       </div>
     {% endblock %}
+    {% include "partials/toast-stack.html" with toast_messages=messages oob=False %}
     <div id="modals-here">
     </div>
     <div id="windows-here" style="z-index: 120;">
     </div>
     <div id="widgets-here" style="display: none;">
     </div>
+    <script>
+      document.addEventListener("DOMContentLoaded", function () {
+        var TOAST_TIMEOUT_MS = 4200;
+
+        function removeToast(node) {
+          if (!node || node.dataset.giaToastClosing === "1") {
+            return;
+          }
+          node.dataset.giaToastClosing = "1";
+          node.classList.add("is-closing");
+          window.setTimeout(function () {
+            if (node.parentNode) {
+              node.parentNode.removeChild(node);
+            }
+          }, 180);
+        }
+
+        function wireToast(toast) {
+          if (!toast || toast.dataset.giaToastReady === "1") {
+            return;
+          }
+          toast.dataset.giaToastReady = "1";
+          var dismissButton = toast.querySelector(".gia-toast-close");
+          var timeoutId = window.setTimeout(function () {
+            removeToast(toast);
+          }, TOAST_TIMEOUT_MS);
+
+          toast.addEventListener("mouseenter", function () {
+            window.clearTimeout(timeoutId);
+          });
+          toast.addEventListener("mouseleave", function () {
+            timeoutId = window.setTimeout(function () {
+              removeToast(toast);
+            }, TOAST_TIMEOUT_MS);
+          });
+          if (dismissButton) {
+            dismissButton.addEventListener("click", function () {
+              window.clearTimeout(timeoutId);
+              removeToast(toast);
+            });
+          }
+        }
+
+        function initToasts(root) {
+          (root || document).querySelectorAll("[data-gia-toast]").forEach(function (toast) {
+            wireToast(toast);
+          });
+        }
+
+        initToasts(document);
+
+        document.body.addEventListener("htmx:afterSwap", function (event) {
+          initToasts((event && event.detail && event.detail.target) || document);
+        });
+
+        document.body.addEventListener("htmx:oobAfterSwap", function () {
+          initToasts(document);
+        });
+      });
+    </script>
   </body>
 </html>

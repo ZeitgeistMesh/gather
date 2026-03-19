@@ -24,6 +24,11 @@ async def application(scope, receive, send):
 
             await compose_ws_application(scope, receive, send)
             return
+        if path == "/ws/live-state/":
+            from core.realtime.live_state_ws import live_state_ws_application
+
+            await live_state_ws_application(scope, receive, send)
+            return
         await send({"type": "websocket.close", "code": 4404})
         return
     await django_asgi_app(scope, receive, send)

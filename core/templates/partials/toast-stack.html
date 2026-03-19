@@ -1,0 +1,10 @@
+<div id="gia-toast-stack" class="gia-toast-stack" aria-live="polite" aria-atomic="true"{% if oob %} hx-swap-oob="outerHTML"{% endif %}>
+  {% for toast in toast_messages %}
+    <article
+      class="notification gia-toast{% if toast.tags %} is-{{ toast.tags }}{% else %} is-info{% endif %} is-light"
+      data-gia-toast>
+      <button class="delete gia-toast-close" type="button" aria-label="Dismiss notification"></button>
+      <div class="gia-toast-body">{{ toast.message }}</div>
+    </article>
+  {% endfor %}
+</div>

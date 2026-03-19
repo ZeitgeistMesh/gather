@@ -3110,6 +3110,17 @@ class WhatsAppClient(ClientBase):
             chat=chat,
         )
 
+        # Subscribe to full presence for this contact if not already done.
+        # This ensures we receive available/unavailable events for the online indicator.
+        if sender and ":" not in sender and sender not in self._presence_subscribed:
+            if self._client is not None and self._build_jid is not None:
+                try:
+                    jid = self._build_jid(sender)
+                    await self._client.subscribe_presence(jid)
+                    self._presence_subscribed.add(sender)
+                except Exception as exc:
+                    self.log.debug("presence subscribe on chat-presence for %s: %s", sender, exc)
+
         for candidate in self._normalize_identifier_candidates(sender, chat):
             if is_typing:
                 await self.ur.started_typing(

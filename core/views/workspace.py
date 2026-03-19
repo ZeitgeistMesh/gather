@@ -3617,6 +3617,8 @@ def _render_ai_workspace_widget(
 
 def _behavioral_range_urls(request):
     return {
+        "1h": f"{request.path}?range=1h",
+        "24h": f"{request.path}?range=24h",
         "30d": f"{request.path}?range=30d",
         "90d": f"{request.path}?range=90d",
         "365d": f"{request.path}?range=365d",

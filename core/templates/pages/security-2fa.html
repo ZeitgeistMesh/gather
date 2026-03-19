@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+
+{% block content %}
+  <section class="section">
+    <div class="container">
+      <div class="columns is-variable is-5">
+        <div class="column is-8">
+          <h1 class="title is-4">Two-Factor Authentication</h1>
+          <p class="subtitle is-6">GIA now delegates sign-in and second-factor checks to Authelia on <code>auth.zm.is</code>.</p>
+
+          {% if auth_state.headers_present and auth_state.known_user %}
+            <div class="notification is-success is-light">
+              <strong>Signed in through Authelia.</strong> GIA received your trusted identity headers and attached this request to your Django user.
+            </div>
+          {% elif auth_state.headers_present %}
+            <div class="notification is-warning is-light">
+              <strong>Authelia recognized you, but GIA does not have a matching Django user.</strong> Onboarding is still managed outside this app for now.
+            </div>
+          {% else %}
+            <div class="notification is-warning is-light">
+              <strong>Authelia headers were not present on this request.</strong> If this page was reached through <code>gia.zm.is</code>, the nginx forwarding layer still needs attention.
+            </div>
+          {% endif %}
+
+          <div class="box">
+            <h2 class="title is-6">Current session</h2>
+            <div class="content">
+              <p><strong>Django user:</strong> {{ request.user.username }}</p>
+              <p><strong>Authelia user:</strong> {% firstof auth_state.remote_user "Not provided" %}</p>
+              <p><strong>Display name:</strong> {% firstof auth_state.remote_name "Not provided" %}</p>
+              <p><strong>Email:</strong> {% firstof auth_state.remote_email "Not provided" %}</p>
+              <p><strong>Groups:</strong> {% if auth_state.remote_groups %}{{ auth_state.remote_groups|join:", " }}{% else %}None forwarded{% endif %}</p>
+              <p><strong>Session source:</strong> {% firstof auth_state.session_source "local" %}</p>
+              <p><strong>Second factor required for GIA:</strong> {% if auth_state.second_factor_required %}Yes{% else %}No{% endif %}</p>
+              <p><strong>Second factor satisfied for this session:</strong> {% if auth_state.second_factor_satisfied %}Yes{% else %}Not confirmed{% endif %}</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="column is-4">
+          <div class="box">
+            <h2 class="title is-6">What changed</h2>
+            <div class="content">
+              <ul>
+                <li>You sign in once through Authelia.</li>
+                <li>GIA trusts the forwarded identity instead of asking for a second local password.</li>
+                <li>Per-app enforcement stays in GIA through the Authelia policy protecting this vhost.</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="box">
+            <h2 class="title is-6">Onboarding</h2>
+            <div class="content">
+              <p>Account creation is still separate from GIA. The current bootstrap expects the Authelia username to match an existing Django username exactly.</p>
+              <p><a class="button is-link is-light is-fullwidth" href="{{ auth_portal_url }}">Open Authelia</a></p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+{% endblock %}

@@ -13,10 +13,12 @@ MS_MINUTE = 60 * 1000
 MS_HOUR = 60 * MS_MINUTE
 MS_DAY = 24 * MS_HOUR
 
-GRAPH_RANGE_DAYS = {
-    "30d": 30,
-    "90d": 90,
-    "365d": 365,
+GRAPH_RANGE_HOURS = {
+    "1h": 1,
+    "24h": 24,
+    "30d": 30 * 24,
+    "90d": 90 * 24,
+    "365d": 365 * 24,
     "all": 0,
 }
 
@@ -227,7 +229,7 @@ BEHAVIORAL_METRIC_SPECS = (
         "psychology": (
             "Context window. D frames how meaningful their return behaviour is — "
             "a 10-second absence followed by immediate typing means something very "
-            "different from a 12-hour absence followed by the same. GIA uses D to "
+            "different from a 12-hour absence followed by the same. D is used to "
             "normalise Delay E."
         ),
     },
@@ -321,13 +323,13 @@ BEHAVIORAL_METRIC_SPECS = (
         "aggregate": "mean",
         "state_label": "Delay G",
         "calculation": (
-            "Average time from the contact's message timestamp to GIA's processing "
+            "Average time from the contact's message timestamp to the system's processing "
             "of that message (wall-clock receipt minus message ts)."
         ),
         "psychology": (
             "Connectivity and infrastructure indicator. Mirrors Delay A on the "
             "operator side. Persistent growth signals degraded connectivity, "
-            "delayed delivery, or GIA processing lag."
+            "delayed delivery, or processing lag."
         ),
     },
     {
@@ -474,7 +476,7 @@ BEHAVIORAL_METRIC_SPECS = (
         "aggregate": "mean",
         "state_label": "Delay J",
         "calculation": (
-            "Average time the operator's GIA session was inactive between "
+            "Average time the operator's session was inactive between "
             "conversation windows."
         ),
         "psychology": (
@@ -493,7 +495,7 @@ BEHAVIORAL_METRIC_SPECS = (
         "aggregate": "mean",
         "state_label": "Delay K",
         "calculation": (
-            "Average time from the operator returning to GIA until the first "
+            "Average time from the operator returning until the first "
             "outbound composing event toward this contact."
         ),
         "psychology": (
@@ -513,7 +515,7 @@ BEHAVIORAL_METRIC_SPECS = (
         "state_label": "Delay L.1",
         "calculation": (
             "Average typing duration for the first operator composing cycle "
-            "after returning to GIA."
+            "after returning."
         ),
         "psychology": (
             "Operator effort at re-entry. Mirrors F.1. High L.1 suggests "
@@ -576,7 +578,7 @@ BEHAVIORAL_SUMMARY_SLUGS = (
 
 def sanitize_graph_range(value: str) -> str:
     candidate = str(value or "").strip().lower()
-    if candidate in GRAPH_RANGE_DAYS:
+    if candidate in GRAPH_RANGE_HOURS:
         return candidate
     return "90d"
 
@@ -956,9 +958,11 @@ def _session_event_samples(events: list[dict], store: dict[str, list[dict]]) -> 
                     max(1, _safe_int(typing_state.get("revision"), 1)),
                 )
                 _append_sample(store, "ms_aborted_rate", ts_ms, 0)
+                _append_sample(store, "ms_aborted_count", ts_ms, 0)
                 if typing_state.get("after_return"):
                     _append_sample(store, "ps_typing_duration", ts_ms, duration_ms)
                     _append_sample(store, "ps_aborted_rate", ts_ms, 0)
+                    _append_sample(store, "ps_aborted_count", ts_ms, 0)
                 typing_state = None
                 pending_read_ts = 0
             continue
@@ -1155,10 +1159,10 @@ def _aggregate_bucket(spec: dict, rows: list[dict]) -> float | int | None:
 
 
 def _build_metric_graph(spec: dict, samples: list[dict], range_key: str, density: str) -> dict[str, Any]:
-    range_days = int(GRAPH_RANGE_DAYS.get(range_key, 90))
+    range_hours = int(GRAPH_RANGE_HOURS.get(range_key, 90 * 24))
     cutoff_ts = 0
-    if range_days > 0:
-        cutoff_dt = dj_timezone.now() - timedelta(days=range_days)
+    if range_hours > 0:
+        cutoff_dt = dj_timezone.now() - timedelta(hours=range_hours)
         cutoff_ts = int(cutoff_dt.timestamp() * 1000)
     filtered = [
         dict(row)

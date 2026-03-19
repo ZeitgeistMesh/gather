@@ -132,6 +132,19 @@ SETTINGS_NAVIGATION_TREE = (
             },
         ),
     },
+    {
+        "key": "data",
+        "label": "Gatherers",
+        "href_name": "data_entry_settings",
+        "children": (
+            {
+                "key": "data_entry",
+                "label": "Gatherers",
+                "href_name": "data_entry_settings",
+                "route_names": ("data_entry_settings",),
+            },
+        ),
+    },
 )
 
 

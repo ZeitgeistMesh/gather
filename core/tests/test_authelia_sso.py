@@ -1,0 +1,53 @@
+from __future__ import annotations
+
+from django.test import TestCase
+from django.urls import reverse
+
+from core.middleware.authelia import (
+    SESSION_SECOND_FACTOR_KEY,
+    SESSION_SOURCE_AUTHELIA,
+    SESSION_SOURCE_KEY,
+    SESSION_USERNAME_KEY,
+)
+from core.models import User
+
+
+class AutheliaSSOTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="m",
+            email="m@example.com",
+            password="x",
+        )
+
+    def test_remote_user_bootstraps_django_session(self):
+        response = self.client.get(
+            reverse("home"),
+            HTTP_REMOTE_USER="m",
+            HTTP_REMOTE_GROUPS="admins,operators",
+        )
+        self.assertEqual(200, response.status_code)
+        session = self.client.session
+        self.assertEqual(str(self.user.pk), session.get("_auth_user_id"))
+        self.assertEqual(SESSION_SOURCE_AUTHELIA, session.get(SESSION_SOURCE_KEY))
+        self.assertEqual("m", session.get(SESSION_USERNAME_KEY))
+        self.assertTrue(session.get(SESSION_SECOND_FACTOR_KEY))
+
+    def test_unknown_remote_user_does_not_create_session(self):
+        response = self.client.get(reverse("home"), HTTP_REMOTE_USER="unknown")
+        self.assertEqual(200, response.status_code)
+        self.assertNotIn("_auth_user_id", self.client.session)
+
+    def test_security_page_reports_authelia_state(self):
+        response = self.client.get(
+            reverse("security_2fa"),
+            HTTP_REMOTE_USER="m",
+            HTTP_REMOTE_GROUPS="admins",
+            HTTP_REMOTE_NAME="M",
+            HTTP_REMOTE_EMAIL="m@example.com",
+        )
+        self.assertEqual(200, response.status_code)
+        self.assertContains(response, "Signed in through Authelia")
+        self.assertContains(response, "Second factor required for GIA")
+        self.assertContains(response, "Second factor satisfied for this session")
+        self.assertContains(response, "m@example.com")

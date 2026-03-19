@@ -2170,6 +2170,174 @@ class GatewayCommandEvent(models.Model):
         ]
 
 
+class DataEntryDefinition(models.Model):
+    class EntryType(models.TextChoices):
+        MANUAL_TEXT = "manual_text", "Manual Text"
+        MANUAL_TEXT_AI = "manual_text_ai", "Manual Text (AI)"
+        BULLET_POINTS = "bullet_points", "Bullet Points"
+        BULLET_POINTS_AI = "bullet_points_ai", "Bullet Points (AI)"
+        INTEGER = "integer", "Integer"
+        FLOAT = "float", "Float"
+        IMAGE = "image", "Image"
+        VIDEO = "video", "Video"
+        AUDIO = "audio", "Audio"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name="data_entry_definitions",
+    )
+    name = models.CharField(max_length=255)
+    normalized_name = models.CharField(max_length=255)
+    description = models.TextField(blank=True, default="")
+    entry_type = models.CharField(max_length=32, choices=EntryType.choices)
+    schedule_expression = models.CharField(max_length=255, blank=True, default="")
+    default_ai_enabled = models.BooleanField(default=False)
+    default_prompt = models.TextField(blank=True, default="")
+    settings = models.JSONField(default=dict, blank=True)
+    active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "normalized_name"],
+                name="unique_data_entry_definition_name_per_user",
+            )
+        ]
+        indexes = [
+            models.Index(fields=["user", "active", "updated_at"]),
+            models.Index(fields=["user", "normalized_name"]),
+        ]
+
+
+class DataEntryRun(models.Model):
+    class Status(models.TextChoices):
+        SCHEDULED = "scheduled", "Scheduled"
+        COLLECTING = "collecting", "Collecting"
+        AI_PREVIEWED = "ai_previewed", "AI Previewed"
+        READY_TO_SUBMIT = "ready_to_submit", "Ready To Submit"
+        SUBMITTED = "submitted", "Submitted"
+        CANCELLED = "cancelled", "Cancelled"
+        TIMED_OUT = "timed_out", "Timed Out"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name="data_entry_runs",
+    )
+    definition = models.ForeignKey(
+        DataEntryDefinition,
+        on_delete=models.CASCADE,
+        related_name="runs",
+    )
+    status = models.CharField(
+        max_length=32,
+        choices=Status.choices,
+        default=Status.COLLECTING,
+    )
+    ai_enabled = models.BooleanField(default=False)
+    prompt_text = models.TextField(blank=True, default="")
+    service = models.CharField(
+        max_length=255,
+        choices=CHANNEL_SERVICE_CHOICES,
+        default="xmpp",
+    )
+    channel_identifier = models.CharField(max_length=255, blank=True, default="")
+    sender_identifier = models.CharField(max_length=255, blank=True, default="")
+    scheduled_for = models.DateTimeField(null=True, blank=True)
+    started_at = models.DateTimeField(auto_now_add=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+    cancelled_at = models.DateTimeField(null=True, blank=True)
+    timed_out_at = models.DateTimeField(null=True, blank=True)
+    last_fragment_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["user", "status", "updated_at"]),
+            models.Index(fields=["user", "definition", "created_at"]),
+        ]
+
+
+class DataEntryFragment(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name="data_entry_fragments",
+    )
+    run = models.ForeignKey(
+        DataEntryRun,
+        on_delete=models.CASCADE,
+        related_name="fragments",
+    )
+    ordinal = models.PositiveIntegerField(default=0)
+    text = models.TextField(blank=True, default="")
+    source_service = models.CharField(
+        max_length=255,
+        choices=CHANNEL_SERVICE_CHOICES,
+        default="xmpp",
+    )
+    source_message = models.ForeignKey(
+        Message,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="data_entry_fragments",
+    )
+    source_transport_message_id = models.CharField(
+        max_length=255, blank=True, default=""
+    )
+    source_chat_id = models.CharField(max_length=255, blank=True, default="")
+    sender_identifier = models.CharField(max_length=255, blank=True, default="")
+    deleted_at = models.DateTimeField(null=True, blank=True)
+    deleted_reason = models.CharField(max_length=64, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["run", "ordinal"]),
+            models.Index(fields=["user", "created_at"]),
+        ]
+
+
+class DataEntryEntry(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name="data_entry_entries",
+    )
+    definition = models.ForeignKey(
+        DataEntryDefinition,
+        on_delete=models.CASCADE,
+        related_name="entries",
+    )
+    run = models.OneToOneField(
+        DataEntryRun,
+        on_delete=models.CASCADE,
+        related_name="entry",
+    )
+    original_text = models.TextField(blank=True, default="")
+    transformed_text = models.TextField(blank=True, default="")
+    structured_payload = models.JSONField(default=dict, blank=True)
+    stats = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["user", "created_at"]),
+            models.Index(fields=["user", "definition", "created_at"]),
+        ]
+
+
 class TranslationBridge(models.Model):
     DIRECTION_CHOICES = (
         ("a_to_b", "A To B"),

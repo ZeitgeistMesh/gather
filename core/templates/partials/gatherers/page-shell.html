@@ -1,0 +1,481 @@
+<div
+  id="gia-gatherers-shell"
+  hx-get="{% url 'data_entry_settings' %}"
+  hx-trigger="gatherersChanged from:body"
+  hx-swap="outerHTML show:none">
+  <section class="section">
+    <div class="container gia-page-shell">
+      <section class="box">
+        <div class="gia-section-header">
+          <div class="gia-section-header-copy">
+            <p class="gia-kicker">Data</p>
+            <h1 class="title is-4 mb-2">Gatherers</h1>
+            <p class="subtitle is-6 mb-2">
+              Create repeatable capture prompts, keep one active gather focused in XMPP, and manage future prompts without leaving the page.
+            </p>
+            <p class="help mb-0">
+              Related controls:
+              <a href="{% url 'encryption_settings' %}">Encryption</a>.
+            </p>
+          </div>
+          <details class="gia-command-help">
+            <summary class="gia-command-help-summary">
+              <span class="icon is-small"><i class="fa-solid fa-circle-question"></i></span>
+              <span>Command help</span>
+            </summary>
+            <div class="gia-inline-help-panel gia-command-help-panel">
+              <p class="is-size-7 mb-0">
+                You can use commands in XMPP. Use <code>.help</code> at any time to see the commands available for your current state.
+              </p>
+            </div>
+          </details>
+        </div>
+      </section>
+
+      {% if active_run %}
+        <section class="box gia-gather-card">
+          <div class="gia-gather-card-header">
+            <div>
+              <p class="gia-kicker">Now capturing</p>
+              <h2 class="title is-5 mb-1">{{ active_run.definition.name }}</h2>
+              <p class="help mb-0">
+                {{ active_run.get_status_display }} · {{ active_run.get_service_display|default:active_run.service }}
+              </p>
+            </div>
+            <div class="gia-gather-actions">
+              <form
+                method="post"
+                hx-post="{% url 'data_entry_settings' %}">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="cancel_active">
+                <button class="button is-small is-light" type="submit">Stop Now</button>
+              </form>
+              <form
+                method="post"
+                hx-post="{% url 'data_entry_settings' %}">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="stop_all">
+                <input type="hidden" name="definition_id" value="{{ active_run.definition.id }}">
+                <button class="button is-small is-warning is-light" type="submit">Stop + Pause Future</button>
+              </form>
+            </div>
+          </div>
+          <div class="gia-gather-meta">
+            <span class="tag is-light">Type: {{ active_run.definition.get_entry_type_display }}</span>
+            <span class="tag is-light">Started: {{ active_run.started_at }}</span>
+            <span class="tag is-light">Updated: {{ active_run.updated_at }}</span>
+            {% if active_run.scheduled_for %}
+              <span class="tag is-info is-light">Scheduled for {{ active_run.scheduled_for }}</span>
+            {% endif %}
+            {% if active_run.ai_enabled %}
+              <span class="tag is-success is-light">AI on submit</span>
+            {% endif %}
+            {% if active_run.definition.queued_count %}
+              <span class="tag is-warning is-light">{{ active_run.definition.queued_count }} queued</span>
+            {% endif %}
+          </div>
+        </section>
+      {% endif %}
+
+      <details class="box gia-gather-create-shell" id="gia-gather-create-shell">
+        <summary class="button is-link is-light gia-gather-create-toggle">
+          <span class="icon is-small"><i class="fa-solid fa-plus"></i></span>
+          <span>Add Gatherer</span>
+        </summary>
+        <div class="gia-gather-create-body">
+          <div>
+            <p class="gia-kicker">Create</p>
+            <h2 class="title is-5 mb-1">New Gatherer</h2>
+            <p class="help mb-0">Start with a name, a time, and the kind of thing you want to capture.</p>
+          </div>
+          <form
+            method="post"
+            class="gia-gather-card"
+            hx-post="{% url 'data_entry_settings' %}">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="definition_create">
+            <div class="gia-gather-form-grid">
+              <div class="field">
+                <label class="label is-size-7" for="gatherer-name">Name</label>
+                <div class="control">
+                  <input id="gatherer-name" class="input" name="name" placeholder="Pushups, Morning journal, Weight">
+                </div>
+              </div>
+              <div class="field">
+                <label class="label is-size-7" for="gatherer-type">
+                  Type
+                  <details class="gia-inline-help">
+                    <summary aria-label="About gatherer types">
+                      <span class="icon is-small"><i class="fa-solid fa-circle-question"></i></span>
+                    </summary>
+                    <div class="gia-inline-help-panel is-size-7">
+                      <div class="gia-type-help-list">
+                        {% for row in entry_type_help %}
+                          <div class="gia-type-help-row">
+                            <p class="has-text-weight-semibold mb-1">{{ row.label }}</p>
+                            <p class="mb-0">{{ row.details }}</p>
+                          </div>
+                        {% endfor %}
+                      </div>
+                    </div>
+                  </details>
+                </label>
+                <div class="control">
+                  <div class="select is-fullwidth">
+                    <select id="gatherer-type" name="entry_type">
+                      {% for value, label in entry_type_choices %}
+                        <option value="{{ value }}">{{ label }}</option>
+                      {% endfor %}
+                    </select>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="gia-gather-form-grid">
+              <div class="field">
+                <label class="label is-size-7">Daily time</label>
+                <div class="gia-time-entry" data-gia-time-group>
+                  <input class="input gia-time-input" name="schedule_hour" inputmode="numeric" maxlength="2" placeholder="08" data-gia-time-part="hour">
+                  <span class="gia-time-separator">:</span>
+                  <input class="input gia-time-input" name="schedule_minute" inputmode="numeric" maxlength="2" placeholder="30" data-gia-time-part="minute">
+                </div>
+              </div>
+              <div class="field">
+                <label class="label is-size-7" for="gatherer-description">Description</label>
+                <div class="control">
+                  <input id="gatherer-description" class="input" name="description" placeholder="Optional context shown right before capture starts">
+                </div>
+              </div>
+            </div>
+            <details class="gia-gather-repeat">
+              <summary class="gia-gather-repeat-summary">
+                <span class="icon is-small"><i class="fa-solid fa-repeat"></i></span>
+                <span>Repeat options</span>
+              </summary>
+              <div class="gia-gather-schedule-row">
+                <div class="field">
+                  <label class="label is-size-7" for="gatherer-schedule-preset">
+                    Repeat
+                    <details class="gia-inline-help">
+                      <summary aria-label="About schedules">
+                        <span class="icon is-small"><i class="fa-solid fa-circle-question"></i></span>
+                      </summary>
+                      <div class="gia-inline-help-panel is-size-7">
+                        Daily time is the simple path. Open repeat options if you need manual mode or a different repeat pattern.
+                      </div>
+                    </details>
+                  </label>
+                  <div class="control">
+                    <div class="select is-fullwidth">
+                      <select id="gatherer-schedule-preset" name="schedule_preset">
+                        {% for value, label in schedule_presets %}
+                          <option value="{{ value }}"{% if value == "daily_time" %} selected{% endif %}>{{ label }}</option>
+                        {% endfor %}
+                      </select>
+                    </div>
+                  </div>
+                </div>
+                <div class="field">
+                  <label class="label is-size-7" for="gatherer-schedule-custom">Custom repeat</label>
+                  <div class="control">
+                    <input
+                      id="gatherer-schedule-custom"
+                      class="input"
+                      name="schedule_custom"
+                      placeholder="For example 2h or daily">
+                  </div>
+                </div>
+              </div>
+            </details>
+            <div class="buttons mb-0">
+              <button class="button is-link" type="submit">Create Gatherer</button>
+            </div>
+          </form>
+        </div>
+      </details>
+
+      <section class="box gia-gather-card">
+        <div class="gia-section-header">
+          <div class="gia-section-header-copy">
+            <p class="gia-kicker">Manage</p>
+            <h2 class="title is-5 mb-1">Gatherers</h2>
+            <p class="help mb-0">Each gatherer keeps its own defaults, queue, and saved entries.</p>
+          </div>
+        </div>
+        <div class="gia-gather-list">
+          {% for row in definitions %}
+            <article class="gia-gather-list-row" id="gather-row-{{ row.id }}">
+              <div class="gia-gather-list-main">
+                <div class="gia-gather-list-identity">
+                  <div class="gia-gather-list-title-row">
+                    <h3 class="title is-6 mb-0">{{ row.name }}</h3>
+                    {% if active_run and active_run.definition_id == row.id %}
+                      <span class="tag is-link is-light">Live</span>
+                    {% elif row.active %}
+                      <span class="tag is-success is-light">Active</span>
+                    {% else %}
+                      <span class="tag is-light">Paused</span>
+                    {% endif %}
+                    {% if row.default_ai_enabled %}
+                      <span class="tag is-success is-light">AI</span>
+                    {% endif %}
+                  </div>
+                  <p class="help mb-0">{{ row.get_entry_type_display }}</p>
+                </div>
+                <div class="gia-gather-list-metrics">
+                  <div class="gia-gather-metric">
+                    <span class="gia-gather-metric-label">Schedule</span>
+                    <span class="gia-gather-metric-value">{{ row.schedule_display }}</span>
+                  </div>
+                  <div class="gia-gather-metric">
+                    <span class="gia-gather-metric-label">Next</span>
+                    <span class="gia-gather-metric-value">{% if row.next_due_at %}{{ row.next_due_at }}{% else %}Manual{% endif %}</span>
+                  </div>
+                  <div class="gia-gather-metric">
+                    <span class="gia-gather-metric-label">Entries</span>
+                    <span class="gia-gather-metric-value">{{ row.entry_count }}</span>
+                  </div>
+                  <div class="gia-gather-metric">
+                    <span class="gia-gather-metric-label">Runs</span>
+                    <span class="gia-gather-metric-value">{{ row.run_count }}</span>
+                  </div>
+                  {% if row.queued_count %}
+                    <div class="gia-gather-metric">
+                      <span class="gia-gather-metric-label">Queued</span>
+                      <span class="gia-gather-metric-value">{{ row.queued_count }}</span>
+                    </div>
+                  {% endif %}
+                </div>
+                <div class="gia-gather-actions gia-gather-actions--compact">
+                  <form
+                    method="post"
+                    hx-post="{% url 'data_entry_settings' %}">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="start_now">
+                    <input type="hidden" name="definition_id" value="{{ row.id }}">
+                    <button class="button is-small is-link is-light" type="submit">
+                      {% if active_run and active_run.definition_id == row.id %}Active{% else %}Start{% endif %}
+                    </button>
+                  </form>
+                  <form
+                    method="post"
+                    hx-post="{% url 'data_entry_settings' %}">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="definition_toggle">
+                    <input type="hidden" name="definition_id" value="{{ row.id }}">
+                    <button class="button is-small is-light" type="submit">{% if row.active %}Pause{% else %}Enable{% endif %}</button>
+                  </form>
+                  {% if row.queued_count %}
+                    <form
+                      method="post"
+                      hx-post="{% url 'data_entry_settings' %}">
+                      {% csrf_token %}
+                      <input type="hidden" name="action" value="dismiss_scheduled">
+                      <input type="hidden" name="definition_id" value="{{ row.id }}">
+                      <button class="button is-small is-warning is-light" type="submit">Dismiss {{ row.queued_count }}</button>
+                    </form>
+                  {% endif %}
+                  <form
+                    method="post"
+                    hx-post="{% url 'data_entry_settings' %}"
+                    hx-confirm="Delete {{ row.name }} and all of its saved captures?">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="definition_delete">
+                    <input type="hidden" name="definition_id" value="{{ row.id }}">
+                    <button class="button is-small is-danger is-light" type="submit">Delete</button>
+                  </form>
+                </div>
+              </div>
+              <details class="gia-gather-editor">
+                <summary class="gia-gather-editor-summary">
+                  <span>Edit</span>
+                  <span class="icon is-small"><i class="fa-solid fa-chevron-down"></i></span>
+                </summary>
+                <form
+                  method="post"
+                  class="gia-gather-card gia-gather-editor-form"
+                  hx-post="{% url 'data_entry_settings' %}">
+                  {% csrf_token %}
+                  <input type="hidden" name="action" value="definition_defaults">
+                  <input type="hidden" name="definition_id" value="{{ row.id }}">
+                  <div class="gia-gather-form-grid">
+                    <div class="field">
+                      <label class="label is-size-7" for="description-{{ row.id }}">Description</label>
+                      <div class="control">
+                        <input
+                          id="description-{{ row.id }}"
+                          class="input"
+                          name="description"
+                          value="{{ row.description }}"
+                          placeholder="Optional context shown right before capture starts">
+                      </div>
+                    </div>
+                    <div class="field">
+                      <label class="label is-size-7" for="prompt-{{ row.id }}">Default prompt</label>
+                      <div class="control">
+                        <div class="gia-expandable-textarea" data-gia-expandable-textarea>
+                          <textarea
+                            id="prompt-{{ row.id }}"
+                            class="textarea gia-expandable-textarea-input"
+                            name="default_prompt"
+                            rows="1"
+                            placeholder="Optional summarisation prompt">{{ row.default_prompt }}</textarea>
+                          <button
+                            class="button is-small is-light gia-expandable-textarea-toggle"
+                            type="button"
+                            aria-label="Expand prompt"
+                            data-gia-expandable-toggle>
+                            <span class="icon is-small"><i class="fa-solid fa-angle-down"></i></span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="gia-gather-form-grid">
+                    <div class="field">
+                      <label class="label is-size-7">Daily time</label>
+                      <div class="gia-time-entry" data-gia-time-group>
+                        <input class="input gia-time-input" name="schedule_hour" inputmode="numeric" maxlength="2" placeholder="08" value="{{ row.schedule_hour_value }}" data-gia-time-part="hour">
+                        <span class="gia-time-separator">:</span>
+                        <input class="input gia-time-input" name="schedule_minute" inputmode="numeric" maxlength="2" placeholder="30" value="{{ row.schedule_minute_value }}" data-gia-time-part="minute">
+                      </div>
+                    </div>
+                    <div class="field">
+                      <label class="label is-size-7" for="default-ai-enabled-{{ row.id }}">Finish with AI</label>
+                      <div class="control">
+                        {% if row.entry_type == "integer" or row.entry_type == "float" %}
+                          <div class="gia-gather-toggle gia-gather-toggle-disabled is-size-7">
+                            <span class="gia-gather-toggle-copy">AI is not available for {{ row.get_entry_type_display|lower }} gathers</span>
+                          </div>
+                        {% else %}
+                          <label class="checkbox is-size-7 gia-gather-toggle" for="default-ai-enabled-{{ row.id }}">
+                            <span class="gia-gather-toggle-copy">Apply AI on submit</span>
+                            <input id="default-ai-enabled-{{ row.id }}" type="checkbox" name="default_ai_enabled" value="1" {% if row.default_ai_enabled %}checked{% endif %}>
+                          </label>
+                        {% endif %}
+                      </div>
+                    </div>
+                  </div>
+                  <details class="gia-gather-repeat">
+                    <summary class="gia-gather-repeat-summary">
+                      <span class="icon is-small"><i class="fa-solid fa-repeat"></i></span>
+                      <span>Repeat options</span>
+                    </summary>
+                    <div class="gia-gather-schedule-row">
+                      <div class="field">
+                        <label class="label is-size-7" for="schedule-preset-{{ row.id }}">Repeat</label>
+                        <div class="control">
+                          <div class="select is-fullwidth">
+                            <select id="schedule-preset-{{ row.id }}" name="schedule_preset">
+                              {% for value, label in schedule_presets %}
+                                <option value="{{ value }}"{% if row.schedule_preset_value == value %} selected{% endif %}>{{ label }}</option>
+                              {% endfor %}
+                            </select>
+                          </div>
+                        </div>
+                      </div>
+                      <div class="field">
+                        <label class="label is-size-7" for="schedule-custom-{{ row.id }}">Custom repeat</label>
+                        <div class="control">
+                          <input
+                            id="schedule-custom-{{ row.id }}"
+                            class="input"
+                            name="schedule_custom"
+                            value="{{ row.schedule_custom_value }}"
+                            placeholder="For example 2h or daily">
+                        </div>
+                      </div>
+                    </div>
+                  </details>
+                  <div class="buttons mb-0">
+                    <button class="button is-small is-link" type="submit">Save Defaults</button>
+                  </div>
+                </form>
+              </details>
+            </article>
+          {% empty %}
+            <article class="box">
+              <p class="has-text-grey">No gatherers yet.</p>
+            </article>
+          {% endfor %}
+        </div>
+      </section>
+
+      <section class="box">
+        <div class="gia-section-header">
+          <div class="gia-section-header-copy">
+            <p class="gia-kicker">History</p>
+            <h2 class="title is-5 mb-1">Recent Captures</h2>
+            <p class="help mb-0">Newest gather runs across this account.</p>
+          </div>
+        </div>
+        <div class="table-container">
+          <table class="table is-fullwidth is-striped is-size-7">
+            <thead>
+              <tr>
+                <th>Gatherer</th>
+                <th>Status</th>
+                <th>Service</th>
+                <th>Scheduled</th>
+                <th>Started</th>
+                <th>Completed</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for run in recent_runs %}
+                <tr>
+                  <td>{{ run.definition.name }}</td>
+                  <td>{{ run.get_status_display }}</td>
+                  <td>{{ run.get_service_display|default:run.service }}</td>
+                  <td>{% if run.scheduled_for %}{{ run.scheduled_for }}{% else %}<span class="has-text-grey">-</span>{% endif %}</td>
+                  <td>{{ run.started_at }}</td>
+                  <td>{% if run.completed_at %}{{ run.completed_at }}{% else %}<span class="has-text-grey">-</span>{% endif %}</td>
+                </tr>
+              {% empty %}
+                <tr><td colspan="6">No captures yet.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </section>
+  <script>
+    (function() {
+      const shell = document.getElementById("gia-gatherers-shell");
+      if (!shell || shell.dataset.gatherEnhancementsBound === "1") return;
+      shell.dataset.gatherEnhancementsBound = "1";
+
+      shell.querySelectorAll("[data-gia-time-group]").forEach(function(group) {
+        const fields = Array.from(group.querySelectorAll(".gia-time-input"));
+        fields.forEach(function(field, index) {
+          field.addEventListener("input", function() {
+            const digits = String(field.value || "").replace(/\D+/g, "");
+            field.value = digits.slice(0, 2);
+            if (digits.length > 2 && fields[index + 1]) {
+              fields[index + 1].value = digits.slice(2, 4);
+              fields[index + 1].focus();
+              fields[index + 1].setSelectionRange(fields[index + 1].value.length, fields[index + 1].value.length);
+              return;
+            }
+            if (field.value.length === 2 && fields[index + 1]) {
+              fields[index + 1].focus();
+              fields[index + 1].setSelectionRange(0, fields[index + 1].value.length);
+            }
+          });
+        });
+      });
+
+      shell.querySelectorAll("[data-gia-expandable-textarea]").forEach(function(wrapper) {
+        const textarea = wrapper.querySelector(".gia-expandable-textarea-input");
+        const toggle = wrapper.querySelector("[data-gia-expandable-toggle]");
+        if (!textarea || !toggle) return;
+        toggle.addEventListener("click", function() {
+          const expanded = wrapper.classList.toggle("is-expanded");
+          textarea.rows = expanded ? 5 : 1;
+          toggle.setAttribute("aria-expanded", expanded ? "true" : "false");
+        });
+      });
+    })();
+  </script>
+</div>

@@ -1,11 +1,11 @@
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from asgiref.sync import async_to_sync
 from django.test import SimpleTestCase, TestCase, override_settings
 
 from core.clients.xmpp import ET, XMPPComponent, _extract_sender_omemo_client_key
-from core.models import User, UserXmppOmemoState
+from core.models import User, UserXmppOmemoState, UserXmppSecuritySettings
 
 
 @override_settings(
@@ -59,6 +59,82 @@ class XMPPOmemoObservationPersistenceTests(TestCase):
         self.assertEqual("detected", row.status)
         self.assertEqual("sid:321,rid:654", row.latest_client_key)
         self.assertEqual("component.example.test", row.last_target_jid)
+
+
+@override_settings(
+    XMPP_JID="component.example.test",
+    XMPP_SECRET="secret",
+    XMPP_ADDRESS="127.0.0.1",
+    XMPP_PORT=8888,
+)
+class XMPPGatewayReplyRoutingTests(SimpleTestCase):
+    class _Reply:
+        def __init__(self, owner, body):
+            self.owner = owner
+            self.body = body
+
+        def send(self):
+            self.owner.sent_replies.append(self.body)
+
+    class _Message:
+        def __init__(self, body: str):
+            self._values = {
+                "id": "xmpp-msg-1",
+                "from": "xmpp-user@example.test/resource",
+                "to": "component.example.test",
+                "body": body,
+            }
+            self.xml = ET.fromstring(
+                "<message from='xmpp-user@example.test/resource' to='component.example.test'>"
+                f"<body>{body}</body>"
+                "</message>"
+            )
+            self.sent_replies: list[str] = []
+
+        def __getitem__(self, key):
+            return self._values.get(key, "")
+
+        def get(self, key, default=None):
+            return self._values.get(key, default)
+
+        def reply(self, body):
+            return XMPPGatewayReplyRoutingTests._Reply(self, body)
+
+    def test_gateway_command_replies_use_direct_stanza_when_component_omemo_disabled(self):
+        user = SimpleNamespace(username="xmpp-user")
+        component = XMPPComponent(
+            ur=MagicMock(),
+            jid="component.example.test",
+            secret="secret",
+            server="localhost",
+            port=5347,
+        )
+        component.log = MagicMock()
+        component._get_omemo_plugin = MagicMock(return_value=None)
+        component.execute_gateway_command = AsyncMock(
+            return_value=["Cancelled 'test'."]
+        )
+        component.send_xmpp_message = AsyncMock()
+        stanza = self._Message(".cancel")
+
+        settings_qs = MagicMock()
+        settings_qs.first.return_value = SimpleNamespace(
+            require_omemo=False,
+            encrypt_component_messages_with_omemo=False,
+        )
+
+        with (
+            patch("core.clients.xmpp.User.objects.get", return_value=user),
+            patch(
+                "core.models.UserXmppSecuritySettings.objects.filter",
+                return_value=settings_qs,
+            ),
+        ):
+            async_to_sync(component.message)(stanza)
+
+        component.execute_gateway_command.assert_awaited_once()
+        component.send_xmpp_message.assert_not_awaited()
+        self.assertEqual(["[>] Cancelled 'test'."], stanza.sent_replies)
 
 
 class XMPPOmemoEnforcementTests(TestCase):
