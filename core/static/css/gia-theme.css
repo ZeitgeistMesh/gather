@@ -227,6 +227,18 @@ body .notification .help {
   margin-top: 0.9rem;
 }
 
+.gia-sr-only {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  padding: 0 !important;
+  margin: -1px !important;
+  overflow: hidden !important;
+  clip: rect(0, 0, 0, 0) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
+}
+
 .gia-gather-list {
   display: grid;
   gap: 0.85rem;
@@ -253,6 +265,18 @@ body .notification .help {
   gap: 0.45rem;
   align-items: center;
   margin-bottom: 0.2rem;
+}
+
+.gia-gather-list-title-row .gia-action-button {
+  margin-left: auto;
+}
+
+.gia-action-button-static.button.is-static {
+  border-color: var(--gia-border-strong);
+  background: color-mix(in srgb, var(--bulma-link-light) 72%, var(--gia-surface-2) 28%);
+  color: var(--bulma-link);
+  box-shadow: none;
+  opacity: 1;
 }
 
 .gia-gather-list-identity {
@@ -496,6 +520,23 @@ a.panel-block:hover {
 
 .button.is-light {
   border-color: var(--gia-border-strong);
+}
+
+.gia-action-button.button {
+  border-color: var(--gia-border-strong);
+  background: color-mix(in srgb, var(--gia-surface-2) 84%, white 16%);
+  color: var(--gia-text);
+  box-shadow: 0 1px 0 rgba(15, 23, 42, 0.04);
+}
+
+.gia-action-button.button:hover,
+.gia-action-button.button:focus-visible {
+  border-color: color-mix(in srgb, var(--gia-border-strong) 80%, var(--bulma-link) 20%);
+  background: color-mix(in srgb, var(--gia-surface-2) 68%, white 32%);
+}
+
+.gia-action-button-danger.button {
+  color: color-mix(in srgb, var(--gia-text) 72%, #b42318 28%);
 }
 
 .input:focus,
@@ -963,6 +1004,10 @@ html.gia-has-workspace-root {
   white-space: nowrap;
 }
 
+.gia-settings-nav {
+  min-width: 0;
+}
+
 .gia-toast-stack {
   position: fixed;
   bottom: 1rem;
@@ -1007,6 +1052,14 @@ html.gia-has-workspace-root {
   justify-content: space-between;
   gap: 1rem;
   flex-wrap: wrap;
+}
+
+.gia-section-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 
 .gia-section-header-copy {
@@ -1063,6 +1116,10 @@ html.gia-has-workspace-root {
   grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
 }
 
+.gia-gather-form-grid > .gia-gather-field-wide {
+  grid-column: 1 / -1;
+}
+
 .gia-gather-create-shell {
   overflow: hidden;
 }
@@ -1089,57 +1146,123 @@ html.gia-has-workspace-root {
   display: inline-flex;
   align-items: center;
   border: 1px solid var(--gia-border);
-  border-radius: 0.75rem;
+  border-radius: 999px;
   background: var(--gia-surface-2);
   overflow: hidden;
+  min-height: 2.5rem;
 }
 
 .gia-time-input {
-  width: 3.35rem;
-  min-width: 3.35rem;
+  width: 3rem;
+  min-width: 3rem;
   border: 0;
   border-radius: 0;
   background: transparent;
   box-shadow: none;
   text-align: center;
+  font-variant-numeric: tabular-nums;
+  padding-left: 0.55rem;
+  padding-right: 0.55rem;
 }
 
 .gia-time-input:focus {
   box-shadow: none;
 }
 
+.gia-time-entry:focus-within {
+  border-color: rgba(27, 99, 214, 0.8);
+  box-shadow: 0 0 0 0.125em rgba(27, 99, 214, 0.14);
+}
+
 .gia-time-separator {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 0.9rem;
+  min-width: 0.8rem;
   color: var(--bulma-text-weak);
   font-weight: 600;
 }
 
-.gia-gather-repeat {
-  margin: 0;
-}
-
-.gia-gather-repeat > summary {
-  list-style: none;
-  cursor: pointer;
-  color: var(--bulma-link);
-}
-
-.gia-gather-repeat > summary::-webkit-details-marker {
+.gia-repeat-panel {
   display: none;
+  margin-top: 0.65rem;
 }
 
-.gia-gather-repeat-summary {
-  display: inline-flex;
-  align-items: center;
+.gia-repeat-panel.is-active {
+  display: block;
+}
+
+.gia-suggestion-row {
+  display: flex;
+  flex-wrap: wrap;
   gap: 0.45rem;
-  font-size: 0.875rem;
+  margin-bottom: 0.55rem;
 }
 
-.gia-gather-repeat[open] .gia-gather-repeat-summary {
-  margin-bottom: 0.7rem;
+.gia-suggestion-chip.button {
+  border-color: var(--gia-border);
+  background: color-mix(in srgb, var(--gia-surface-2) 88%, var(--gia-surface-3) 12%);
+  color: var(--gia-text);
+}
+
+.gia-custom-interval-row {
+  display: grid;
+  grid-template-columns: auto minmax(4.75rem, 5.5rem) minmax(10rem, 1fr);
+  gap: 0.55rem;
+  align-items: center;
+}
+
+.gia-custom-interval-prefix {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--gia-text-muted);
+}
+
+.gia-custom-interval-value {
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.gia-custom-interval-unit select {
+  min-width: 0;
+}
+
+.gia-segmented-control,
+.gia-pill-capsule {
+  display: inline-grid;
+  grid-auto-flow: column;
+  gap: 0.35rem;
+  padding: 0.25rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--gia-surface-2) 90%, var(--gia-surface-3) 10%);
+  border: 1px solid var(--gia-border);
+  box-shadow: var(--gia-shadow);
+}
+
+.gia-segmented-control-option,
+.gia-pill-chip {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--bulma-text-weak);
+  border-radius: 999px;
+  padding: 0.4rem 0.82rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.gia-segmented-control-option.is-active,
+.gia-pill-chip.is-active {
+  background: color-mix(in srgb, var(--bulma-link) 16%, var(--gia-surface-1) 84%);
+  color: var(--bulma-link);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bulma-link) 22%, transparent 78%);
+}
+
+.gia-segmented-control-option:hover,
+.gia-pill-chip:hover {
+  color: var(--gia-text);
 }
 
 .gia-gather-toggle {
@@ -1268,6 +1391,119 @@ html.gia-has-workspace-root {
   max-width: calc(100vw - 2rem);
 }
 
+.gia-history-cards {
+  display: none;
+  gap: 0.75rem;
+  margin-top: 0.85rem;
+}
+
+.gia-history-card {
+  border: 1px solid var(--gia-border);
+  border-radius: 0.9rem;
+  background: var(--gia-surface-2);
+  padding: 0.85rem 0.9rem;
+}
+
+.gia-history-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.65rem;
+}
+
+.gia-history-card-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.65rem 0.9rem;
+  margin: 0;
+}
+
+.gia-history-card-grid dt {
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--gia-text-soft);
+}
+
+.gia-history-card-grid dd {
+  margin: 0.15rem 0 0;
+  color: var(--gia-text);
+  overflow-wrap: anywhere;
+}
+
+.gia-gather-graphs-launcher,
+.gia-gather-viewer,
+.gia-gather-chart-widget {
+  height: 100%;
+  min-height: 0;
+}
+
+.gia-gather-viewer {
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+}
+
+.gia-gather-viewer-header,
+.gia-gather-chart-toolbar {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.gia-gather-chart-widget {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.gia-gather-graph-type-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10.5rem, 1fr));
+  gap: 0.55rem;
+}
+
+.gia-gather-graph-type-button {
+  justify-content: flex-start;
+}
+
+.gia-gather-chart-shell {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 18rem;
+}
+
+.gia-gather-chart-shell canvas {
+  width: 100% !important;
+  height: 100% !important;
+}
+
+@media screen and (max-width: 1023px) {
+  .navbar-item.has-dropdown .navbar-dropdown {
+    display: none;
+    box-shadow: none;
+    border: 0;
+    background: transparent;
+    padding-top: 0;
+  }
+
+  .navbar-item.has-dropdown.is-active .navbar-dropdown {
+    display: block;
+  }
+
+  .navbar-item.has-dropdown > .navbar-link {
+    cursor: pointer;
+  }
+
+  .navbar-dropdown .navbar-item {
+    padding-left: 1.75rem;
+  }
+}
+
 @media screen and (max-width: 768px) {
   .gia-toast-stack {
     top: auto;
@@ -1293,6 +1529,37 @@ html.gia-has-workspace-root {
     left: 0;
     width: min(100%, calc(100vw - 2rem));
     min-width: 0;
+  }
+
+  .gia-custom-interval-row {
+    grid-template-columns: 1fr;
+    align-items: stretch;
+  }
+
+  .gia-section-header-actions {
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  .gia-history-table-shell {
+    display: none;
+  }
+
+  .gia-history-cards {
+    display: grid;
+  }
+
+  .gia-history-card-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .gia-settings-tabbar {
+    margin-left: -0.5rem;
+    margin-right: -0.5rem;
+  }
+
+  .gia-gather-chart-shell {
+    min-height: 14rem;
   }
 }
 

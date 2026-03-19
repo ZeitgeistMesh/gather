@@ -55,14 +55,20 @@ class DataEntryGatewayTests(TestCase):
         self.assertEqual({"value": 12.5}, entry.structured_payload)
 
     def test_create_supports_multiword_name_and_schedule_from_xmpp(self):
-        rows = self._dispatch(".create morning journal text 1m")
+        rows = self._dispatch(".create morning journal text every 0.5 hours")
         self.assertTrue(any("Created gatherer 'morning journal'" in row for row in rows))
         definition = DataEntryDefinition.objects.get(
             user=self.user,
             normalized_name="morning journal",
         )
         self.assertEqual(DataEntryDefinition.EntryType.MANUAL_TEXT, definition.entry_type)
-        self.assertEqual("1m", definition.schedule_expression)
+        self.assertEqual("every 30 minutes", definition.schedule_expression)
+
+    def test_describe_schedule_expression_normalizes_float_hours(self):
+        self.assertEqual(
+            "Every 30 minutes",
+            data_entry.describe_schedule_expression("every 0.5 hours"),
+        )
 
     def test_unknown_prefixed_text_is_stored_as_content_during_active_run(self):
         self._dispatch(".create journal text")
@@ -79,6 +85,25 @@ class DataEntryGatewayTests(TestCase):
         rows = self._dispatch("hello there")
         self.assertEqual(
             ["Nothing was captured. Start a gatherer with .start <name> or use .help."],
+            rows,
+        )
+
+    def test_short_prefixed_input_without_active_gather_always_gets_feedback(self):
+        rows = self._dispatch(".t")
+        self.assertTrue(rows)
+        self.assertIn("tasks:", rows[0])
+
+    def test_unknown_prefixed_input_without_active_gather_uses_guided_feedback(self):
+        rows = self._dispatch(".sdsd")
+        self.assertEqual(
+            ["No active gather. Use .create <name> <type> [schedule] or .start <name>."],
+            rows,
+        )
+
+    def test_prompt_command_without_active_gather_uses_guided_feedback(self):
+        rows = self._dispatch(".prompt sharpen this")
+        self.assertEqual(
+            ["No active gather. Use .create <name> <type> [schedule] or .start <name>."],
             rows,
         )
 
@@ -103,6 +128,26 @@ class DataEntryGatewayTests(TestCase):
         self.assertIsNone(fragments[0].deleted_at)
         self.assertIsNotNone(fragments[1].deleted_at)
 
+    def test_undo_without_active_gather_removes_latest_saved_capture(self):
+        self._dispatch(".create journal text")
+        self._dispatch(".start journal")
+        self._dispatch("first line")
+        self._dispatch(".done")
+
+        rows = self._dispatch(".undo")
+
+        self.assertEqual(
+            ["Removed the latest saved capture from 'journal'."],
+            rows,
+        )
+        self.assertFalse(DataEntryEntry.objects.filter(user=self.user).exists())
+        self.assertFalse(
+            DataEntryRun.objects.filter(
+                user=self.user,
+                definition__normalized_name="journal",
+            ).exists()
+        )
+
     def test_typo_suggestion_prefers_primary_command_and_alias(self):
         self._dispatch(".create journal text")
         self._dispatch(".start journal")
@@ -121,6 +166,16 @@ class DataEntryGatewayTests(TestCase):
         self.assertIn("To leave this capture, clear queued future prompts, and pause this gatherer, use .stopall.", rendered)
         self.assertIn("Enter one numeric value", rendered)
         self.assertIn(".done", rendered)
+        self.assertIn(".undo removes the previous fragment while you are capturing.", rendered)
+
+    def test_help_without_active_gather_mentions_undo_saved_capture(self):
+        rows = self._dispatch(".help")
+        rendered = "\n".join(rows)
+        self.assertIn(".undo", rendered)
+        self.assertIn(
+            ".undo — remove the previous fragment from the active gather, or the latest saved capture",
+            rendered,
+        )
 
     def test_ai_cannot_be_enabled_for_numeric_gather(self):
         self._dispatch(".create weight float")

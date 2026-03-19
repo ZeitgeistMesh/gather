@@ -1,29 +1,453 @@
 from __future__ import annotations
 
 import json
+import time
+import uuid
+from collections import defaultdict
+from datetime import datetime, timedelta
 
 from asgiref.sync import async_to_sync
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
+from django.core import signing
 from django.shortcuts import get_object_or_404, redirect, render
+from django.templatetags.static import static
+from django.urls import reverse
 from django.utils import timezone
 from django.views import View
 
 from core.gateway import data_entry as data_entry_gateway
-from core.models import DataEntryDefinition, DataEntryRun
+from core.models import DataEntryDefinition, DataEntryEntry, DataEntryRun
+
+
+GATHER_GRAPH_WS_TOKEN_SALT = "gather-graphs-ws-v1"
+GRAPH_TYPE_DEFINITIONS = (
+    {
+        "key": "line",
+        "label": "Line",
+        "icon": "fa-chart-line",
+        "chart_js_type": "line",
+        "transform": "raw",
+        "fill": False,
+        "description": "Raw values over time",
+    },
+    {
+        "key": "area",
+        "label": "Area",
+        "icon": "fa-wave-square",
+        "chart_js_type": "line",
+        "transform": "raw",
+        "fill": True,
+        "description": "Raw values with area fill",
+    },
+    {
+        "key": "cumulative",
+        "label": "Cumulative",
+        "icon": "fa-arrow-trend-up",
+        "chart_js_type": "line",
+        "transform": "cumulative",
+        "fill": False,
+        "description": "Running total over time",
+    },
+    {
+        "key": "daily_bars",
+        "label": "Daily bars",
+        "icon": "fa-chart-column",
+        "chart_js_type": "bar",
+        "transform": "daily",
+        "fill": False,
+        "description": "Totals bucketed by day",
+    },
+    {
+        "key": "hourly_bars",
+        "label": "Hourly bars",
+        "icon": "fa-clock",
+        "chart_js_type": "bar",
+        "transform": "hourly",
+        "fill": False,
+        "description": "Totals bucketed by hour of day",
+    },
+    {
+        "key": "weekly_bars",
+        "label": "Weekly bars",
+        "icon": "fa-calendar-week",
+        "chart_js_type": "bar",
+        "transform": "weekly",
+        "fill": False,
+        "description": "Totals bucketed by week",
+    },
+    {
+        "key": "daily_average",
+        "label": "Daily average",
+        "icon": "fa-chart-simple",
+        "chart_js_type": "line",
+        "transform": "daily_average",
+        "fill": False,
+        "description": "Average value for each day",
+    },
+    {
+        "key": "daily_max",
+        "label": "Daily max",
+        "icon": "fa-arrow-up-right-dots",
+        "chart_js_type": "line",
+        "transform": "daily_max",
+        "fill": False,
+        "description": "Highest value recorded each day",
+    },
+    {
+        "key": "weekday_bars",
+        "label": "Weekday bars",
+        "icon": "fa-calendar-day",
+        "chart_js_type": "bar",
+        "transform": "weekday",
+        "fill": False,
+        "description": "Totals bucketed by weekday",
+    },
+    {
+        "key": "rolling_average",
+        "label": "Rolling average",
+        "icon": "fa-wave-square",
+        "chart_js_type": "line",
+        "transform": "rolling_average",
+        "fill": False,
+        "description": "Smooth the last 7 captures",
+    },
+    {
+        "key": "monthly_bars",
+        "label": "Monthly bars",
+        "icon": "fa-calendar-days",
+        "chart_js_type": "bar",
+        "transform": "monthly",
+        "fill": False,
+        "description": "Totals bucketed by month",
+    },
+)
+
+
+def _gather_graph_ws_token(user) -> str:
+    return signing.dumps(
+        {
+            "u": int(user.id),
+            "exp": int(time.time()) + 60 * 60,
+        },
+        salt=GATHER_GRAPH_WS_TOKEN_SALT,
+    )
+
+
+def _numeric_definitions_for_user(user):
+    return list(
+        DataEntryDefinition.objects.filter(
+            user=user,
+            entry_type__in=(
+                DataEntryDefinition.EntryType.INTEGER,
+                DataEntryDefinition.EntryType.FLOAT,
+            ),
+        ).order_by("name")
+    )
+
+
+def _coerce_time_range(range_key: str, from_iso: str = "", to_iso: str = ""):
+    now = timezone.now()
+    normalized = str(range_key or "90d").strip().lower()
+    if normalized == "custom" and from_iso and to_iso:
+        try:
+            start = datetime.fromisoformat(str(from_iso).replace("Z", "+00:00"))
+            end = datetime.fromisoformat(str(to_iso).replace("Z", "+00:00"))
+        except ValueError:
+            return "90d", now - timedelta(days=90), now
+        if timezone.is_naive(start):
+            start = timezone.make_aware(start, timezone.get_current_timezone())
+        if timezone.is_naive(end):
+            end = timezone.make_aware(end, timezone.get_current_timezone())
+        if start >= end:
+            return "90d", now - timedelta(days=90), now
+        return "custom", start, end
+
+    presets = {
+        "24h": now - timedelta(hours=24),
+        "7d": now - timedelta(days=7),
+        "30d": now - timedelta(days=30),
+        "90d": now - timedelta(days=90),
+        "365d": now - timedelta(days=365),
+        "all": None,
+    }
+    if normalized not in presets:
+        normalized = "90d"
+    start = presets[normalized]
+    return normalized, start, now
+
+
+def _numeric_points_for_definition(definition, *, range_key: str, from_iso: str = "", to_iso: str = ""):
+    normalized_range, start, end = _coerce_time_range(range_key, from_iso, to_iso)
+    queryset = DataEntryEntry.objects.filter(
+        user=definition.user,
+        definition=definition,
+    ).order_by("created_at")
+    if start is not None:
+        queryset = queryset.filter(created_at__gte=start)
+    if end is not None:
+        queryset = queryset.filter(created_at__lte=end)
+
+    points = []
+    for row in queryset:
+        payload = dict(row.structured_payload or {})
+        value = payload.get("value")
+        values = payload.get("values") or []
+        if value is not None:
+            try:
+                numeric_value = float(value)
+            except (TypeError, ValueError):
+                continue
+            points.append(
+                {
+                    "ts": row.created_at,
+                    "value": numeric_value,
+                    "entry_id": str(row.id),
+                }
+            )
+            continue
+        for item in values:
+            timestamp = row.created_at
+            raw_ts = (item or {}).get("captured_at") or ""
+            if raw_ts:
+                try:
+                    timestamp = datetime.fromisoformat(str(raw_ts).replace("Z", "+00:00"))
+                    if timezone.is_naive(timestamp):
+                        timestamp = timezone.make_aware(
+                            timestamp,
+                            timezone.get_current_timezone(),
+                        )
+                except ValueError:
+                    timestamp = row.created_at
+            try:
+                numeric_value = float((item or {}).get("value"))
+            except (TypeError, ValueError):
+                continue
+            if start is not None and timestamp < start:
+                continue
+            if end is not None and timestamp > end:
+                continue
+            points.append(
+                {
+                    "ts": timestamp,
+                    "value": numeric_value,
+                    "entry_id": str(row.id),
+                }
+            )
+    return normalized_range, start, end, points
+
+
+def _monthly_totals(points):
+    buckets: dict[str, float] = defaultdict(float)
+    for point in points:
+        stamp = point["ts"]
+        bucket_key = stamp.strftime("%Y-%m")
+        buckets[bucket_key] += float(point["value"])
+    labels = []
+    values = []
+    for key in sorted(buckets):
+        labels.append(datetime.strptime(key, "%Y-%m").strftime("%b %Y"))
+        values.append(round(buckets[key], 4))
+    return labels, values
+
+
+def _daily_totals(points):
+    buckets: dict[str, float] = defaultdict(float)
+    for point in points:
+        stamp = point["ts"]
+        bucket_key = stamp.strftime("%Y-%m-%d")
+        buckets[bucket_key] += float(point["value"])
+    labels = []
+    values = []
+    for key in sorted(buckets):
+        labels.append(datetime.strptime(key, "%Y-%m-%d").strftime("%b %d"))
+        values.append(round(buckets[key], 4))
+    return labels, values
+
+
+def _weekly_totals(points):
+    buckets: dict[str, float] = defaultdict(float)
+    for point in points:
+        stamp = point["ts"]
+        iso_year, iso_week, _ = stamp.isocalendar()
+        bucket_key = f"{iso_year}-W{iso_week:02d}"
+        buckets[bucket_key] += float(point["value"])
+    labels = []
+    values = []
+    for key in sorted(buckets):
+        year_str, week_str = key.split("-W", 1)
+        labels.append(f"W{week_str} {year_str}")
+        values.append(round(buckets[key], 4))
+    return labels, values
+
+
+def _hourly_totals(points):
+    buckets: dict[int, float] = defaultdict(float)
+    for point in points:
+        stamp = point["ts"]
+        buckets[int(stamp.hour)] += float(point["value"])
+    labels = []
+    values = []
+    for hour in range(24):
+        labels.append(f"{hour:02d}:00")
+        values.append(round(buckets.get(hour, 0.0), 4))
+    return labels, values
+
+
+def _weekday_totals(points):
+    buckets: dict[int, float] = defaultdict(float)
+    labels_order = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+    for point in points:
+        buckets[int(point["ts"].weekday())] += float(point["value"])
+    labels = []
+    values = []
+    for index, label in enumerate(labels_order):
+        labels.append(label)
+        values.append(round(buckets.get(index, 0.0), 4))
+    return labels, values
+
+
+def _daily_stat(points, *, mode: str):
+    buckets: dict[str, list[float]] = defaultdict(list)
+    for point in points:
+        stamp = point["ts"]
+        bucket_key = stamp.strftime("%Y-%m-%d")
+        buckets[bucket_key].append(float(point["value"]))
+    labels = []
+    values = []
+    for key in sorted(buckets):
+        sample = buckets[key]
+        labels.append(datetime.strptime(key, "%Y-%m-%d").strftime("%b %d"))
+        if mode == "max":
+            values.append(round(max(sample), 4))
+        else:
+            values.append(round(sum(sample) / len(sample), 4))
+    return labels, values
+
+
+def _cumulative_series(points):
+    running_total = 0.0
+    labels = []
+    values = []
+    for point in points:
+        running_total += float(point["value"])
+        labels.append(point["ts"].isoformat())
+        values.append(round(running_total, 4))
+    return labels, values
+
+
+def _rolling_average_series(points, *, window_size: int = 7):
+    labels = []
+    values = []
+    sample: list[float] = []
+    for point in points:
+        sample.append(float(point["value"]))
+        if len(sample) > window_size:
+            sample = sample[-window_size:]
+        labels.append(point["ts"].isoformat())
+        values.append(round(sum(sample) / len(sample), 4))
+    return labels, values
+
+
+def _series(points):
+    return {
+        "labels": [point["ts"].isoformat() for point in points],
+        "values": [point["value"] for point in points],
+    }
+
+
+def _graph_type_definition(graph_type: str):
+    normalized = str(graph_type or "line").strip().lower()
+    return next(
+        (row for row in GRAPH_TYPE_DEFINITIONS if row["key"] == normalized),
+        GRAPH_TYPE_DEFINITIONS[0],
+    )
+
+
+def _graph_payload_for_type(points, *, graph_type: str):
+    spec = _graph_type_definition(graph_type)
+    transform = spec["transform"]
+    if transform == "monthly":
+        labels, values = _monthly_totals(points)
+    elif transform == "daily":
+        labels, values = _daily_totals(points)
+    elif transform == "hourly":
+        labels, values = _hourly_totals(points)
+    elif transform == "weekly":
+        labels, values = _weekly_totals(points)
+    elif transform == "weekday":
+        labels, values = _weekday_totals(points)
+    elif transform == "daily_average":
+        labels, values = _daily_stat(points, mode="average")
+    elif transform == "daily_max":
+        labels, values = _daily_stat(points, mode="max")
+    elif transform == "cumulative":
+        labels, values = _cumulative_series(points)
+    elif transform == "rolling_average":
+        labels, values = _rolling_average_series(points)
+    else:
+        series = _series(points)
+        labels, values = series["labels"], series["values"]
+    return spec, labels, values
 
 
 class DataEntrySettingsPage(LoginRequiredMixin, View):
     template_name = "pages/data-entry-settings.html"
     partial_template_name = "partials/gatherers/page-shell.html"
 
-    SCHEDULE_PRESETS = (
-        ("daily_time", "Every day at a time"),
-        ("", "Manual only"),
-        ("1m", "Every minute"),
-        ("15m", "Every 15 minutes"),
-        ("1h", "Every hour"),
-        ("custom", "Custom"),
+    SCHEDULE_UNIT_CHOICES = (
+        ("hours", "Hours · 4h"),
+        ("days", "Days · 1d"),
+        ("weeks", "Weeks · 1w"),
+        ("months", "Months · 1mo"),
+        ("years", "Years · 1y"),
+        ("minutes", "Minutes · 30m"),
+        ("seconds", "Seconds · 30s"),
+    )
+
+    CUSTOM_SCHEDULE_SUGGESTIONS = (
+        {
+            "label": "Manual only",
+            "hint": "Start it yourself",
+            "value": "",
+            "unit": "hours",
+            "icon": "fa-hand",
+        },
+        {
+            "label": "Every 30 minutes",
+            "hint": "Quick check-ins",
+            "value": "30",
+            "unit": "minutes",
+            "icon": "fa-stopwatch",
+        },
+        {
+            "label": "Every 4 hours",
+            "hint": "Morning, midday, evening",
+            "value": "4",
+            "unit": "hours",
+            "icon": "fa-mug-hot",
+        },
+        {
+            "label": "Every day",
+            "hint": "Daily rhythm",
+            "value": "1",
+            "unit": "days",
+            "icon": "fa-sun",
+        },
+        {
+            "label": "Every week",
+            "hint": "Weekly review",
+            "value": "1",
+            "unit": "weeks",
+            "icon": "fa-calendar-week",
+        },
+        {
+            "label": "Every month",
+            "hint": "Longer trends",
+            "value": "1",
+            "unit": "months",
+            "icon": "fa-calendar-days",
+        },
     )
 
     ENTRY_TYPE_HELP = (
@@ -66,17 +490,17 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
     )
 
     @classmethod
-    def _split_schedule(cls, schedule_expression: str) -> tuple[str, str, str, str]:
+    def _split_schedule(cls, schedule_expression: str) -> tuple[str, str, str, str, str]:
         value = str(schedule_expression or "").strip()
-        preset_values = {item[0] for item in cls.SCHEDULE_PRESETS if item[0]}
         daily_time = data_entry_gateway.parse_daily_time_expression(value)
         if daily_time is not None:
-            return "daily_time", "", f"{daily_time.hour:02d}", f"{daily_time.minute:02d}"
+            return "daily_time", "", "hours", f"{daily_time.hour:02d}", f"{daily_time.minute:02d}"
         if not value:
-            return "", "", "", ""
-        if value in preset_values and value != "custom":
-            return value, "", "", ""
-        return "custom", value, "", ""
+            return "custom", "", "hours", "", ""
+        interval_value, interval_unit = data_entry_gateway.split_interval_schedule_expression(value)
+        if interval_value and interval_unit:
+            return "custom", interval_value, interval_unit, "", ""
+        return "custom", "", "hours", "", ""
 
     @classmethod
     def _resolve_schedule_expression(cls, request) -> str:
@@ -84,15 +508,16 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
         if direct:
             return direct
 
-        preset = str(request.POST.get("schedule_preset") or "daily_time").strip()
-        if preset == "daily_time":
+        mode = str(request.POST.get("schedule_mode") or "daily_time").strip()
+        if mode == "daily_time":
             return data_entry_gateway.format_daily_time_expression(
                 request.POST.get("schedule_hour"),
                 request.POST.get("schedule_minute"),
             )
-        if preset == "custom":
-            return str(request.POST.get("schedule_custom") or "").strip()
-        return preset
+        return data_entry_gateway.format_interval_expression(
+            request.POST.get("schedule_interval_value"),
+            request.POST.get("schedule_interval_unit"),
+        )
 
     def _context(self, request):
         definitions = list(
@@ -109,8 +534,9 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
                 status=DataEntryRun.Status.SCHEDULED,
             ).count()
             (
-                row.schedule_preset_value,
-                row.schedule_custom_value,
+                row.schedule_mode,
+                row.schedule_interval_value,
+                row.schedule_interval_unit,
                 row.schedule_hour_value,
                 row.schedule_minute_value,
             ) = self._split_schedule(row.schedule_expression)
@@ -137,8 +563,10 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
             "recent_runs": recent_runs,
             "active_run": active_run,
             "schedule_examples": ("15m", "2h", "1d", "hourly", "daily"),
-            "schedule_presets": self.SCHEDULE_PRESETS,
+            "schedule_units": self.SCHEDULE_UNIT_CHOICES,
+            "schedule_suggestions": self.CUSTOM_SCHEDULE_SUGGESTIONS,
             "entry_type_choices": DataEntryDefinition.EntryType.choices,
+            "prompt_help_text": data_entry_gateway.PROMPT_HELP_TEXT,
             "entry_type_help": self.ENTRY_TYPE_HELP,
             "now": timezone.now(),
         }
@@ -182,9 +610,11 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
 
     def post(self, request):
         action = str(request.POST.get("action") or "").strip()
-        daily_time_selected = (
-            str(request.POST.get("schedule_preset") or "daily_time").strip() == "daily_time"
-        )
+        schedule_mode = str(request.POST.get("schedule_mode") or "daily_time").strip()
+        daily_time_selected = schedule_mode == "daily_time"
+        interval_value_entered = str(
+            request.POST.get("schedule_interval_value") or ""
+        ).strip()
 
         if action == "definition_create":
             schedule_expression = self._resolve_schedule_expression(request)
@@ -196,6 +626,15 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
                         level=messages.ERROR,
                     )
                 messages.error(request, "Enter a valid daily time.")
+                return redirect("data_entry_settings")
+            if (not daily_time_selected) and interval_value_entered and not schedule_expression:
+                if getattr(request, "htmx", False):
+                    return self._notify_response(
+                        request,
+                        ["Enter a valid custom interval."],
+                        level=messages.ERROR,
+                    )
+                messages.error(request, "Enter a valid custom interval.")
                 return redirect("data_entry_settings")
             result = async_to_sync(data_entry_gateway.create_definition)(
                 request.user,
@@ -240,18 +679,27 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
                     )
                 messages.error(request, "Enter a valid daily time.")
                 return redirect("data_entry_settings")
+            if (not daily_time_selected) and interval_value_entered and not schedule_expression:
+                if getattr(request, "htmx", False):
+                    return self._notify_response(
+                        request,
+                        ["Enter a valid custom interval."],
+                        level=messages.ERROR,
+                    )
+                messages.error(request, "Enter a valid custom interval.")
+                return redirect("data_entry_settings")
             if schedule_expression and (
                 data_entry_gateway.parse_schedule_expression(schedule_expression) is None
             ):
                 if getattr(request, "htmx", False):
                     return self._notify_response(
                         request,
-                        ["Unknown schedule. Try 15m, 2h, 1d, hourly, or daily."],
+                        ["Unknown schedule. Try a daily time or a custom interval like every 4 hours."],
                         level=messages.ERROR,
                     )
                 messages.error(
                     request,
-                    "Unknown schedule. Try 15m, 2h, 1d, hourly, or daily.",
+                    "Unknown schedule. Try a daily time or a custom interval like every 4 hours.",
                 )
                 return redirect("data_entry_settings")
             definition.schedule_expression = schedule_expression
@@ -345,3 +793,193 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
             )
         messages.error(request, "Unknown action.")
         return redirect("data_entry_settings")
+
+
+class GatherGraphsPage(LoginRequiredMixin, View):
+    template_name = "pages/gather-graphs.html"
+
+    def get(self, request):
+        return render(
+            request,
+            self.template_name,
+            {
+                "launcher_widget_url": reverse("gather_graphs_launcher_widget"),
+                "viewer_widget_url": reverse("gather_graphs_viewer_widget"),
+            },
+        )
+
+
+class GatherGraphsLauncherWidget(LoginRequiredMixin, View):
+    def get(self, request):
+        definitions = _numeric_definitions_for_user(request.user)
+        default_definition = definitions[0] if definitions else None
+        default_chart_url = ""
+        default_definition_id = ""
+        if default_definition is not None:
+            default_definition_id = str(default_definition.id)
+            default_chart_url = (
+                f"{reverse('gather_graphs_chart_widget')}"
+                f"?definition={default_definition.id}&chart=line&range=90d"
+            )
+        return render(
+            request,
+            "mixins/wm/widget.html",
+            {
+                "title": "Graphs",
+                "unique": f"gather-graphs-launcher-{request.user.id}-{uuid.uuid4().hex[:8]}",
+                "window_content": "partials/gather-graphs-launcher-widget.html",
+                "widget_icon": "fa-solid fa-chart-line",
+                "widget_options": 'gs-w="5" gs-h="7" gs-x="0" gs-y="0"',
+                "definitions": definitions,
+                "default_definition_id": default_definition_id,
+                "default_chart_url": default_chart_url,
+                "viewer_widget_url": reverse("gather_graphs_viewer_widget"),
+                "graphs_page_url": reverse("gather_graphs"),
+                "graph_types": GRAPH_TYPE_DEFINITIONS,
+                "range_options": (
+                    ("24h", "24 hours"),
+                    ("7d", "7 days"),
+                    ("30d", "30 days"),
+                    ("90d", "90 days"),
+                    ("365d", "365 days"),
+                    ("all", "All time"),
+                ),
+            },
+        )
+
+
+class GatherGraphsViewerWidget(LoginRequiredMixin, View):
+    def get(self, request):
+        range_key, start, end = _coerce_time_range(
+            str(request.GET.get("range") or "90d"),
+            str(request.GET.get("from") or ""),
+            str(request.GET.get("to") or ""),
+        )
+        entries = list(
+            DataEntryEntry.objects.filter(user=request.user)
+            .select_related("definition")
+            .order_by("-created_at")[:50]
+        )
+        if start is not None:
+            entries = [row for row in entries if row.created_at >= start]
+        if end is not None:
+            entries = [row for row in entries if row.created_at <= end]
+        viewer_rows = []
+        for row in entries:
+            payload = dict(row.structured_payload or {})
+            display_value = payload.get("value")
+            if display_value is None:
+                values = payload.get("values") or []
+                if values:
+                    display_value = values[-1].get("value")
+            if display_value is None:
+                display_value = row.transformed_text or row.original_text
+            viewer_rows.append(
+                {
+                    "definition_name": row.definition.name,
+                    "display_value": display_value,
+                    "created_at": row.created_at,
+                }
+            )
+        return render(
+            request,
+            "mixins/wm/widget.html",
+            {
+                "title": "Live data",
+                "unique": f"gather-data-viewer-{request.user.id}-{uuid.uuid4().hex[:8]}",
+                "window_content": "partials/gather-graphs-viewer-widget.html",
+                "widget_icon": "fa-solid fa-table",
+                "widget_options": 'gs-w="8" gs-h="5" gs-x="4" gs-y="0"',
+                "entries": viewer_rows,
+                "range_key": range_key,
+                "range_label": {
+                    "24h": "Last 24 hours",
+                    "7d": "Last 7 days",
+                    "30d": "Last 30 days",
+                    "90d": "Last 90 days",
+                    "365d": "Last 365 days",
+                    "all": "All time",
+                    "custom": "Custom range",
+                }.get(range_key, "Last 90 days"),
+                "gather_graph_ws_token": _gather_graph_ws_token(request.user),
+            },
+        )
+
+
+class GatherGraphsChartWidget(LoginRequiredMixin, View):
+    def get(self, request):
+        definitions = _numeric_definitions_for_user(request.user)
+        selected_definition = None
+        raw_definition = str(request.GET.get("definition") or "").strip()
+        if raw_definition:
+            selected_definition = next(
+                (row for row in definitions if str(row.id) == raw_definition),
+                None,
+            )
+        if selected_definition is None and definitions:
+            selected_definition = definitions[0]
+
+        graph_type = str(request.GET.get("chart") or "line").strip().lower()
+        graph_spec = _graph_type_definition(graph_type)
+        range_key = str(request.GET.get("range") or "90d").strip().lower()
+        from_iso = str(request.GET.get("from") or "").strip()
+        to_iso = str(request.GET.get("to") or "").strip()
+
+        chart_payload = {
+            "labels": [],
+            "values": [],
+            "title": "Choose a numeric gatherer",
+            "graph_type": graph_spec["key"],
+            "chart_kind": graph_spec["chart_js_type"],
+            "fill": bool(graph_spec["fill"]),
+            "definition_id": str(getattr(selected_definition, "id", "") or ""),
+            "range_key": range_key,
+            "from_iso": from_iso,
+            "to_iso": to_iso,
+        }
+        if selected_definition is not None:
+            normalized_range, start, end, points = _numeric_points_for_definition(
+                selected_definition,
+                range_key=range_key,
+                from_iso=from_iso,
+                to_iso=to_iso,
+            )
+            graph_spec, labels, values = _graph_payload_for_type(
+                points,
+                graph_type=graph_type,
+            )
+            chart_payload.update(
+                {
+                    "labels": labels,
+                    "values": values,
+                    "title": selected_definition.name,
+                    "graph_type": graph_spec["key"],
+                    "chart_kind": graph_spec["chart_js_type"],
+                    "fill": bool(graph_spec["fill"]),
+                    "definition_id": str(selected_definition.id),
+                    "range_key": normalized_range,
+                    "from_iso": start.isoformat() if start is not None else "",
+                    "to_iso": end.isoformat() if end is not None else "",
+                    "point_count": len(points),
+                }
+            )
+
+        suffix = selected_definition.normalized_name if selected_definition is not None else "empty"
+        return render(
+            request,
+            "mixins/wm/widget.html",
+            {
+                "title": chart_payload["title"],
+                "unique": f"gather-graph-{suffix}-{graph_spec['key']}-{uuid.uuid4().hex[:8]}",
+                "window_content": "partials/gather-graphs-chart-widget.html",
+                "widget_icon": f"fa-solid {graph_spec['icon']}",
+                "widget_options": 'gs-w="6" gs-h="6" gs-x="0" gs-y="5"',
+                "chart_payload": json.dumps(chart_payload),
+                "definitions": definitions,
+                "selected_definition_id": chart_payload["definition_id"],
+                "graph_types": GRAPH_TYPE_DEFINITIONS,
+                "graph_type": graph_spec["key"],
+                "widget_script_srcs": [static("js/chart.js")],
+                "widget_control_class": "gia-widget-control-no-scroll",
+            },
+        )

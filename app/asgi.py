@@ -29,6 +29,11 @@ async def application(scope, receive, send):
 
             await live_state_ws_application(scope, receive, send)
             return
+        if path == "/ws/gather/graphs/":
+            from core.realtime.gather_graphs_ws import gather_graphs_ws_application
+
+            await gather_graphs_ws_application(scope, receive, send)
+            return
         await send({"type": "websocket.close", "code": 4404})
         return
     await django_asgi_app(scope, receive, send)

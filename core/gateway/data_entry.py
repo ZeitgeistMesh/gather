@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import difflib
+import calendar
 import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from decimal import Decimal, InvalidOperation, ROUND_FLOOR
 
 from asgiref.sync import sync_to_async
 from django.conf import settings
@@ -54,6 +56,21 @@ NON_AI_ENTRY_TYPES = {
     DataEntryDefinition.EntryType.FLOAT,
 }
 
+PROMPT_HELP_TEXT = (
+    "Leave this blank unless you want to gently steer AI. You can always use .ai when you want a hand, "
+    "and adding a prompt here still helps on the days you use it, even if Finish with AI stays off."
+)
+
+NO_ACTIVE_GATHER_COMMAND_FEEDBACK = (
+    "No active gather. Use .create <name> <type> [schedule] or .start <name>."
+)
+NO_ACTIVE_GATHER_CAPTURE_FEEDBACK = (
+    "Nothing was captured. Start a gatherer with .start <name> or use .help."
+)
+NO_EFFECT_COMMAND_FEEDBACK = (
+    "Nothing changed. Use .help to see what you can do here."
+)
+
 
 @dataclass(slots=True)
 class DataEntryActionResult:
@@ -61,10 +78,59 @@ class DataEntryActionResult:
     responses: list[str]
 
 
+@dataclass(frozen=True, slots=True)
+class ScheduleInterval:
+    amount: Decimal
+    unit: str
+
+
 SCHEDULE_KEYWORDS = {
-    "hourly": timedelta(hours=1),
-    "daily": timedelta(days=1),
-    "weekly": timedelta(days=7),
+    "hourly": ("1", "hours"),
+    "daily": ("1", "days"),
+    "weekly": ("1", "weeks"),
+}
+
+SCHEDULE_UNIT_ALIASES = {
+    "s": "seconds",
+    "sec": "seconds",
+    "secs": "seconds",
+    "second": "seconds",
+    "seconds": "seconds",
+    "m": "minutes",
+    "min": "minutes",
+    "mins": "minutes",
+    "minute": "minutes",
+    "minutes": "minutes",
+    "h": "hours",
+    "hr": "hours",
+    "hrs": "hours",
+    "hour": "hours",
+    "hours": "hours",
+    "d": "days",
+    "day": "days",
+    "days": "days",
+    "w": "weeks",
+    "wk": "weeks",
+    "wks": "weeks",
+    "week": "weeks",
+    "weeks": "weeks",
+    "mo": "months",
+    "mos": "months",
+    "month": "months",
+    "months": "months",
+    "y": "years",
+    "yr": "years",
+    "yrs": "years",
+    "year": "years",
+    "years": "years",
+}
+
+SECONDS_PER_UNIT = {
+    "seconds": Decimal("1"),
+    "minutes": Decimal("60"),
+    "hours": Decimal("3600"),
+    "days": Decimal("86400"),
+    "weeks": Decimal("604800"),
 }
 
 
@@ -86,6 +152,12 @@ def _format_type_label(entry_type: str) -> str:
 
 def entry_type_supports_ai(entry_type: str) -> bool:
     return entry_type not in NON_AI_ENTRY_TYPES
+
+
+def inactive_feedback(*, attempted_command: bool) -> str:
+    if attempted_command:
+        return NO_ACTIVE_GATHER_COMMAND_FEEDBACK
+    return NO_ACTIVE_GATHER_CAPTURE_FEEDBACK
 
 
 def _xmpp_user_domain() -> str:
@@ -152,32 +224,140 @@ def format_daily_time_expression(hour: str, minute: str) -> str:
     return f"daily@{hour_value:02d}:{minute_value:02d}:00"
 
 
-def parse_schedule_expression(value: str) -> timedelta | None:
+def _clean_decimal_text(value) -> str:
+    text = format(Decimal(str(value)), "f")
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return text or "0"
+
+
+def _normalize_schedule_unit(value: str) -> str:
+    return SCHEDULE_UNIT_ALIASES.get(str(value or "").strip().lower(), "")
+
+
+def _parse_schedule_amount(value: str) -> Decimal | None:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    try:
+        amount = Decimal(text)
+    except (InvalidOperation, ValueError):
+        return None
+    if amount <= 0:
+        return None
+    return amount
+
+
+def _format_every_phrase(amount: Decimal, unit: str) -> str:
+    normalized_unit = _normalize_schedule_unit(unit)
+    if not normalized_unit:
+        return ""
+    quantity = _clean_decimal_text(amount)
+    if amount == Decimal("1"):
+        return f"every 1 {normalized_unit[:-1]}"
+    return f"every {quantity} {normalized_unit}"
+
+
+def format_interval_expression(value: str, unit: str) -> str:
+    amount = _parse_schedule_amount(value)
+    normalized_unit = _normalize_schedule_unit(unit)
+    if amount is None or not normalized_unit:
+        return ""
+    if normalized_unit in {"seconds", "minutes", "hours", "days", "weeks"}:
+        total_seconds = amount * SECONDS_PER_UNIT[normalized_unit]
+        for candidate_unit in ("weeks", "days", "hours", "minutes", "seconds"):
+            factor = SECONDS_PER_UNIT[candidate_unit]
+            candidate_amount = total_seconds / factor
+            if candidate_amount == candidate_amount.to_integral_value():
+                return _format_every_phrase(candidate_amount, candidate_unit)
+        return _format_every_phrase(amount, normalized_unit)
+    if normalized_unit == "years":
+        months = amount * Decimal("12")
+        if months == months.to_integral_value():
+            if months % Decimal("12") == 0:
+                return _format_every_phrase(months / Decimal("12"), "years")
+            return _format_every_phrase(months, "months")
+    return _format_every_phrase(amount, normalized_unit)
+
+
+def parse_schedule_expression(value: str) -> ScheduleInterval | None:
     text = str(value or "").strip().lower()
     if not text:
         return None
     if parse_daily_time_expression(text) is not None:
-        return timedelta(days=1)
+        return ScheduleInterval(amount=Decimal("1"), unit="days")
     if text in SCHEDULE_KEYWORDS:
-        return SCHEDULE_KEYWORDS[text]
+        amount, unit = SCHEDULE_KEYWORDS[text]
+        return ScheduleInterval(amount=Decimal(amount), unit=unit)
     if text.startswith("every "):
         text = text[6:].strip()
-    match = re.match(r"^(\d+)\s*([smhdw])$", text)
+    match = re.match(r"^(\d+(?:\.\d+)?)\s*([a-z]+)$", text)
     if not match:
         return None
-    amount = max(1, int(match.group(1)))
-    unit = match.group(2)
-    if unit == "s":
-        return timedelta(seconds=amount)
-    if unit == "m":
-        return timedelta(minutes=amount)
-    if unit == "h":
-        return timedelta(hours=amount)
-    if unit == "d":
-        return timedelta(days=amount)
-    if unit == "w":
-        return timedelta(days=amount * 7)
-    return None
+    amount = _parse_schedule_amount(match.group(1))
+    unit = _normalize_schedule_unit(match.group(2))
+    if amount is None or not unit:
+        return None
+    return ScheduleInterval(amount=amount, unit=unit)
+
+
+def _days_in_month(year: int, month: int) -> int:
+    return calendar.monthrange(year, month)[1]
+
+
+def _add_months(anchor, months: int):
+    if months == 0:
+        return anchor
+    month_index = (anchor.month - 1) + months
+    year = anchor.year + month_index // 12
+    month = month_index % 12 + 1
+    day = min(anchor.day, _days_in_month(year, month))
+    return anchor.replace(year=year, month=month, day=day)
+
+
+def _add_years(anchor, years: int):
+    if years == 0:
+        return anchor
+    year = anchor.year + years
+    day = min(anchor.day, _days_in_month(year, anchor.month))
+    return anchor.replace(year=year, day=day)
+
+
+def add_schedule_interval(anchor, interval: ScheduleInterval):
+    amount = interval.amount
+    unit = interval.unit
+    if unit in SECONDS_PER_UNIT:
+        seconds = float(amount * SECONDS_PER_UNIT[unit])
+        return anchor + timedelta(seconds=seconds)
+    if unit == "months":
+        whole = int(amount.to_integral_value(rounding=ROUND_FLOOR))
+        result = _add_months(anchor, whole)
+        remainder = amount - Decimal(whole)
+        if remainder > 0:
+            next_month = _add_months(result, 1)
+            result = result + (next_month - result) * float(remainder)
+        return result
+    if unit == "years":
+        whole = int(amount.to_integral_value(rounding=ROUND_FLOOR))
+        result = _add_years(anchor, whole)
+        remainder = amount - Decimal(whole)
+        if remainder > 0:
+            months = remainder * Decimal("12")
+            whole_months = int(months.to_integral_value(rounding=ROUND_FLOOR))
+            result = _add_months(result, whole_months)
+            month_remainder = months - Decimal(whole_months)
+            if month_remainder > 0:
+                next_month = _add_months(result, 1)
+                result = result + (next_month - result) * float(month_remainder)
+        return result
+    return anchor
+
+
+def split_interval_schedule_expression(value: str) -> tuple[str, str]:
+    interval = parse_schedule_expression(value)
+    if interval is None:
+        return "", ""
+    return _clean_decimal_text(interval.amount), interval.unit
 
 
 def describe_schedule_expression(value: str) -> str:
@@ -188,18 +368,27 @@ def describe_schedule_expression(value: str) -> str:
     interval = parse_schedule_expression(text)
     if interval is None:
         return "Manual only"
-    if text:
-        return text
-    seconds = int(interval.total_seconds())
-    if seconds % 86400 == 0:
-        days = seconds // 86400
-        return "daily" if days == 1 else f"{days}d"
-    if seconds % 3600 == 0:
-        hours = seconds // 3600
-        return "hourly" if hours == 1 else f"{hours}h"
-    if seconds % 60 == 0:
-        return f"{seconds // 60}m"
-    return f"{seconds}s"
+    normalized = format_interval_expression(
+        _clean_decimal_text(interval.amount),
+        interval.unit,
+    )
+    normalized_interval = parse_schedule_expression(normalized)
+    if normalized_interval is None:
+        normalized_interval = interval
+    amount = normalized_interval.amount
+    unit = normalized_interval.unit
+    if amount == Decimal("1"):
+        singular = {
+            "seconds": "second",
+            "minutes": "minute",
+            "hours": "hour",
+            "days": "day",
+            "weeks": "week",
+            "months": "month",
+            "years": "year",
+        }[unit]
+        return f"Every {singular}"
+    return f"Every {_clean_decimal_text(amount)} {unit}"
 
 
 def _open_run_queryset(user):
@@ -261,7 +450,7 @@ def next_due_at_for_definition(definition: DataEntryDefinition):
     interval = parse_schedule_expression(definition.schedule_expression)
     if interval is None:
         return None
-    return anchor + interval
+    return add_schedule_interval(anchor, interval)
 
 
 def _definition_by_name(user, name: str):
@@ -380,8 +569,11 @@ async def create_definition(
     if schedule_value and parse_schedule_expression(schedule_value) is None:
         return DataEntryActionResult(
             handled=True,
-            responses=["Unknown schedule. Try 15m, 2h, 1d, hourly, or daily."],
+            responses=["Unknown schedule. Try a daily time or a custom interval like every 4 hours."],
         )
+    interval_value, interval_unit = split_interval_schedule_expression(schedule_value)
+    if interval_value and interval_unit:
+        schedule_value = format_interval_expression(interval_value, interval_unit)
 
     def _create():
         existing = DataEntryDefinition.objects.filter(
@@ -573,23 +765,42 @@ async def undo_last_fragment(user):
     def _undo():
         run = _current_active_run(user)
         if run is None:
-            return None, None
+            latest_entry = (
+                DataEntryEntry.objects.filter(user=user)
+                .select_related("definition", "run")
+                .order_by("-created_at", "-updated_at")
+                .first()
+            )
+            if latest_entry is None:
+                return None, None, None
+            definition_name = str(latest_entry.definition.name or "")
+            run_id = latest_entry.run_id
+            DataEntryRun.objects.filter(user=user, id=run_id).delete()
+            return None, latest_entry, definition_name
         fragment = (
             run.fragments.filter(deleted_at__isnull=True)
             .order_by("-ordinal", "-created_at")
             .first()
         )
         if fragment is None:
-            return run, None
+            return run, None, None
         fragment.deleted_at = timezone.now()
         fragment.deleted_reason = "undo"
         fragment.save(update_fields=["deleted_at", "deleted_reason", "updated_at"])
-        return run, fragment
+        return run, fragment, None
 
-    run, fragment = await sync_to_async(_undo)()
-    if run is None:
-        return DataEntryActionResult(handled=True, responses=["No active gather."])
-    if fragment is None:
+    run, fragment_or_entry, deleted_definition_name = await sync_to_async(_undo)()
+    if run is None and fragment_or_entry is None:
+        return DataEntryActionResult(
+            handled=True,
+            responses=["Nothing to undo yet."],
+        )
+    if run is None and fragment_or_entry is not None:
+        return DataEntryActionResult(
+            handled=True,
+            responses=[f"Removed the latest saved capture from '{deleted_definition_name}'."],
+        )
+    if fragment_or_entry is None:
         return DataEntryActionResult(
             handled=True,
             responses=["Nothing to undo in the active gather."],
@@ -673,7 +884,10 @@ async def cancel_run(user, *, promote_next: bool = True):
 
     run = await sync_to_async(_cancel)()
     if run is None:
-        return DataEntryActionResult(handled=True, responses=["No active gather."])
+        return DataEntryActionResult(
+            handled=True,
+            responses=[inactive_feedback(attempted_command=True)],
+        )
     responses = [f"Cancelled '{run.definition.name}'."]
     if promote_next:
         next_result = await activate_next_scheduled_run(
@@ -836,7 +1050,10 @@ async def _summarise_bullets_for_user(user, text: str, prompt_text: str = "") ->
 async def preview_ai(user):
     run = await get_active_run(user)
     if run is None:
-        return DataEntryActionResult(handled=True, responses=["No active gather."])
+        return DataEntryActionResult(
+            handled=True,
+            responses=[inactive_feedback(attempted_command=True)],
+        )
     if not entry_type_supports_ai(run.definition.entry_type):
         return DataEntryActionResult(
             handled=True,
@@ -881,7 +1098,10 @@ async def set_ai_enabled(user, enabled: bool):
 
     run = await sync_to_async(_set_flag)()
     if run is None:
-        return DataEntryActionResult(handled=True, responses=["No active gather."])
+        return DataEntryActionResult(
+            handled=True,
+            responses=[inactive_feedback(attempted_command=True)],
+        )
     if not entry_type_supports_ai(run.definition.entry_type):
         return DataEntryActionResult(
             handled=True,
@@ -908,7 +1128,10 @@ async def set_prompt_text(user, prompt_text: str):
 
     run = await sync_to_async(_set_prompt)()
     if run is None:
-        return DataEntryActionResult(handled=True, responses=["No active gather."])
+        return DataEntryActionResult(
+            handled=True,
+            responses=[inactive_feedback(attempted_command=True)],
+        )
     return DataEntryActionResult(
         handled=True,
         responses=["Updated the active prompt."],
@@ -918,7 +1141,10 @@ async def set_prompt_text(user, prompt_text: str):
 async def improve_prompt_with_ai(user):
     run = await get_active_run(user)
     if run is None:
-        return DataEntryActionResult(handled=True, responses=["No active gather."])
+        return DataEntryActionResult(
+            handled=True,
+            responses=[inactive_feedback(attempted_command=True)],
+        )
     source_prompt = str(run.prompt_text or "").strip()
     if not source_prompt:
         return DataEntryActionResult(
@@ -952,8 +1178,11 @@ async def show_help(user):
                         "When no gather is active:",
                         ".create <name> <type> [schedule]",
                         ".start <name>",
+                        ".undo",
                         ".delete <name>",
                         ".stopall <name>",
+                        "",
+                        ".undo removes the latest saved capture.",
                         "",
                         "Commands can be shortened when unambiguous.",
                     ]
@@ -980,6 +1209,10 @@ async def show_help(user):
             ".ai",
             ".prompt",
             "",
+            ".undo removes the previous fragment while you are capturing.",
+            "",
+            PROMPT_HELP_TEXT,
+            "",
             "Commands can be shortened when unambiguous.",
             "If you make a mistake, use .undo to remove the previous fragment.",
         ]
@@ -1002,7 +1235,10 @@ async def show_help(user):
 async def finalize_run(user):
     run = await get_active_run(user)
     if run is None:
-        return DataEntryActionResult(handled=True, responses=["No active gather."])
+        return DataEntryActionResult(
+            handled=True,
+            responses=[inactive_feedback(attempted_command=True)],
+        )
     original_text = await sync_to_async(_render_fragment_text)(run)
     if not original_text:
         return DataEntryActionResult(

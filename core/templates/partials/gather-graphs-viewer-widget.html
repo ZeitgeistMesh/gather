@@ -1,0 +1,111 @@
+<div
+  class="gia-gather-viewer"
+  data-gather-live-viewer
+  data-gather-live-token="{{ gather_graph_ws_token }}"
+  data-gather-live-range="{{ range_key }}">
+  <div class="gia-gather-viewer-header">
+    <div>
+      <p class="gia-kicker mb-1">Viewer</p>
+      <h3 class="title is-6 mb-1">Recent numeric captures</h3>
+      <p class="help mb-0">{{ range_label }}</p>
+    </div>
+    <span class="tag is-light" data-gather-live-status>Connecting…</span>
+  </div>
+  <div class="table-container">
+    <table class="table is-fullwidth is-size-7">
+      <thead>
+        <tr>
+          <th>Gatherer</th>
+          <th>Value</th>
+          <th>Captured</th>
+        </tr>
+      </thead>
+        <tbody data-gather-live-rows>
+          {% for row in entries %}
+            <tr>
+              <td>{{ row.definition_name }}</td>
+              <td>{{ row.display_value }}</td>
+              <td>{{ row.created_at }}</td>
+            </tr>
+        {% empty %}
+          <tr>
+            <td colspan="3">No captures in this range yet.</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <script>
+    (function() {
+      const root = document.currentScript && document.currentScript.closest("[data-gather-live-viewer]");
+      if (!root || root.dataset.gatherLiveBound === "1") return;
+      root.dataset.gatherLiveBound = "1";
+      const setStatus = function(text, className) {
+        const currentStatus = root.querySelector("[data-gather-live-status]");
+        if (!currentStatus) return;
+        currentStatus.textContent = text;
+        currentStatus.className = className;
+      };
+      const rows = root.querySelector("[data-gather-live-rows]");
+      const token = root.getAttribute("data-gather-live-token") || "";
+      if (!token || !rows || !window.WebSocket) {
+        setStatus("Offline", "tag is-light");
+        return;
+      }
+      let opened = false;
+      const unavailableTimer = window.setTimeout(function() {
+        if (opened) return;
+        setStatus("Unavailable", "tag is-warning is-light");
+      }, 1800);
+      const scheme = window.location.protocol === "https:" ? "wss://" : "ws://";
+      const socket = new window.WebSocket(
+        scheme + window.location.host + "/ws/gather/graphs/?token=" + encodeURIComponent(token)
+      );
+      root._gatherSocket = socket;
+      socket.addEventListener("open", function() {
+        opened = true;
+        window.clearTimeout(unavailableTimer);
+        setStatus("Live", "tag is-success is-light");
+      });
+      socket.addEventListener("error", function() {
+        window.clearTimeout(unavailableTimer);
+        setStatus("Unavailable", "tag is-warning is-light");
+      });
+      socket.addEventListener("close", function() {
+        window.clearTimeout(unavailableTimer);
+        if (root._gatherSocket === socket) {
+          delete root._gatherSocket;
+        }
+        setStatus(
+          opened ? "Disconnected" : "Unavailable",
+          opened ? "tag is-light" : "tag is-warning is-light"
+        );
+      });
+      socket.addEventListener("message", function(event) {
+        let payload = {};
+        try {
+          payload = JSON.parse(event.data || "{}");
+        } catch (_error) {
+          return;
+        }
+        const entries = Array.isArray(payload.entries) ? payload.entries : [];
+        if (entries.length) {
+          setStatus("Live", "tag is-success is-light");
+        }
+        entries.forEach(function(entry) {
+          const existingEmpty = rows.querySelector("td[colspan='3']");
+          if (existingEmpty) {
+            existingEmpty.closest("tr").remove();
+          }
+          const tr = document.createElement("tr");
+          tr.innerHTML = "<td></td><td></td><td></td>";
+          tr.children[0].textContent = entry.definition_name || "";
+          tr.children[1].textContent = String(entry.value ?? "");
+          tr.children[2].textContent = entry.created_at_display || entry.created_at || "";
+          rows.prepend(tr);
+          document.dispatchEvent(new CustomEvent("gather-live-entry", { detail: entry }));
+        });
+      });
+    })();
+  </script>
+</div>

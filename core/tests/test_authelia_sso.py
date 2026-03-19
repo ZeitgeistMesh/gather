@@ -38,6 +38,11 @@ class AutheliaSSOTests(TestCase):
         self.assertEqual(200, response.status_code)
         self.assertNotIn("_auth_user_id", self.client.session)
 
+    def test_remote_user_cgi_variable_bootstraps_session(self):
+        response = self.client.get(reverse("home"), REMOTE_USER="m")
+        self.assertEqual(200, response.status_code)
+        self.assertEqual(str(self.user.pk), self.client.session.get("_auth_user_id"))
+
     def test_security_page_reports_authelia_state(self):
         response = self.client.get(
             reverse("security_2fa"),
@@ -47,7 +52,12 @@ class AutheliaSSOTests(TestCase):
             HTTP_REMOTE_EMAIL="m@example.com",
         )
         self.assertEqual(200, response.status_code)
-        self.assertContains(response, "Signed in through Authelia")
-        self.assertContains(response, "Second factor required for GIA")
-        self.assertContains(response, "Second factor satisfied for this session")
+        self.assertContains(response, "This session is protected.")
+        self.assertContains(response, "Second factor required")
+        self.assertContains(response, "Second factor satisfied")
         self.assertContains(response, "m@example.com")
+        self.assertContains(response, "https://auth.zm.is/settings/security")
+        self.assertContains(
+            response,
+            "https://auth.zm.is/settings/two-factor-authentication",
+        )

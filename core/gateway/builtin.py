@@ -90,7 +90,7 @@ async def handle_tasks_command(
     channel_identifier: str = "",
     sender_identifier: str = "",
 ):
-    resolved = _resolve_builtin_command(body)
+    resolved = resolve_command(body)
     command = (
         _rebuild_primary_command(resolved)
         if resolved is not None and resolved.spec.name == "tasks"
@@ -385,10 +385,7 @@ async def dispatch_builtin_gateway_command(
             for line in result.responses:
                 emit(line)
             return result.handled
-        if has_prefix:
-            emit("No active gather. Use .create <name> <type> [schedule] or .start <name>.")
-            return True
-        emit("Nothing was captured. Start a gatherer with .start <name> or use .help.")
+        emit(data_entry.inactive_feedback(attempted_command=has_prefix))
         return True
 
     canonical_text = _rebuild_primary_command(resolved)

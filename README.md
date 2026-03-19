@@ -4,6 +4,12 @@ GIA is a multi-transport communication workspace that unifies Signal, WhatsApp, 
 
 > Start with `INSTALL.md` first. This README focuses on capabilities and operation modes.
 
+Deployment note:
+
+- GIA is normally served behind an external host nginx.
+- Keep one consolidated `/ws/` proxy block to the ASGI socket for websocket features.
+- The websocket endpoints already use signed GIA tokens, so the `/ws/` block should not add a second host-level `auth_request` layer.
+
 ## What GIA Does
 
 - Unifies chats from multiple protocols in one interface.
@@ -148,6 +154,11 @@ Services in compose stack:
 - `redis`
 - `signal-cli-rest-api`
 - one-shot startup services (`migration`, `collectstatic`)
+
+Deployment note:
+
+- GIA is normally served behind an external host nginx. Keep one consolidated
+  `/ws/` proxy block to the ASGI socket for all websocket features.
 
 ## Interface Setup (Inside the App)
 

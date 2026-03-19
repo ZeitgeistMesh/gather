@@ -134,7 +134,7 @@ SETTINGS_NAVIGATION_TREE = (
     },
     {
         "key": "data",
-        "label": "Gatherers",
+        "label": "Gather",
         "href_name": "data_entry_settings",
         "children": (
             {
@@ -142,6 +142,12 @@ SETTINGS_NAVIGATION_TREE = (
                 "label": "Gatherers",
                 "href_name": "data_entry_settings",
                 "route_names": ("data_entry_settings",),
+            },
+            {
+                "key": "gather_graphs",
+                "label": "Graphs",
+                "href_name": "gather_graphs",
+                "route_names": ("gather_graphs",),
             },
         ),
     },

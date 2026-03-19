@@ -1,0 +1,8 @@
+{% extends "index.html" %}
+
+{% block browser_title %}Gather Graphs{% endblock %}
+
+{% block load_widgets %}
+  {% include "partials/workspace-widget-loader.html" with widget_url=launcher_widget_url %}
+  {% include "partials/workspace-widget-loader.html" with widget_url=viewer_widget_url trigger_delay="100ms" %}
+{% endblock %}

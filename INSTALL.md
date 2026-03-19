@@ -79,6 +79,72 @@ make build
 make run
 ```
 
+## 4.1) External nginx on the host
+
+GIA expects an external nginx on the host in front of the app stack.
+
+Use one block for normal HTTP traffic and one consolidated `/ws/` block for every
+current and future websocket feature. Do not add one nginx location per websocket
+endpoint.
+
+Example host nginx vhost:
+
+```nginx
+upstream gia_uwsgi {
+    server unix:///code/vrun/uwsgi-gia.sock;
+}
+
+upstream gia_asgi {
+    server unix:///code/vrun/asgi-gia.sock;
+}
+
+server {
+    listen 443 ssl http2;
+    server_name gia.zm.is;
+
+    ssl_certificate     /root/.acme.sh/zm.is/fullchain.cer;
+    ssl_certificate_key /root/.acme.sh/zm.is/zm.is.key;
+
+    location /static/ {
+        alias /code/xf/GIA/static/;
+    }
+
+    location /ws/ {
+        proxy_pass http://gia_asgi;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    location / {
+        include /etc/nginx/uwsgi_params;
+        uwsgi_pass gia_uwsgi;
+        uwsgi_param Host $host;
+        uwsgi_param X-Real-IP $remote_addr;
+        uwsgi_param X-Forwarded-For $proxy_add_x_forwarded_for;
+        uwsgi_param X-Forwarded-Proto $scheme;
+    }
+}
+```
+
+This single `/ws/` block covers:
+
+- `/ws/compose/thread/`
+- `/ws/live-state/`
+- `/ws/gather/graphs/`
+- any future websocket endpoints added under `/ws/`
+
+These websocket endpoints already authenticate with short-lived signed GIA
+tokens, so the host `/ws/` block should not add a second `auth_request` layer.
+
+If websocket features show `404` during the handshake, check the host nginx first.
+If HTTP works but websocket paths fail, the usual cause is that nginx is still
+routing `/ws/` into the uWSGI socket instead of the ASGI socket.
+
 ## 5) Bootstrap database and admin
 
 ```bash

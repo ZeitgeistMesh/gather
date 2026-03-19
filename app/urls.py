@@ -216,9 +216,37 @@ urlpatterns = [
         name="translation_settings",
     ),
     path(
-        "settings/data-entry/",
+        "settings/gather/",
         data_entry.DataEntrySettingsPage.as_view(),
         name="data_entry_settings",
+    ),
+    path(
+        "settings/data-entry/",
+        RedirectView.as_view(pattern_name="data_entry_settings", permanent=False),
+    ),
+    path(
+        "settings/gather/graphs/",
+        data_entry.GatherGraphsPage.as_view(),
+        name="gather_graphs",
+    ),
+    path(
+        "settings/data-entry/graphs/",
+        RedirectView.as_view(pattern_name="gather_graphs", permanent=False),
+    ),
+    path(
+        "settings/gather/graphs/widget/launcher/",
+        data_entry.GatherGraphsLauncherWidget.as_view(),
+        name="gather_graphs_launcher_widget",
+    ),
+    path(
+        "settings/gather/graphs/widget/viewer/",
+        data_entry.GatherGraphsViewerWidget.as_view(),
+        name="gather_graphs_viewer_widget",
+    ),
+    path(
+        "settings/gather/graphs/widget/chart/",
+        data_entry.GatherGraphsChartWidget.as_view(),
+        name="gather_graphs_chart_widget",
     ),
     path(
         "settings/business-plans/",

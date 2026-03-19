@@ -153,6 +153,7 @@
       });
 
       document.addEventListener("DOMContentLoaded", function () {
+        var mobileDropdownMedia = window.matchMedia("(max-width: 1023px)");
         document.querySelectorAll(".navbar-burger").forEach(function (el) {
           el.addEventListener("click", function () {
             var target = document.getElementById(el.dataset.target);
@@ -161,6 +162,25 @@
               target.classList.toggle("is-active");
             }
             });
+        });
+
+        document.querySelectorAll(".navbar-item.has-dropdown > .navbar-link").forEach(function (link) {
+          link.addEventListener("click", function (event) {
+            if (!mobileDropdownMedia.matches) {
+              return;
+            }
+            var parent = link.closest(".navbar-item.has-dropdown");
+            if (!parent) {
+              return;
+            }
+            event.preventDefault();
+            document.querySelectorAll(".navbar-item.has-dropdown.is-active").forEach(function (node) {
+              if (node !== parent) {
+                node.classList.remove("is-active");
+              }
+            });
+            parent.classList.toggle("is-active");
+          });
         });
 
         var closeGiaDropdowns = function (exceptNode) {
@@ -353,7 +373,7 @@
                 </a>
               </div>
             </div>
-            <a class="navbar-item{% if request.resolver_match.url_name == 'data_entry_settings' %} is-current-route{% endif %}" href="{% url 'data_entry_settings' %}">
+            <a class="navbar-item{% if request.resolver_match.url_name == 'data_entry_settings' or request.resolver_match.url_name == 'gather_graphs' %} is-current-route{% endif %}" href="{% url 'data_entry_settings' %}">
               Gather
             </a>
           {% endif %}
@@ -464,10 +484,13 @@
                 </a>
                 <hr class="navbar-divider">
                 <div class="navbar-item has-text-weight-semibold is-size-7 has-text-grey">
-                  Gatherers
+                  Gather
                 </div>
                 <a class="navbar-item{% if request.resolver_match.url_name == 'data_entry_settings' %} is-current-route{% endif %}" href="{% url 'data_entry_settings' %}">
                   Gatherers
+                </a>
+                <a class="navbar-item{% if request.resolver_match.url_name == 'gather_graphs' %} is-current-route{% endif %}" href="{% url 'gather_graphs' %}">
+                  Graphs
                 </a>
                 <hr class="navbar-divider">
                 <div class="navbar-item has-text-weight-semibold is-size-7 has-text-grey">

@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, patch
 from django.test import TestCase
 from django.urls import reverse
 
-from core.models import DataEntryDefinition, DataEntryRun, User
+from core.models import DataEntryDefinition, DataEntryEntry, DataEntryRun, User
 
 
 class DataEntrySettingsPageTests(TestCase):
@@ -35,12 +35,17 @@ class DataEntrySettingsPageTests(TestCase):
         self.assertEqual(200, response.status_code)
         self.assertContains(response, "Gatherers")
         self.assertContains(response, reverse("encryption_settings"))
+        self.assertContains(response, reverse("gather_graphs"))
         self.assertContains(response, "Manual Text")
-        self.assertContains(response, "Every 15 minutes")
+        self.assertContains(response, "Hours · 4h")
         self.assertContains(response, "Use")
         self.assertContains(response, ".help")
-        self.assertContains(response, "Stop + Pause Future")
+        self.assertContains(response, "Stop + Pause")
         self.assertContains(response, "AI is not available.")
+        self.assertContains(response, "Daily time")
+        self.assertContains(response, "Custom")
+        self.assertNotContains(response, "Custom repeat")
+        self.assertNotContains(response, "Capture flow")
 
     def test_post_create_definition(self):
         response = self.client.post(
@@ -57,7 +62,7 @@ class DataEntrySettingsPageTests(TestCase):
         self.assertEqual(200, response.status_code)
         definition = DataEntryDefinition.objects.get(user=self.user)
         self.assertEqual("pushups", definition.normalized_name)
-        self.assertEqual("1d", definition.schedule_expression)
+        self.assertEqual("every 1 day", definition.schedule_expression)
 
     def test_htmx_create_definition_returns_notify_and_trigger(self):
         response = self.client.post(
@@ -178,10 +183,103 @@ class DataEntrySettingsPageTests(TestCase):
 
         settings_nav = response.context.get("settings_nav")
         self.assertIsNotNone(settings_nav)
-        self.assertEqual("Gatherers", settings_nav["title"])
+        self.assertEqual("Gather", settings_nav["title"])
         labels = [str(item["label"]) for item in settings_nav["tabs"]]
         self.assertIn("Gatherers", labels)
-        self.assertNotIn("Behavioral Signals", labels)
+        self.assertIn("Graphs", labels)
+
+    def test_new_settings_slug_redirects_from_legacy_path(self):
+        response = self.client.get("/settings/data-entry/")
+        self.assertEqual(302, response.status_code)
+        self.assertEqual(reverse("data_entry_settings"), response["Location"])
+
+    def test_graphs_page_renders(self):
+        DataEntryDefinition.objects.create(
+            user=self.user,
+            name="pushups",
+            normalized_name="pushups",
+            entry_type=DataEntryDefinition.EntryType.INTEGER,
+        )
+        response = self.client.get(reverse("gather_graphs"))
+
+        self.assertEqual(200, response.status_code)
+        self.assertContains(response, "grid-stack-main")
+        self.assertContains(response, reverse("gather_graphs_launcher_widget"))
+        self.assertContains(response, reverse("gather_graphs_viewer_widget"))
+        launcher = self.client.get(reverse("gather_graphs_launcher_widget"))
+        self.assertEqual(200, launcher.status_code)
+        self.assertContains(launcher, "Daily bars")
+        self.assertContains(launcher, "Hourly bars")
+        self.assertContains(launcher, "Weekly bars")
+        self.assertContains(launcher, "Weekday bars")
+        self.assertContains(launcher, "Rolling average")
+
+    def test_graph_chart_widget_renders_numeric_payload(self):
+        definition = DataEntryDefinition.objects.create(
+            user=self.user,
+            name="pushups",
+            normalized_name="pushups",
+            entry_type=DataEntryDefinition.EntryType.INTEGER,
+        )
+        run = DataEntryRun.objects.create(
+            user=self.user,
+            definition=definition,
+            status=DataEntryRun.Status.SUBMITTED,
+            service="xmpp",
+        )
+        DataEntryEntry.objects.create(
+            user=self.user,
+            definition=definition,
+            run=run,
+            original_text="12",
+            transformed_text="12",
+            structured_payload={"value": 12},
+        )
+
+        response = self.client.get(
+            reverse("gather_graphs_chart_widget"),
+            {"definition": str(definition.id), "chart": "line", "range": "all"},
+        )
+
+        self.assertEqual(200, response.status_code)
+        self.assertContains(response, "pushups")
+        self.assertContains(response, "12.0")
+
+    def test_graph_chart_widget_supports_weekly_and_daily_average_views(self):
+        definition = DataEntryDefinition.objects.create(
+            user=self.user,
+            name="weight",
+            normalized_name="weight",
+            entry_type=DataEntryDefinition.EntryType.FLOAT,
+        )
+        run = DataEntryRun.objects.create(
+            user=self.user,
+            definition=definition,
+            status=DataEntryRun.Status.SUBMITTED,
+            service="xmpp",
+        )
+        DataEntryEntry.objects.create(
+            user=self.user,
+            definition=definition,
+            run=run,
+            original_text="80.5",
+            transformed_text="80.5",
+            structured_payload={"value": 80.5},
+        )
+
+        weekly = self.client.get(
+            reverse("gather_graphs_chart_widget"),
+            {"definition": str(definition.id), "chart": "weekly_bars", "range": "all"},
+        )
+        self.assertEqual(200, weekly.status_code)
+        self.assertContains(weekly, "weekly_bars")
+
+        daily_average = self.client.get(
+            reverse("gather_graphs_chart_widget"),
+            {"definition": str(definition.id), "chart": "daily_average", "range": "all"},
+        )
+        self.assertEqual(200, daily_average.status_code)
+        self.assertContains(daily_average, "daily_average")
 
     def test_dismiss_scheduled_clears_definition_backlog(self):
         definition = DataEntryDefinition.objects.create(
@@ -313,3 +411,28 @@ class DataEntrySettingsPageTests(TestCase):
         self.assertEqual(200, response.status_code)
         definition.refresh_from_db()
         self.assertFalse(definition.default_ai_enabled)
+
+    def test_definition_defaults_accept_repeat_preset(self):
+        definition = DataEntryDefinition.objects.create(
+            user=self.user,
+            name="weight",
+            normalized_name="weight",
+            entry_type=DataEntryDefinition.EntryType.FLOAT,
+        )
+
+        response = self.client.post(
+            reverse("data_entry_settings"),
+            {
+                "action": "definition_defaults",
+                "definition_id": str(definition.id),
+                "schedule_mode": "custom",
+                "schedule_interval_value": "0.5",
+                "schedule_interval_unit": "hours",
+                "description": "desc",
+            },
+            follow=True,
+        )
+
+        self.assertEqual(200, response.status_code)
+        definition.refresh_from_db()
+        self.assertEqual("every 30 minutes", definition.schedule_expression)

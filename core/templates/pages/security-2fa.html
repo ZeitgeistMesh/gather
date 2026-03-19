@@ -4,56 +4,82 @@
   <section class="section">
     <div class="container">
       <div class="columns is-variable is-5">
-        <div class="column is-8">
-          <h1 class="title is-4">Two-Factor Authentication</h1>
-          <p class="subtitle is-6">GIA now delegates sign-in and second-factor checks to Authelia on <code>auth.zm.is</code>.</p>
+        <div class="column is-7">
+          <span class="tag is-dark is-medium">Security</span>
+          <h1 class="title is-3 mt-4">Your sign-in protection is managed through Authelia.</h1>
+          <p class="subtitle is-5">This workspace uses your trusted session from <code>auth.zm.is</code> so you can move between services without a second local login.</p>
 
           {% if auth_state.headers_present and auth_state.known_user %}
-            <div class="notification is-success is-light">
-              <strong>Signed in through Authelia.</strong> GIA received your trusted identity headers and attached this request to your Django user.
-            </div>
+            <article class="message is-success">
+              <div class="message-body">
+                <strong>This session is protected.</strong>
+                Your identity service account is matched to this workspace account and is being used for access here.
+              </div>
+            </article>
           {% elif auth_state.headers_present %}
-            <div class="notification is-warning is-light">
-              <strong>Authelia recognized you, but GIA does not have a matching Django user.</strong> Onboarding is still managed outside this app for now.
-            </div>
+            <article class="message is-warning">
+              <div class="message-body">
+                <strong>Your identity is known upstream, but this workspace does not have a matching local account yet.</strong>
+                The current onboarding path still expects the username in the identity service to match the local username exactly.
+              </div>
+            </article>
           {% else %}
-            <div class="notification is-warning is-light">
-              <strong>Authelia headers were not present on this request.</strong> If this page was reached through <code>gia.zm.is</code>, the nginx forwarding layer still needs attention.
-            </div>
+            <article class="message is-warning">
+              <div class="message-body">
+                <strong>The identity service details were not forwarded on this request.</strong>
+                This page should normally show the current upstream session when the proxy chain is healthy.
+              </div>
+            </article>
           {% endif %}
 
           <div class="box">
-            <h2 class="title is-6">Current session</h2>
+            <div class="columns is-mobile is-multiline">
+              <div class="column is-6">
+                <p class="heading">Django user</p>
+                <p class="title is-5">{{ request.user.username }}</p>
+              </div>
+              <div class="column is-6">
+                <p class="heading">Authelia user</p>
+                <p class="title is-5">{% firstof auth_state.remote_user "Not provided" %}</p>
+              </div>
+              <div class="column is-6">
+                <p class="heading">Second factor required</p>
+                <p class="title is-5">{% if auth_state.second_factor_required %}Yes{% else %}No{% endif %}</p>
+              </div>
+              <div class="column is-6">
+                <p class="heading">Second factor satisfied</p>
+                <p class="title is-5">{% if auth_state.second_factor_satisfied %}Yes{% else %}Not confirmed{% endif %}</p>
+              </div>
+            </div>
+          </div>
+
+          <div class="box">
+            <h2 class="title is-5">Session details</h2>
             <div class="content">
-              <p><strong>Django user:</strong> {{ request.user.username }}</p>
-              <p><strong>Authelia user:</strong> {% firstof auth_state.remote_user "Not provided" %}</p>
               <p><strong>Display name:</strong> {% firstof auth_state.remote_name "Not provided" %}</p>
               <p><strong>Email:</strong> {% firstof auth_state.remote_email "Not provided" %}</p>
               <p><strong>Groups:</strong> {% if auth_state.remote_groups %}{{ auth_state.remote_groups|join:", " }}{% else %}None forwarded{% endif %}</p>
               <p><strong>Session source:</strong> {% firstof auth_state.session_source "local" %}</p>
-              <p><strong>Second factor required for GIA:</strong> {% if auth_state.second_factor_required %}Yes{% else %}No{% endif %}</p>
-              <p><strong>Second factor satisfied for this session:</strong> {% if auth_state.second_factor_satisfied %}Yes{% else %}Not confirmed{% endif %}</p>
             </div>
           </div>
         </div>
 
-        <div class="column is-4">
+        <div class="column is-5">
           <div class="box">
-            <h2 class="title is-6">What changed</h2>
-            <div class="content">
-              <ul>
-                <li>You sign in once through Authelia.</li>
-                <li>GIA trusts the forwarded identity instead of asking for a second local password.</li>
-                <li>Per-app enforcement stays in GIA through the Authelia policy protecting this vhost.</li>
-              </ul>
+            <h2 class="title is-5">Manage in Authelia</h2>
+            <p class="mb-4">Password changes and second-factor setup live in the identity service, not inside this workspace.</p>
+            <div class="buttons">
+              <a class="button is-link is-fullwidth" href="{{ authelia_security_url }}">Change Password</a>
+              <a class="button is-light is-fullwidth" href="{{ authelia_two_factor_url }}">Two-Factor Settings</a>
             </div>
           </div>
 
           <div class="box">
-            <h2 class="title is-6">Onboarding</h2>
+            <h2 class="title is-5">How this works</h2>
             <div class="content">
-              <p>Account creation is still separate from GIA. The current bootstrap expects the Authelia username to match an existing Django username exactly.</p>
-              <p><a class="button is-link is-light is-fullwidth" href="{{ auth_portal_url }}">Open Authelia</a></p>
+              <p>Your identity service verifies who you are before the request reaches this workspace.</p>
+              <p>This workspace accepts that verified identity and binds it to your matching local account.</p>
+              <p>That keeps one sign-in path across projects while still allowing each project to choose whether an additional factor is required.</p>
             </div>
           </div>
         </div>

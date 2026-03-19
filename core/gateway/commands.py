@@ -7,6 +7,7 @@ from asgiref.sync import sync_to_async
 
 from core.models import GatewayCommandEvent
 from core.security.command_policy import CommandSecurityContext, evaluate_command_policy
+from core.gateway import data_entry
 
 GatewayEmit = Callable[[str], None]
 GatewayHandler = Callable[["GatewayCommandContext", GatewayEmit], Awaitable[bool]]
@@ -121,6 +122,8 @@ async def dispatch_gateway_command(
     try:
         handled = await route.handler(context, _captured_emit)
     except Exception as exc:
+        emit("That command could not be completed.")
+        responses.append("That command could not be completed.")
         event.status = "failed"
         event.error = f"handler_exception:{exc}"
         event.response_meta = {"responses": responses}
@@ -128,6 +131,12 @@ async def dispatch_gateway_command(
             update_fields=["status", "error", "response_meta", "updated_at"]
         )
         return True
+
+    if handled and not responses:
+        fallback = str(data_entry.NO_EFFECT_COMMAND_FEEDBACK or "").strip()
+        if fallback:
+            responses.append(fallback)
+            emit(fallback)
 
     event.status = "ok" if handled else "ignored"
     event.response_meta = {"responses": responses}

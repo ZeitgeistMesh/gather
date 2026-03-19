@@ -1,0 +1,172 @@
+<div
+  class="gia-gather-chart-widget"
+  data-gather-chart-widget
+  data-gather-chart='{{ chart_payload|escapejs }}'>
+  <div class="gia-gather-chart-toolbar">
+    <div class="field mb-0">
+      <label class="label is-size-7" for="gather-chart-definition-{{ selected_definition_id|default:'none' }}">Gatherer</label>
+      <div class="control">
+        <div class="select is-small is-fullwidth">
+          <select id="gather-chart-definition-{{ selected_definition_id|default:'none' }}" data-gather-chart-definition>
+            {% for row in definitions %}
+              <option value="{{ row.id }}"{% if selected_definition_id == row.id|stringformat:'s' %} selected{% endif %}>{{ row.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+    </div>
+    <div class="field mb-0">
+      <label class="label is-size-7" for="gather-chart-type-{{ selected_definition_id|default:'none' }}">View</label>
+      <div class="control">
+        <div class="select is-small is-fullwidth">
+          <select id="gather-chart-type-{{ selected_definition_id|default:'none' }}" data-gather-chart-type>
+            {% for row in graph_types %}
+              <option value="{{ row.key }}"{% if graph_type == row.key %} selected{% endif %}>{{ row.label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="gia-gather-chart-shell">
+    <canvas data-gather-chart-canvas></canvas>
+  </div>
+  <p class="help mb-0" data-gather-chart-summary></p>
+  <script>
+    (function() {
+      const root = document.currentScript && document.currentScript.closest("[data-gather-chart-widget]");
+      if (!root || root.dataset.gatherChartBound === "1") return;
+      root.dataset.gatherChartBound = "1";
+      const chartData = JSON.parse(root.getAttribute("data-gather-chart") || "{}");
+      const canvas = root.querySelector("[data-gather-chart-canvas]");
+      const summary = root.querySelector("[data-gather-chart-summary]");
+      const definitionSelect = root.querySelector("[data-gather-chart-definition]");
+      const typeSelect = root.querySelector("[data-gather-chart-type]");
+      if (!canvas || !window.Chart) return;
+
+      function updateSummary() {
+        const count = Array.isArray(chartData.values) ? chartData.values.length : 0;
+        if (!summary) return;
+        if (!count) {
+          summary.textContent = "No captures in this range yet.";
+          return;
+        }
+        summary.textContent = count + " point" + (count === 1 ? "" : "s") + " in view.";
+      }
+
+      const chart = new window.Chart(canvas.getContext("2d"), {
+        type: chartData.chart_kind === "bar" ? "bar" : "line",
+        data: {
+          labels: chartData.labels || [],
+          datasets: [{
+            label: chartData.title || "Gather",
+            data: chartData.values || [],
+            borderColor: "rgb(27, 99, 214)",
+            backgroundColor: chartData.chart_kind === "bar"
+              ? "rgba(27, 99, 214, 0.24)"
+              : "rgba(27, 99, 214, 0.12)",
+            tension: 0.28,
+            pointRadius: chartData.chart_kind === "bar" ? 0 : 2,
+            fill: !!chartData.fill,
+          }]
+        },
+        options: {
+          animation: false,
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { display: false }
+          },
+          scales: {
+            x: {
+              ticks: {
+                autoSkip: true,
+                maxTicksLimit: 8,
+                callback: function(value, index) {
+                  const raw = (chartData.labels || [])[index] || "";
+                  if (chartData.chart_kind === "bar") return raw;
+                  const date = new Date(raw);
+                  return Number.isNaN(date.getTime()) ? raw : date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+                }
+              }
+            },
+            y: {
+              beginAtZero: false
+            }
+          }
+        }
+      });
+      updateSummary();
+
+      function reload(kind) {
+        const definition = definitionSelect ? definitionSelect.value : chartData.definition_id;
+        if (!definition) return;
+        const url = "{% url 'gather_graphs_chart_widget' %}"
+          + "?definition=" + encodeURIComponent(definition)
+          + "&chart=" + encodeURIComponent(kind || chartData.graph_type || "line")
+          + "&range=" + encodeURIComponent(chartData.range_key || "90d");
+        if (window.htmx) {
+          window.htmx.ajax("GET", url, { target: root.closest(".js-gia-widget-shell"), swap: "outerHTML" });
+        }
+      }
+      if (definitionSelect) {
+        definitionSelect.addEventListener("change", function() {
+          reload(typeSelect ? typeSelect.value : chartData.graph_type || "line");
+        });
+      }
+      if (typeSelect) {
+        typeSelect.addEventListener("change", function() {
+          reload(typeSelect.value || "line");
+        });
+      }
+
+      document.addEventListener("gather-live-entry", function(event) {
+        const entry = (event && event.detail) || {};
+        if (String(entry.definition_id || "") !== String(chartData.definition_id || "")) return;
+        if (chartData.graph_type === "monthly_bars") {
+          const date = new Date(entry.created_at || "");
+          const label = Number.isNaN(date.getTime())
+            ? ""
+            : date.toLocaleDateString(undefined, { month: "short", year: "numeric" });
+          if (!label) return;
+          const existingIndex = chart.data.labels.indexOf(label);
+          if (existingIndex >= 0) {
+            chart.data.datasets[0].data[existingIndex] = Number(chart.data.datasets[0].data[existingIndex] || 0) + Number(entry.value || 0);
+          } else {
+            chart.data.labels.push(label);
+            chart.data.datasets[0].data.push(Number(entry.value || 0));
+          }
+        } else if (chartData.graph_type === "daily_bars") {
+          const date = new Date(entry.created_at || "");
+          const label = Number.isNaN(date.getTime())
+            ? ""
+            : date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+          if (!label) return;
+          const existingIndex = chart.data.labels.indexOf(label);
+          if (existingIndex >= 0) {
+            chart.data.datasets[0].data[existingIndex] = Number(chart.data.datasets[0].data[existingIndex] || 0) + Number(entry.value || 0);
+          } else {
+            chart.data.labels.push(label);
+            chart.data.datasets[0].data.push(Number(entry.value || 0));
+          }
+        } else if (chartData.graph_type === "weekly_bars" || chartData.graph_type === "hourly_bars" || chartData.graph_type === "weekday_bars") {
+          reload(chartData.graph_type);
+          return;
+        } else if (chartData.graph_type === "daily_average" || chartData.graph_type === "daily_max" || chartData.graph_type === "rolling_average") {
+          reload(chartData.graph_type);
+          return;
+        } else if (chartData.graph_type === "cumulative") {
+          chart.data.labels.push(entry.created_at || "");
+          const previous = Number(chart.data.datasets[0].data[chart.data.datasets[0].data.length - 1] || 0);
+          chart.data.datasets[0].data.push(previous + Number(entry.value || 0));
+        } else {
+          chart.data.labels.push(entry.created_at || "");
+          chart.data.datasets[0].data.push(Number(entry.value || 0));
+        }
+        chart.update();
+        chartData.values = chart.data.datasets[0].data.slice();
+        updateSummary();
+      });
+    })();
+  </script>
+</div>

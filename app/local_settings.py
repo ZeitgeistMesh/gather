@@ -78,8 +78,15 @@ SETTINGS_EXPORT = ["BILLING_ENABLED", "REGISTRATION_OPEN"]
 
 AUTHELIA_TRUST_HEADERS = getenv("AUTHELIA_TRUST_HEADERS", "true").lower() in trues
 AUTHELIA_AUTH_PORTAL_URL = getenv("AUTHELIA_AUTH_PORTAL_URL", "https://auth.zm.is/")
+AUTHELIA_SECURITY_SETTINGS_URL = getenv(
+    "AUTHELIA_SECURITY_SETTINGS_URL", "https://auth.zm.is/settings/security"
+)
+AUTHELIA_TWO_FACTOR_SETTINGS_URL = getenv(
+    "AUTHELIA_TWO_FACTOR_SETTINGS_URL",
+    "https://auth.zm.is/settings/two-factor-authentication",
+)
 AUTHELIA_REQUIRE_SECOND_FACTOR = (
-    getenv("AUTHELIA_REQUIRE_SECOND_FACTOR", "true").lower() in trues
+    getenv("AUTHELIA_REQUIRE_SECOND_FACTOR", "false").lower() in trues
 )
 AUTHELIA_REMOTE_USER_HEADER = getenv(
     "AUTHELIA_REMOTE_USER_HEADER", "HTTP_REMOTE_USER"

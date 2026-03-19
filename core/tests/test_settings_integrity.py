@@ -41,7 +41,7 @@ class SettingsIntegrityTests(TestCase):
         self.assertIn("Task Automation", labels)
         self.assertNotIn("Codex", labels)
         group_labels = [str(item["label"]) for item in settings_nav["groups"]]
-        self.assertEqual(["General", "Security", "AI", "Modules", "Gatherers"], group_labels)
+        self.assertEqual(["General", "Security", "AI", "Modules", "Gather"], group_labels)
 
     def test_business_plan_inbox_receives_modules_settings_nav(self):
         response = self.client.get(reverse("business_plan_inbox"))
@@ -68,10 +68,10 @@ class SettingsIntegrityTests(TestCase):
         self.assertEqual(200, response.status_code)
         settings_nav = response.context.get("settings_nav")
         self.assertIsNotNone(settings_nav)
-        self.assertEqual("Gatherers", settings_nav["title"])
+        self.assertEqual("Gather", settings_nav["title"])
         labels = [str(item["label"]) for item in settings_nav["tabs"]]
         self.assertIn("Gatherers", labels)
-        self.assertNotIn("Behavioral Signals", labels)
+        self.assertIn("Graphs", labels)
 
     def test_security_settings_receives_group_and_child_tabs(self):
         response = self.client.get(reverse("encryption_settings"))

@@ -137,7 +137,7 @@ BUILTIN_COMMAND_DEFINITIONS: tuple[CommandDefinition, ...] = (
     CommandDefinition(
         name="undo",
         aliases=("delete", "erase", "remove"),
-        summary="Undo the previous fragment",
+        summary="Undo the previous fragment or the latest saved capture",
         usage=".undo",
         category="data_entry",
         scope_key="gateway.data_entry.undo",
@@ -315,7 +315,7 @@ def help_lines_from_definitions() -> list[str]:
         "  .cancel — cancel the active gather",
         "  .stopall [name] — exit current capture, dismiss queued future prompts, and pause the gatherer",
         "  .delete <name> — delete a gatherer and its captured history",
-        "  .undo — remove the previous fragment from the active gather",
+        "  .undo — remove the previous fragment from the active gather, or the latest saved capture",
         "  .ai [on|off] — preview or configure AI for the active gather",
         "  .prompt [text|ai] — view or update the active prompt",
         "Task commands:",
