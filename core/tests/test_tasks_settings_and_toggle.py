@@ -203,75 +203,22 @@ class TaskAnnounceRuntimeTests(TestCase):
         mocked_send.assert_awaited()
 
 
-class TaskSettingsViewActionsTests(TestCase):
+class LegacyTaskSettingsRouteTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(
             "task-settings-user", "ts@example.com", "x"
         )
         self.client.force_login(self.user)
-        self.project = TaskProject.objects.create(user=self.user, name="Project A")
-        self.source = ChatTaskSource.objects.create(
-            user=self.user,
-            service="whatsapp",
-            channel_identifier="120363402761690215@g.us",
-            project=self.project,
-            settings={"match_mode": "strict"},
-            enabled=True,
-        )
 
-    def test_source_delete_removes_mapping(self):
-        response = self.client.post(
-            reverse("tasks_settings"),
-            {
-                "action": "source_delete",
-                "source_id": str(self.source.id),
-                "prefill_service": "whatsapp",
-                "prefill_identifier": "120363402761690215@g.us",
-            },
-            follow=True,
-        )
-        self.assertEqual(200, response.status_code)
-        self.assertFalse(
-            ChatTaskSource.objects.filter(id=self.source.id, user=self.user).exists()
-        )
+    def test_tasks_settings_get_redirects_to_tasks_hub(self):
+        response = self.client.get(reverse("tasks_settings"))
+        self.assertEqual(302, response.status_code)
+        self.assertEqual(reverse("tasks_hub"), response["Location"])
 
-    def test_source_create_updates_existing_signal_mapping_instead_of_duplicating(self):
-        signal_project = TaskProject.objects.create(user=self.user, name="Signal A")
-        signal_source = ChatTaskSource.objects.create(
-            user=self.user,
-            service="signal",
-            channel_identifier="group.c0VHQTlGMEhRL2V5TGdtdkt4MjNoaGE5VnA3bURSaHBxMjMvcm9WU1piST0=",
-            project=signal_project,
-            settings={"match_mode": "strict"},
-            enabled=True,
-        )
-        target_project = TaskProject.objects.create(user=self.user, name="Signal B")
-        response = self.client.post(
-            reverse("tasks_settings"),
-            {
-                "action": "source_create",
-                "service": "signal",
-                "channel_identifier": "group.c0VHQTlGMEhRL2V5TGdtdkt4MjNoaGE5VnA3bURSaHBxMjMvcm9WU1piST0=",
-                "project_id": str(target_project.id),
-                "source_match_mode": "strict",
-                "source_require_prefix": "1",
-                "source_derive_enabled": "1",
-                "source_completion_enabled": "1",
-                "source_ai_title_enabled": "1",
-            },
-            follow=True,
-        )
-        self.assertEqual(200, response.status_code)
-        self.assertEqual(
-            1,
-            ChatTaskSource.objects.filter(
-                user=self.user,
-                service="signal",
-                channel_identifier="group.c0VHQTlGMEhRL2V5TGdtdkt4MjNoaGE5VnA3bURSaHBxMjMvcm9WU1piST0=",
-            ).count(),
-        )
-        signal_source.refresh_from_db()
-        self.assertEqual(target_project.id, signal_source.project_id)
+    def test_tasks_settings_post_redirects_to_tasks_hub(self):
+        response = self.client.post(reverse("tasks_settings"), {"action": "provider_update"})
+        self.assertEqual(302, response.status_code)
+        self.assertEqual(reverse("tasks_hub"), response["Location"])
 
 
 @override_settings(TASK_DERIVATION_USE_AI=False)
@@ -407,18 +354,8 @@ class MockProviderSettingsTests(TestCase):
             "task-provider-user", "task-provider@example.com", "x"
         )
         self.client.force_login(self.user)
-    
-    def test_provider_update_persists_mock_enabled_state(self):
-        response = self.client.post(
-            reverse("tasks_settings"),
-            {
-                "action": "provider_update",
-                "provider": "mock",
-                "enabled": "1",
-            },
-            follow=True,
+
+    def test_mock_provider_is_not_exposed_through_tasks_hub(self):
+        self.assertFalse(
+            TaskProviderConfig.objects.filter(user=self.user, provider="mock").exists()
         )
-        self.assertEqual(200, response.status_code)
-        cfg = TaskProviderConfig.objects.get(user=self.user, provider="mock")
-        self.assertTrue(cfg.enabled)
-        self.assertEqual({}, dict(cfg.settings or {}))

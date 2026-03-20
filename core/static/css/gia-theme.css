@@ -622,6 +622,9 @@ a.panel-block:hover {
   min-width: min(32rem, calc(100vw - 2rem));
   border-radius: 1.1rem;
   padding: 0.4rem;
+  max-height: min(30rem, 72vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .gia-app-switcher-section {
@@ -1278,10 +1281,21 @@ html.gia-has-workspace-root {
   border-radius: 0 0 1.15rem 1.15rem;
 }
 
+.gia-settings-nav-row ul {
+  gap: 0.14rem;
+}
+
 .gia-settings-nav-groups a {
   min-height: 2.2rem;
   font-size: 0.76rem;
   letter-spacing: 0.02em;
+}
+
+.gia-settings-nav-row a {
+  min-height: 2rem;
+  padding-inline: 0.64rem;
+  font-size: 0.71rem;
+  letter-spacing: 0.01em;
 }
 
 .gia-settings-nav-groups li.is-active a {
@@ -1409,6 +1423,15 @@ html.gia-has-workspace-root {
   grid-column: 1 / -1;
 }
 
+.gia-gather-editor-form .gia-gather-form-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.gia-gather-editor-form .gia-gather-form-grid > .field,
+.gia-gather-editor-form .gia-gather-form-grid > .gia-gather-field-wide {
+  min-width: 0;
+}
+
 .gia-gather-create-shell {
   overflow: hidden;
 }
@@ -1496,24 +1519,45 @@ html.gia-has-workspace-root {
 
 .gia-custom-interval-row {
   display: grid;
-  grid-template-columns: auto minmax(4.75rem, 5.5rem) minmax(10rem, 1fr);
+  grid-template-columns: minmax(3.5rem, auto) minmax(5rem, 6rem) minmax(0, 1fr);
   gap: 0.55rem;
-  align-items: center;
+  align-items: stretch;
 }
 
 .gia-custom-interval-prefix {
+  display: inline-flex;
+  align-items: center;
   font-size: 0.84rem;
   font-weight: 600;
   color: var(--gia-text-muted);
 }
 
 .gia-custom-interval-value {
+  box-sizing: border-box;
+  height: 2.5rem;
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
 
-.gia-custom-interval-unit select {
+.gia-custom-interval-unit,
+.gia-custom-interval-unit.select,
+.gia-custom-interval-unit.select select {
+  display: block;
   min-width: 0;
+  width: 100%;
+}
+
+.gia-custom-interval-unit.select {
+  display: flex;
+  align-items: stretch;
+}
+
+.gia-custom-interval-unit.select select {
+  box-sizing: border-box;
+  flex: 1 1 auto;
+  height: 2.5rem;
+  line-height: 1.2;
+  max-width: 100%;
 }
 
 .gia-segmented-control,
@@ -1593,15 +1637,18 @@ html.gia-has-workspace-root {
 .gia-expandable-textarea-input {
   min-height: 2.5rem;
   max-height: 2.5rem;
-  resize: vertical;
+  resize: none;
   overflow: hidden;
   padding-right: 2.75rem;
+  line-height: 1.35;
   transition: max-height 0.18s ease;
 }
 
 .gia-expandable-textarea.is-expanded .gia-expandable-textarea-input {
+  min-height: 7.5rem;
   max-height: 14rem;
   overflow: auto;
+  resize: vertical;
 }
 
 .gia-expandable-textarea-toggle {
@@ -1723,6 +1770,9 @@ html.gia-has-workspace-root {
 }
 
 .gia-gather-graphs-launcher,
+.gia-gather-setup-widget,
+.gia-gather-create-widget,
+.gia-gather-manage-widget,
 .gia-gather-viewer,
 .gia-gather-chart-widget {
   height: 100%;
@@ -1750,6 +1800,97 @@ html.gia-has-workspace-root {
   gap: 0.85rem;
 }
 
+.gia-gather-setup-widget,
+.gia-gather-create-widget,
+.gia-gather-manage-widget {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.gia-gather-setup-card-grid {
+  display: grid;
+  gap: 0.7rem;
+}
+
+.gia-gather-setup-card {
+  display: flex !important;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 0.75rem;
+  min-height: 5.35rem;
+  padding: 0.95rem !important;
+  text-align: left;
+}
+
+.gia-gather-setup-card-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.2rem;
+  white-space: normal;
+}
+
+.gia-gather-setup-card-title {
+  font-weight: 700;
+}
+
+.gia-gather-setup-card-text {
+  color: var(--gia-text-muted);
+  font-size: 0.83rem;
+  line-height: 1.35;
+}
+
+.gia-gather-widget-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+}
+
+.gia-gather-widget-form .field {
+  margin-bottom: 0;
+}
+
+.gia-gather-widget-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+
+.gia-gather-widget-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  padding: 0.8rem;
+  border: 1px solid var(--gia-border);
+  border-radius: 0.95rem;
+  background: var(--gia-surface-2);
+}
+
+.gia-gather-widget-row-main,
+.gia-gather-widget-row-title,
+.gia-gather-widget-actions,
+.gia-gather-widget-counts {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  flex-wrap: wrap;
+}
+
+.gia-gather-widget-row-main {
+  justify-content: space-between;
+  align-items: flex-start;
+}
+
+.gia-gather-widget-counts {
+  color: var(--gia-text-muted);
+  font-size: 0.78rem;
+}
+
+.gia-gather-widget-actions form {
+  margin: 0;
+}
+
 .gia-gather-graph-type-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(10.5rem, 1fr));
@@ -1772,16 +1913,32 @@ html.gia-has-workspace-root {
 }
 
 @media screen and (max-width: 1023px) {
+  .navbar .navbar-brand {
+    width: 100%;
+    justify-content: space-between;
+    gap: 0.65rem;
+  }
+
   .gia-brand-row {
-    width: calc(100vw - 7rem);
+    flex: 1 1 auto;
+    width: auto;
+    min-width: 0;
+    justify-content: space-between;
     gap: 0.5rem;
-    overflow-x: auto;
-    padding-right: 0.5rem;
+    overflow: visible;
+    padding-right: 0;
   }
 
   .gia-brand-pill {
-    inline-size: auto;
+    flex: 0 1 auto;
+    inline-size: clamp(6.4rem, 28vw, 8.9rem);
+    max-width: calc(100vw - 13rem);
     min-width: 0;
+  }
+
+  .gia-app-switcher {
+    flex: 0 0 auto;
+    margin-left: auto;
   }
 
   .gia-brand-subtitle,
@@ -1789,8 +1946,23 @@ html.gia-has-workspace-root {
     display: none;
   }
 
+  .gia-app-switcher .dropdown-menu {
+    position: fixed;
+    top: 4.15rem;
+    left: 0.5rem;
+    right: 0.5rem;
+    width: auto;
+    max-width: none;
+  }
+
   .gia-app-switcher-menu {
-    min-width: min(26rem, calc(100vw - 2rem));
+    min-width: 0;
+    width: 100%;
+    max-width: none;
+  }
+
+  .gia-app-switcher-grid {
+    grid-template-columns: 1fr;
   }
 
   .navbar-item.has-dropdown .navbar-dropdown {

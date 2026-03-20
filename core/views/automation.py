@@ -16,6 +16,7 @@ from core.commands.policies import (
     BP_VARIANT_META,
     ensure_variant_policies_for_profile,
 )
+from core.lib.hub_billing import BillingFeatureGate, feature_gate_for_user
 from core.models import (
     AIRunLog,
     BusinessPlanDocument,
@@ -31,6 +32,20 @@ from core.translation.engine import parse_quick_mode_title
 
 _SUPPORTED_COMMAND_CHOICES = (("bp", "Business Plan (bp)"),)
 _SUPPORTED_COMMAND_SLUGS = tuple(choice[0] for choice in _SUPPORTED_COMMAND_CHOICES)
+
+
+def _billing_gate_context(
+    *,
+    gate: BillingFeatureGate,
+    feature_title: str,
+    feature_summary: str,
+):
+    return {
+        "page_title": feature_title,
+        "feature_title": feature_title,
+        "feature_summary": feature_summary,
+        "billing_gate": gate,
+    }
 
 
 def _channel_variants(service: str, identifier: str) -> list[str]:
@@ -51,6 +66,14 @@ def _channel_variants(service: str, identifier: str) -> list[str]:
 
 class CommandRoutingSettings(LoginRequiredMixin, View):
     template_name = "pages/command-routing.html"
+    locked_template_name = "pages/billing-feature-locked.html"
+
+    def _billing_gate(self, request) -> BillingFeatureGate:
+        return feature_gate_for_user(
+            request.user,
+            feature="command-routing",
+            required_plan="Cell",
+        )
 
     @staticmethod
     def _normalize_action_positions(profile):
@@ -154,9 +177,34 @@ class CommandRoutingSettings(LoginRequiredMixin, View):
         }
 
     def get(self, request):
-        return render(request, self.template_name, self._context(request))
+        gate = self._billing_gate(request)
+        if not gate.available or not gate.entitled:
+            return render(
+                request,
+                self.locked_template_name,
+                _billing_gate_context(
+                    gate=gate,
+                    feature_title="Command Routing",
+                    feature_summary="Command routing, approvals, and cross-channel delivery controls are part of the collaborative Cell tier in Hub billing.",
+                ),
+            )
+        context = self._context(request)
+        context["billing_gate"] = gate
+        return render(request, self.template_name, context)
 
     def post(self, request):
+        gate = self._billing_gate(request)
+        if not gate.available or not gate.entitled:
+            return render(
+                request,
+                self.locked_template_name,
+                _billing_gate_context(
+                    gate=gate,
+                    feature_title="Command Routing",
+                    feature_summary="Upgrade the GIA workspace in Hub to enable routing changes, approval rules, and egress fanout.",
+                ),
+                status=403,
+            )
         action = str(request.POST.get("action") or "").strip()
 
         if action == "profile_create":
@@ -445,6 +493,14 @@ class TranslationSettings(LoginRequiredMixin, View):
 
 class AIExecutionLogSettings(LoginRequiredMixin, View):
     template_name = "pages/ai-execution-log.html"
+    locked_template_name = "pages/billing-feature-locked.html"
+
+    def _billing_gate(self, request) -> BillingFeatureGate:
+        return feature_gate_for_user(
+            request.user,
+            feature="ai-traces",
+            required_plan="Command",
+        )
 
     def _context(self, request):
         now = timezone.now()
@@ -510,13 +566,33 @@ class AIExecutionLogSettings(LoginRequiredMixin, View):
         }
 
     def get(self, request):
-        return render(request, self.template_name, self._context(request))
+        gate = self._billing_gate(request)
+        if not gate.available or not gate.entitled:
+            return render(
+                request,
+                self.locked_template_name,
+                _billing_gate_context(
+                    gate=gate,
+                    feature_title="AI Traces",
+                    feature_summary="Detailed execution traces, audit-style AI history, and richer model diagnostics sit behind the Command tier in Hub billing.",
+                ),
+            )
+        context = self._context(request)
+        context["billing_gate"] = gate
+        return render(request, self.template_name, context)
 
 
 class AIExecutionRunDetailView(LoginRequiredMixin, View):
     template_name = "partials/ai-execution-run-detail.html"
 
     def get(self, request, run_id):
+        gate = feature_gate_for_user(
+            request.user,
+            feature="ai-traces",
+            required_plan="Command",
+        )
+        if not gate.available or not gate.entitled:
+            return JsonResponse({"ok": False, "error": "billing_locked"}, status=403)
         run = get_object_or_404(AIRunLog, id=run_id, user=request.user)
         return render(request, self.template_name, {"run": run})
 
@@ -525,6 +601,13 @@ class AIExecutionRunDetailTabView(LoginRequiredMixin, View):
     template_name = "partials/ai-execution-run-detail-tab.html"
 
     def get(self, request, run_id, tab_slug):
+        gate = feature_gate_for_user(
+            request.user,
+            feature="ai-traces",
+            required_plan="Command",
+        )
+        if not gate.available or not gate.entitled:
+            return JsonResponse({"ok": False, "error": "billing_locked"}, status=403)
         run = get_object_or_404(AIRunLog, id=run_id, user=request.user)
         slug = str(tab_slug or "").strip().lower()
         if slug not in {"error"}:

@@ -77,15 +77,13 @@ class TasksPagesManagementTests(TestCase):
             ).exists()
         )
 
-    def test_tasks_hub_settings_link_preserves_scope_context(self):
+    def test_tasks_hub_no_longer_links_to_task_automation_settings(self):
         response = self.client.get(
             f"{reverse('tasks_hub')}?person={self.person.id}&service=signal&identifier=147e75bd-91b7-4014-b9e5-12a44b978f7b"
         )
         self.assertEqual(200, response.status_code)
-        self.assertContains(
-            response,
-            f"{reverse('tasks_settings')}?person={self.person.id}&service=signal&identifier=147e75bd-91b7-4014-b9e5-12a44b978f7b",
-        )
+        self.assertNotContains(response, "Task Automation")
+        self.assertNotContains(response, reverse("tasks_settings"))
 
     def test_project_page_can_create_and_delete_epic(self):
         project = TaskProject.objects.create(user=self.user, name="Roadmap")

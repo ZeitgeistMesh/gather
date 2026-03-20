@@ -1,0 +1,35 @@
+<div class="gia-gather-setup-widget">
+  <div class="content is-small">
+    <p class="mb-2">
+      Stay here while you shape the flow. Add a gatherer, tune it, and watch the data stream in beside the graphs.
+    </p>
+  </div>
+  <div class="gia-gather-setup-card-grid">
+    <button
+      type="button"
+      class="button is-light gia-action-button gia-gather-setup-card js-widget-spawn-trigger"
+      data-widget-url="{{ create_widget_url }}"
+      hx-get="{{ create_widget_url }}"
+      hx-target="#widgets-here"
+      hx-swap="beforeend">
+      <span class="icon is-small"><i class="fa-solid fa-plus"></i></span>
+      <span class="gia-gather-setup-card-copy">
+        <span class="gia-gather-setup-card-title">Add gatherer</span>
+        <span class="gia-gather-setup-card-text">Create a new prompt, choose its shape, and set when it should appear.</span>
+      </span>
+    </button>
+    <button
+      type="button"
+      class="button is-light gia-action-button gia-gather-setup-card js-widget-spawn-trigger"
+      data-widget-url="{{ manage_widget_url }}"
+      hx-get="{{ manage_widget_url }}"
+      hx-target="#widgets-here"
+      hx-swap="beforeend">
+      <span class="icon is-small"><i class="fa-solid fa-list-check"></i></span>
+      <span class="gia-gather-setup-card-copy">
+        <span class="gia-gather-setup-card-title">Manage gatherers</span>
+        <span class="gia-gather-setup-card-text">Start, pause, dismiss queued prompts, or clean things up without leaving the workspace.</span>
+      </span>
+    </button>
+  </div>
+</div>

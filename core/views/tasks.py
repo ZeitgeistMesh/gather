@@ -226,9 +226,9 @@ def _settings_redirect(request):
     ).strip()
     if service and identifier:
         return redirect(
-            f"{request.path}?{urlencode({'service': service, 'identifier': identifier})}"
+            f"{reverse('tasks_hub')}?{urlencode({'service': service, 'identifier': identifier})}"
         )
-    return redirect("tasks_settings")
+    return redirect("tasks_hub")
 
 
 def _ensure_default_completion_patterns(user) -> None:

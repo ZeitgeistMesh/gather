@@ -1,0 +1,85 @@
+<div
+  class="gia-gather-manage-widget"
+  hx-get="{% url 'gather_graphs_manage_widget' %}"
+  hx-trigger="gatherersChanged from:body"
+  hx-swap="outerHTML show:none">
+  {% if definitions %}
+    <div class="gia-gather-widget-list">
+      {% for row in definitions %}
+        <article class="gia-gather-widget-row">
+          <div class="gia-gather-widget-row-main">
+            <div>
+              <div class="gia-gather-widget-row-title">
+                <strong>{{ row.name }}</strong>
+                {% if active_run and active_run.definition_id == row.id %}
+                  <span class="tag is-link is-light">Live</span>
+                {% elif row.active %}
+                  <span class="tag is-success is-light">Active</span>
+                {% else %}
+                  <span class="tag is-light">Paused</span>
+                {% endif %}
+              </div>
+              <p class="help mb-0">{{ row.get_entry_type_display }} · {{ row.schedule_display }}</p>
+            </div>
+            <div class="gia-gather-widget-counts">
+              <span>{{ row.entry_count }} entries</span>
+              <span>{{ row.run_count }} runs</span>
+            </div>
+          </div>
+          <div class="gia-gather-widget-actions">
+            <form method="post" hx-post="{% url 'data_entry_settings' %}" hx-swap="none">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="start_now">
+              <input type="hidden" name="definition_id" value="{{ row.id }}">
+              {% if active_run and active_run.definition_id == row.id %}
+                <span class="button is-small is-light gia-action-button is-static gia-action-button-static" aria-disabled="true">Active</span>
+              {% else %}
+                <button class="button is-small is-light gia-action-button" type="submit">Start</button>
+              {% endif %}
+            </form>
+            {% if active_run and active_run.definition_id == row.id %}
+              <form method="post" hx-post="{% url 'data_entry_settings' %}" hx-swap="none">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="stop_all">
+                <input type="hidden" name="definition_id" value="{{ row.id }}">
+                <button class="button is-small is-light gia-action-button" type="submit">Stop + Pause</button>
+              </form>
+            {% else %}
+              <form method="post" hx-post="{% url 'data_entry_settings' %}" hx-swap="none">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="definition_toggle">
+                <input type="hidden" name="definition_id" value="{{ row.id }}">
+                <button class="button is-small is-light gia-action-button" type="submit">{% if row.active %}Pause{% else %}Enable{% endif %}</button>
+              </form>
+            {% endif %}
+            {% if row.queued_count %}
+              <form method="post" hx-post="{% url 'data_entry_settings' %}" hx-swap="none">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="dismiss_scheduled">
+                <input type="hidden" name="definition_id" value="{{ row.id }}">
+                <button class="button is-small is-light gia-action-button" type="submit">Dismiss {{ row.queued_count }}</button>
+              </form>
+            {% endif %}
+            <form
+              method="post"
+              hx-post="{% url 'data_entry_settings' %}"
+              hx-swap="none"
+              hx-confirm="Delete {{ row.name }} and all of its saved captures?">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="definition_delete">
+              <input type="hidden" name="definition_id" value="{{ row.id }}">
+              <button class="button is-small is-light gia-action-button gia-action-button-danger" type="submit">Delete</button>
+            </form>
+          </div>
+        </article>
+      {% endfor %}
+    </div>
+  {% else %}
+    <article class="message is-light mb-3">
+      <div class="message-body">No gatherers yet. Add one here, then graph it as soon as data starts arriving.</div>
+    </article>
+  {% endif %}
+  <div class="buttons are-small mb-0">
+    <a class="button is-light gia-action-button" href="{{ gather_page_url }}">Open full Gather</a>
+  </div>
+</div>

@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+
+{% block content %}
+  <section class="section">
+    <div class="container">
+      <article class="box">
+        <p class="is-size-7 has-text-link-dark has-text-weight-semibold">Hub billing control</p>
+        <h1 class="title is-4">{{ feature_title }}</h1>
+        <p class="subtitle is-6">{{ feature_summary }}</p>
+
+        <div class="tags mb-4">
+          {% if billing_gate.plan_name %}
+            <span class="tag is-link is-light">Current plan: {{ billing_gate.plan_name }}</span>
+          {% else %}
+            <span class="tag is-warning is-light">No eligible plan yet</span>
+          {% endif %}
+          <span class="tag is-light">Required: {{ billing_gate.required_plan }}</span>
+          {% if billing_gate.trial_active %}
+            <span class="tag is-success is-light">Trial active{% if billing_gate.trial_ends_at %} until {{ billing_gate.trial_ends_at }}{% endif %}</span>
+          {% endif %}
+        </div>
+
+        {% if billing_gate.reason %}
+          <article class="message is-warning is-light">
+            <div class="message-body">
+              {% if billing_gate.reason == "feature_not_in_plan" %}
+                This workspace is authenticated, but the current Hub subscription does not include <strong>{{ feature_title }}</strong>.
+              {% elif billing_gate.reason == "billing_bridge_unconfigured" %}
+                GIA cannot currently reach Hub billing because the internal billing bridge is not configured.
+              {% else %}
+                GIA could not confirm billing access right now: <code>{{ billing_gate.reason }}</code>.
+              {% endif %}
+            </div>
+          </article>
+        {% endif %}
+
+        <div class="content is-size-6">
+          <p>Manage the GIA workspace subscription in Hub, then return here when the required plan or trial is active.</p>
+        </div>
+
+        <div class="buttons mt-4">
+          <a class="button is-link" href="{{ billing_gate.manage_url }}">Open Hub Billing</a>
+          <a class="button is-light" href="{% url 'home' %}">Back to GIA</a>
+        </div>
+      </article>
+    </div>
+  </section>
+{% endblock %}

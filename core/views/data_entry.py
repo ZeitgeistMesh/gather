@@ -519,9 +519,10 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
             request.POST.get("schedule_interval_unit"),
         )
 
-    def _context(self, request):
+    @classmethod
+    def build_context_for_user(cls, user):
         definitions = list(
-            DataEntryDefinition.objects.filter(user=request.user).order_by("name")
+            DataEntryDefinition.objects.filter(user=user).order_by("name")
         )
         for row in definitions:
             row.schedule_display = data_entry_gateway.describe_schedule_expression(
@@ -539,15 +540,15 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
                 row.schedule_interval_unit,
                 row.schedule_hour_value,
                 row.schedule_minute_value,
-            ) = self._split_schedule(row.schedule_expression)
+            ) = cls._split_schedule(row.schedule_expression)
         recent_runs = list(
-            DataEntryRun.objects.filter(user=request.user)
+            DataEntryRun.objects.filter(user=user)
             .select_related("definition")
             .order_by("-updated_at")[:20]
         )
         active_run = (
             DataEntryRun.objects.filter(
-                user=request.user,
+                user=user,
                 status__in=data_entry_gateway.ACTIVE_RUN_STATUSES,
             )
             .select_related("definition")
@@ -563,13 +564,16 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
             "recent_runs": recent_runs,
             "active_run": active_run,
             "schedule_examples": ("15m", "2h", "1d", "hourly", "daily"),
-            "schedule_units": self.SCHEDULE_UNIT_CHOICES,
-            "schedule_suggestions": self.CUSTOM_SCHEDULE_SUGGESTIONS,
+            "schedule_units": cls.SCHEDULE_UNIT_CHOICES,
+            "schedule_suggestions": cls.CUSTOM_SCHEDULE_SUGGESTIONS,
             "entry_type_choices": DataEntryDefinition.EntryType.choices,
             "prompt_help_text": data_entry_gateway.PROMPT_HELP_TEXT,
-            "entry_type_help": self.ENTRY_TYPE_HELP,
+            "entry_type_help": cls.ENTRY_TYPE_HELP,
             "now": timezone.now(),
         }
+
+    def _context(self, request):
+        return self.build_context_for_user(request.user)
 
     def get(self, request):
         template_name = (
@@ -642,6 +646,8 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
                 entry_type=str(request.POST.get("entry_type") or "").strip(),
                 schedule_expression=schedule_expression,
                 description=str(request.POST.get("description") or "").strip(),
+                default_prompt=str(request.POST.get("default_prompt") or "").strip(),
+                default_ai_enabled=bool(request.POST.get("default_ai_enabled") or ""),
             )
             return self._emit_result(request, result)
 
@@ -769,6 +775,18 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
             )
             return self._emit_result(request, result, level=messages.WARNING, notify_xmpp=True)
 
+        if action == "definition_purge_records":
+            definition = get_object_or_404(
+                DataEntryDefinition,
+                id=request.POST.get("definition_id"),
+                user=request.user,
+            )
+            result = async_to_sync(data_entry_gateway.purge_definition_records)(
+                request.user,
+                name=definition.name,
+            )
+            return self._emit_result(request, result, level=messages.WARNING)
+
         if action == "stop_all":
             definition = get_object_or_404(
                 DataEntryDefinition,
@@ -805,6 +823,7 @@ class GatherGraphsPage(LoginRequiredMixin, View):
             {
                 "launcher_widget_url": reverse("gather_graphs_launcher_widget"),
                 "viewer_widget_url": reverse("gather_graphs_viewer_widget"),
+                "setup_widget_url": reverse("gather_graphs_setup_widget"),
             },
         )
 
@@ -834,6 +853,9 @@ class GatherGraphsLauncherWidget(LoginRequiredMixin, View):
                 "default_definition_id": default_definition_id,
                 "default_chart_url": default_chart_url,
                 "viewer_widget_url": reverse("gather_graphs_viewer_widget"),
+                "setup_widget_url": reverse("gather_graphs_setup_widget"),
+                "manage_widget_url": reverse("gather_graphs_manage_widget"),
+                "create_widget_url": reverse("gather_graphs_create_widget"),
                 "graphs_page_url": reverse("gather_graphs"),
                 "graph_types": GRAPH_TYPE_DEFINITIONS,
                 "widget_script_srcs": [static("js/gather-graphs-widgets.js")],
@@ -845,6 +867,73 @@ class GatherGraphsLauncherWidget(LoginRequiredMixin, View):
                     ("365d", "365 days"),
                     ("all", "All time"),
                 ),
+            },
+        )
+
+
+class GatherGraphsSetupWidget(LoginRequiredMixin, View):
+    def get(self, request):
+        return render(
+            request,
+            "mixins/wm/widget.html",
+            {
+                "title": "Setup",
+                "unique": f"gather-setup-{request.user.id}-{uuid.uuid4().hex[:8]}",
+                "window_content": "partials/gather-graphs-setup-widget.html",
+                "widget_icon": "fa-solid fa-sliders",
+                "widget_options": 'gs-w="4" gs-h="5" gs-x="8" gs-y="5"',
+                "manage_widget_url": reverse("gather_graphs_manage_widget"),
+                "create_widget_url": reverse("gather_graphs_create_widget"),
+            },
+        )
+
+
+class GatherGraphsCreateWidget(LoginRequiredMixin, View):
+    def get(self, request):
+        context = DataEntrySettingsPage.build_context_for_user(request.user)
+        return render(
+            request,
+            "mixins/wm/widget.html",
+            {
+                "title": "Add gatherer",
+                "unique": f"gather-create-{request.user.id}-{uuid.uuid4().hex[:8]}",
+                "window_content": "partials/gather-graphs-create-widget.html",
+                "widget_icon": "fa-solid fa-plus",
+                "widget_options": 'gs-w="6" gs-h="8" gs-x="0" gs-y="10"',
+                "entry_type_choices": context["entry_type_choices"],
+                "prompt_help_text": context["prompt_help_text"],
+                "schedule_suggestions": context["schedule_suggestions"],
+                "schedule_units": context["schedule_units"],
+                "widget_script_srcs": [static("js/gather-setup-widgets.js")],
+            },
+        )
+
+
+class GatherGraphsManageWidget(LoginRequiredMixin, View):
+    def get(self, request):
+        context = DataEntrySettingsPage.build_context_for_user(request.user)
+        if getattr(request, "htmx", False):
+            return render(
+                request,
+                "partials/gather-graphs-manage-widget.html",
+                {
+                    "definitions": context["definitions"],
+                    "active_run": context["active_run"],
+                    "gather_page_url": reverse("data_entry_settings"),
+                },
+            )
+        return render(
+            request,
+            "mixins/wm/widget.html",
+            {
+                "title": "Manage gatherers",
+                "unique": f"gather-manage-{request.user.id}-{uuid.uuid4().hex[:8]}",
+                "window_content": "partials/gather-graphs-manage-widget.html",
+                "widget_icon": "fa-solid fa-list-check",
+                "widget_options": 'gs-w="6" gs-h="8" gs-x="6" gs-y="10"',
+                "definitions": context["definitions"],
+                "active_run": context["active_run"],
+                "gather_page_url": reverse("data_entry_settings"),
             },
         )
 

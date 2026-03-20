@@ -110,6 +110,15 @@ REGISTRATION_OPEN = getenv("REGISTRATION_OPEN", "false").lower() in trues
 LAGO_API_KEY = getenv("LAGO_API_KEY", "")
 LAGO_ORG_ID = getenv("LAGO_ORG_ID", "")
 LAGO_URL = getenv("LAGO_URL", "")
+HUB_BILLING_INTERNAL_URL = (
+    getenv(
+        "HUB_BILLING_INTERNAL_URL",
+        "https://hub.zm.is/api/billing/internal/entitlements/lookup/",
+    )
+    or ""
+).strip()
+HUB_BILLING_INTERNAL_TOKEN = (getenv("HUB_BILLING_INTERNAL_TOKEN", "") or "").strip()
+HUB_BILLING_APP_KEY = (getenv("HUB_BILLING_APP_KEY", APP_SLUG) or APP_SLUG).strip() or APP_SLUG
 
 PROFILER = getenv("PROFILER", "false") in trues
 

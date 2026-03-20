@@ -5,11 +5,8 @@
       <div class="gia-page-header">
         <div>
           <h1 class="title is-4">Task Inbox</h1>
-          <p class="subtitle is-6">Canonical tasks live in GIA. Chats, XMPP, web UI, and agent tooling all operate on the same records.</p>
+          <p class="subtitle is-6">Tasks from chat and the web all land in the same inbox.</p>
         </div>
-      </div>
-      <div class="buttons" style="margin-bottom: 0.75rem;">
-        <a class="button is-small is-link is-light" href="{% url 'tasks_settings' %}{% if scope.person_id or scope.service or scope.identifier %}?{% if scope.person_id %}person={{ scope.person_id|urlencode }}{% endif %}{% if scope.service %}{% if scope.person_id %}&{% endif %}service={{ scope.service|urlencode }}{% endif %}{% if scope.identifier %}{% if scope.person_id or scope.service %}&{% endif %}identifier={{ scope.identifier|urlencode }}{% endif %}{% endif %}">Task Automation</a>
       </div>
       <div class="columns is-variable is-5">
         <div class="column is-4">

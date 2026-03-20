@@ -110,12 +110,6 @@ SETTINGS_NAVIGATION_TREE = (
                 "route_names": ("business_plan_inbox", "business_plan_editor"),
             },
             {
-                "key": "tasks",
-                "label": "Task Automation",
-                "href_name": "tasks_settings",
-                "route_names": ("tasks_settings",),
-            },
-            {
                 "key": "translation",
                 "label": "Translation",
                 "href_name": "translation_settings",

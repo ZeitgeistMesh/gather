@@ -552,6 +552,8 @@ async def create_definition(
     entry_type: str,
     schedule_expression: str = "",
     description: str = "",
+    default_prompt: str = "",
+    default_ai_enabled: bool = False,
 ):
     resolved_type = _resolve_entry_type(entry_type)
     if not resolved_type:
@@ -589,10 +591,14 @@ async def create_definition(
             description=str(description or "").strip(),
             entry_type=resolved_type,
             schedule_expression=schedule_value,
-            default_ai_enabled=resolved_type in {
-                DataEntryDefinition.EntryType.MANUAL_TEXT_AI,
-                DataEntryDefinition.EntryType.BULLET_POINTS_AI,
-            },
+            default_prompt=str(default_prompt or "").strip(),
+            default_ai_enabled=(
+                resolved_type in {
+                    DataEntryDefinition.EntryType.MANUAL_TEXT_AI,
+                    DataEntryDefinition.EntryType.BULLET_POINTS_AI,
+                }
+                or bool(default_ai_enabled and entry_type_supports_ai(resolved_type))
+            ),
         )
         return row, True
 
@@ -1004,6 +1010,64 @@ async def delete_definition(user, *, name: str):
         responses.append(f"Dismissed {queued_count} queued prompt(s) for '{deleted_name}'.")
     entry_label = "entry" if entry_count == 1 else "entries"
     responses.append(f"Deleted gatherer '{deleted_name}' and {entry_count} saved {entry_label}.")
+    return DataEntryActionResult(handled=True, responses=responses)
+
+
+async def purge_definition_records(user, *, name: str):
+    definition = await sync_to_async(_definition_any_by_name)(user, name)
+    if definition is None:
+        return DataEntryActionResult(
+            handled=True,
+            responses=[f"Gatherer '{name}' was not found."],
+        )
+
+    def _purge():
+        purgeable_runs = DataEntryRun.objects.filter(
+            user=user,
+            definition=definition,
+        ).exclude(
+            status__in=ACTIVE_RUN_STATUSES | SCHEDULED_RUN_STATUSES,
+        )
+        run_count = purgeable_runs.count()
+        entry_count = DataEntryEntry.objects.filter(
+            user=user,
+            definition=definition,
+            run__in=purgeable_runs,
+        ).count()
+        if run_count <= 0:
+            return str(definition.name or ""), 0, 0, False, False
+        purgeable_runs.delete()
+        has_active = DataEntryRun.objects.filter(
+            user=user,
+            definition=definition,
+            status__in=ACTIVE_RUN_STATUSES,
+        ).exists()
+        has_scheduled = DataEntryRun.objects.filter(
+            user=user,
+            definition=definition,
+            status__in=SCHEDULED_RUN_STATUSES,
+        ).exists()
+        return str(definition.name or ""), int(run_count), int(entry_count), bool(has_active), bool(has_scheduled)
+
+    (
+        definition_name,
+        run_count,
+        entry_count,
+        has_active,
+        has_scheduled,
+    ) = await sync_to_async(_purge, thread_sensitive=True)()
+    if run_count <= 0:
+        return DataEntryActionResult(
+            handled=True,
+            responses=[f"No saved records to purge for '{definition_name}'."],
+        )
+    entry_label = "entry" if entry_count == 1 else "entries"
+    run_label = "run" if run_count == 1 else "runs"
+    responses = [
+        f"Purged {entry_count} saved {entry_label} and {run_count} {run_label} from '{definition_name}'."
+    ]
+    if has_active or has_scheduled:
+        responses.append("The gatherer itself is still in place.")
     return DataEntryActionResult(handled=True, responses=responses)
 
 

@@ -96,14 +96,14 @@ CAPABILITY_SCOPES: tuple[CapabilityScope, ...] = (
         label="Task submissions from chat",
         description="Controls automatic task creation from inbound messages.",
         group="tasks",
-        owner_path="/settings/tasks/",
+        owner_path="/tasks/",
     ),
     CapabilityScope(
         key="tasks.commands",
         label="Task command verbs (.task/.undo/.epic)",
         description="Controls explicit task command verbs.",
         group="tasks",
-        owner_path="/settings/tasks/",
+        owner_path="/tasks/",
     ),
     CapabilityScope(
         key="command.bp",

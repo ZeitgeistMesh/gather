@@ -252,6 +252,21 @@ urlpatterns = [
         name="gather_graphs_viewer_widget",
     ),
     path(
+        "gather/graphs/widget/setup/",
+        data_entry.GatherGraphsSetupWidget.as_view(),
+        name="gather_graphs_setup_widget",
+    ),
+    path(
+        "gather/graphs/widget/create/",
+        data_entry.GatherGraphsCreateWidget.as_view(),
+        name="gather_graphs_create_widget",
+    ),
+    path(
+        "gather/graphs/widget/manage/",
+        data_entry.GatherGraphsManageWidget.as_view(),
+        name="gather_graphs_manage_widget",
+    ),
+    path(
         "settings/gather/graphs/widget/viewer/",
         RedirectView.as_view(
             pattern_name="gather_graphs_viewer_widget",
@@ -263,6 +278,30 @@ urlpatterns = [
         "gather/graphs/widget/chart/",
         data_entry.GatherGraphsChartWidget.as_view(),
         name="gather_graphs_chart_widget",
+    ),
+    path(
+        "settings/gather/graphs/widget/setup/",
+        RedirectView.as_view(
+            pattern_name="gather_graphs_setup_widget",
+            permanent=False,
+            query_string=True,
+        ),
+    ),
+    path(
+        "settings/gather/graphs/widget/create/",
+        RedirectView.as_view(
+            pattern_name="gather_graphs_create_widget",
+            permanent=False,
+            query_string=True,
+        ),
+    ),
+    path(
+        "settings/gather/graphs/widget/manage/",
+        RedirectView.as_view(
+            pattern_name="gather_graphs_manage_widget",
+            permanent=False,
+            query_string=True,
+        ),
     ),
     path(
         "settings/gather/graphs/widget/chart/",
@@ -509,7 +548,7 @@ urlpatterns = [
     ),
     path(
         "settings/tasks/",
-        tasks.TaskSettings.as_view(),
+        RedirectView.as_view(pattern_name="tasks_hub", permanent=False),
         name="tasks_settings",
     ),
     path(

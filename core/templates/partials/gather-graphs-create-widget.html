@@ -1,0 +1,121 @@
+<div
+  class="gia-gather-create-widget"
+  data-gia-gather-create-widget
+  hx-get="{% url 'gather_graphs_create_widget' %}"
+  hx-trigger="gatherersChanged from:body"
+  hx-swap="outerHTML show:none">
+  <form
+    method="post"
+    class="gia-gather-widget-form"
+    hx-post="{% url 'data_entry_settings' %}"
+    hx-swap="none">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="definition_create">
+
+    <div class="field">
+      <label class="label is-size-7" for="widget-gatherer-name">Name</label>
+      <div class="control">
+        <input id="widget-gatherer-name" class="input" name="name" placeholder="Pushups, Weight, Morning notes">
+      </div>
+    </div>
+
+    <div class="field">
+      <label class="label is-size-7" for="widget-gatherer-type">Type</label>
+      <div class="control">
+        <div class="select is-fullwidth">
+          <select id="widget-gatherer-type" name="entry_type" data-gia-gather-type>
+            {% for value, label in entry_type_choices %}
+              <option value="{{ value }}">{{ label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+    </div>
+
+    <div class="field">
+      <label class="label is-size-7">When should this appear?</label>
+      <div class="gia-segmented-control" data-gia-repeat-mode>
+        <input type="hidden" name="schedule_mode" value="daily_time" data-gia-repeat-mode-value>
+        <button class="gia-segmented-control-option is-active" type="button" data-gia-repeat-choice="daily_time">Daily time</button>
+        <button class="gia-segmented-control-option" type="button" data-gia-repeat-choice="custom">Custom</button>
+      </div>
+      <div class="gia-repeat-panel is-active" data-gia-repeat-panel="daily_time">
+        <div class="gia-time-entry" data-gia-time-group>
+          <input class="input gia-time-input" name="schedule_hour" inputmode="numeric" maxlength="2" placeholder="08" data-gia-time-part="hour">
+          <span class="gia-time-separator">:</span>
+          <input class="input gia-time-input" name="schedule_minute" inputmode="numeric" maxlength="2" placeholder="30" data-gia-time-part="minute">
+        </div>
+      </div>
+      <div class="gia-repeat-panel" data-gia-repeat-panel="custom">
+        <div class="gia-suggestion-row">
+          {% for suggestion in schedule_suggestions %}
+            <button
+              class="button is-small is-light gia-suggestion-chip"
+              type="button"
+              data-gia-custom-suggestion
+              data-gia-custom-value="{{ suggestion.value }}"
+              data-gia-custom-unit="{{ suggestion.unit }}">
+              <span class="icon is-small"><i class="fa-solid {{ suggestion.icon }}"></i></span>
+              <span>{{ suggestion.label }}</span>
+            </button>
+          {% endfor %}
+        </div>
+        <div class="gia-custom-interval-row">
+          <span class="gia-custom-interval-prefix">Every</span>
+          <input
+            class="input gia-custom-interval-value"
+            name="schedule_interval_value"
+            inputmode="decimal"
+            placeholder="4"
+            step="any"
+            data-gia-interval-value>
+          <div class="select is-fullwidth gia-custom-interval-unit">
+            <select name="schedule_interval_unit" data-gia-interval-unit>
+              {% for value, label in schedule_units %}
+                <option value="{{ value }}">{{ label }}</option>
+              {% endfor %}
+            </select>
+          </div>
+        </div>
+        <p class="help mb-0" data-gia-interval-preview>Manual only</p>
+      </div>
+    </div>
+
+    <div class="field">
+      <label class="label is-size-7" for="widget-gatherer-description">Description</label>
+      <div class="control">
+        <input id="widget-gatherer-description" class="input" name="description" placeholder="Optional context shown right before capture starts">
+      </div>
+    </div>
+
+    <div class="field">
+      <label class="label is-size-7" for="widget-gatherer-prompt">Default prompt</label>
+      <div class="control">
+        <textarea
+          id="widget-gatherer-prompt"
+          class="textarea"
+          name="default_prompt"
+          rows="3"
+          placeholder="Optional summarisation prompt"></textarea>
+      </div>
+      <p class="help mb-0">{{ prompt_help_text }}</p>
+    </div>
+
+    <div class="field">
+      <label class="label is-size-7" for="widget-default-ai-enabled">Finish with AI</label>
+      <div class="control">
+        <label class="checkbox is-size-7 gia-gather-toggle" data-gia-ai-toggle>
+          <span class="gia-gather-toggle-copy">Apply AI on submit</span>
+          <input id="widget-default-ai-enabled" type="checkbox" name="default_ai_enabled" value="1" data-gia-ai-checkbox>
+        </label>
+        <div class="gia-gather-toggle gia-gather-toggle-disabled is-size-7 is-hidden" data-gia-ai-unavailable>
+          <span class="gia-gather-toggle-copy">AI is not available for numeric gathers</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="buttons mb-0">
+      <button class="button is-link" type="submit">Create gatherer</button>
+    </div>
+  </form>
+</div>

@@ -66,6 +66,26 @@
         <span class="icon is-small"><i class="fa-solid fa-table"></i></span>
         <span>Open data viewer</span>
       </button>
+      <button
+        type="button"
+        class="button is-light gia-action-button js-widget-spawn-trigger"
+        data-widget-url="{{ create_widget_url }}"
+        hx-get="{{ create_widget_url }}"
+        hx-target="#widgets-here"
+        hx-swap="beforeend">
+        <span class="icon is-small"><i class="fa-solid fa-plus"></i></span>
+        <span>Add gatherer</span>
+      </button>
+      <button
+        type="button"
+        class="button is-light gia-action-button js-widget-spawn-trigger"
+        data-widget-url="{{ manage_widget_url }}"
+        hx-get="{{ manage_widget_url }}"
+        hx-target="#widgets-here"
+        hx-swap="beforeend">
+        <span class="icon is-small"><i class="fa-solid fa-list-check"></i></span>
+        <span>Manage gatherers</span>
+      </button>
     </div>
   {% else %}
     <article class="message is-light mb-0">

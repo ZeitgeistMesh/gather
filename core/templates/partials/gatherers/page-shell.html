@@ -275,6 +275,16 @@
                     method="post"
                     hx-post="{% url 'data_entry_settings' %}"
                     hx-swap="none"
+                    hx-confirm="Purge all saved captures and run history for {{ row.name }}? The gatherer itself will stay in place.">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="definition_purge_records">
+                    <input type="hidden" name="definition_id" value="{{ row.id }}">
+                    <button class="button is-small is-light gia-action-button" type="submit">Purge records</button>
+                  </form>
+                  <form
+                    method="post"
+                    hx-post="{% url 'data_entry_settings' %}"
+                    hx-swap="none"
                     hx-confirm="Delete {{ row.name }} and all of its saved captures?">
                     {% csrf_token %}
                     <input type="hidden" name="action" value="definition_delete">

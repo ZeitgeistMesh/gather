@@ -3931,7 +3931,7 @@ class ComposeToggleCommand(LoginRequiredMixin, View):
                 "enabled": bool(enabled),
                 "command_options": command_options,
                 "settings_url": (
-                    f"{reverse('tasks_settings')}?{urlencode({'service': service, 'identifier': channel_identifier})}"
+                    f"{reverse('tasks_hub')}?{urlencode({'service': service, 'identifier': channel_identifier})}"
                     if slug == "task_announce"
                     else scoped_settings_url
                 ),

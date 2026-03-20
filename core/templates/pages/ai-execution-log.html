@@ -23,6 +23,20 @@
         </div>
       </div>
 
+      {% if billing_gate %}
+        <article class="notification is-link is-light">
+          <div class="is-flex is-justify-content-space-between is-align-items-center" style="gap: 0.75rem; flex-wrap: wrap;">
+            <div>
+              <strong>Hub billing</strong>
+              <div class="is-size-7">
+                {{ billing_gate.plan_name|default:"Trial bootstrap" }}{% if billing_gate.trial_active and billing_gate.trial_ends_at %} · trial until {{ billing_gate.trial_ends_at }}{% endif %}
+              </div>
+            </div>
+            <a class="button is-small is-link" href="{{ billing_gate.manage_url }}">Manage in Hub</a>
+          </div>
+        </article>
+      {% endif %}
+
       <article class="notification is-light">
         <p class="is-size-7 has-text-grey-dark">Execution health at a glance</p>
         <div class="tags mt-2">

@@ -65,7 +65,7 @@
         <div class="content is-size-7">
           <p>This group has no derived tasks yet. To start populating this view:</p>
           <ol>
-            <li>Open <a href="{% url 'tasks_settings' %}?service={{ service }}&identifier={{ identifier|urlencode }}">Task Automation</a> and confirm this chat is mapped under <strong>Group Mapping</strong>.</li>
+            <li>Create or map a project above so this chat has a destination for new tasks.</li>
             <li>Send task-like messages in this group, for example: <code>task: ship v1</code>, <code>todo: write tests</code>, <code>please review PR</code>.</li>
             <li>Mark completion explicitly with a phrase + reference, for example: <code>done #12</code>, <code>completed #12</code>, <code>fixed #12</code>.</li>
             <li>Refresh this page; new derived tasks and events should appear automatically.</li>
