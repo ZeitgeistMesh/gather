@@ -13,6 +13,7 @@ from core.gateway.commands import (
 from core.gateway.definitions import (
     COMMAND_PREFIXES,
     CommandResolution,
+    ambiguous_command_candidates,
     command_definitions,
     help_lines_from_definitions,
     resolve_command,
@@ -293,6 +294,12 @@ async def dispatch_builtin_gateway_command(
             out(line)
         return result.handled
 
+    async def _pd_handler(_ctx, out):
+        result = await data_entry.persistent_done(user)
+        for line in result.responses:
+            out(line)
+        return result.handled
+
     async def _cancel_handler(_ctx, out):
         result = await data_entry.cancel_run(user)
         for line in result.responses:
@@ -365,6 +372,13 @@ async def dispatch_builtin_gateway_command(
         return result.handled
 
     if resolved is None:
+        if has_prefix:
+            ambiguous = ambiguous_command_candidates(text)
+            if ambiguous:
+                p = text[0]
+                options = ", ".join(f"{p}{name}" for name in ambiguous)
+                emit(f"Ambiguous command: {options}.")
+                return True
         suggestion = suggest_command(text) if has_prefix else None
         if suggestion is not None:
             primary, matched = suggestion
@@ -398,6 +412,7 @@ async def dispatch_builtin_gateway_command(
         "create": _create_handler,
         "start": _start_handler,
         "done": _done_handler,
+        "pd": _pd_handler,
         "cancel": _cancel_handler,
         "stopall": _stopall_handler,
         "delete": _delete_handler,

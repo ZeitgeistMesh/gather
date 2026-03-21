@@ -226,6 +226,75 @@ class DataEntryGatewayTests(TestCase):
         run = DataEntryRun.objects.get(user=self.user, definition=definition)
         self.assertEqual(DataEntryRun.Status.COLLECTING, run.status)
 
+    def test_start_persistent_run_reports_remaining_count(self):
+        definition = DataEntryDefinition.objects.create(
+            user=self.user,
+            name="journal",
+            normalized_name="journal",
+            entry_type=DataEntryDefinition.EntryType.MANUAL_TEXT,
+            settings={"persist_enabled": True, "persist_amount": 3},
+        )
+
+        rows = self._dispatch(".start journal")
+
+        rendered = "\n".join(rows)
+        self.assertIn("Started 'journal' (Manual Text).", rendered)
+        self.assertIn("Persist entries left including this one: 3.", rendered)
+        self.assertIn(".pd", rendered)
+
+        run = DataEntryRun.objects.get(user=self.user, definition=definition)
+        self.assertEqual(
+            {"persist_enabled": True, "persist_unlimited": False, "persist_remaining": 3},
+            run.settings,
+        )
+
+    def test_unlimited_persistent_run_reports_unlimited(self):
+        DataEntryDefinition.objects.create(
+            user=self.user,
+            name="journal",
+            normalized_name="journal",
+            entry_type=DataEntryDefinition.EntryType.MANUAL_TEXT,
+            settings={"persist_enabled": True, "persist_amount": 0},
+        )
+
+        rows = self._dispatch(".start journal")
+
+        rendered = "\n".join(rows)
+        self.assertIn("Persist entries left: unlimited.", rendered)
+        self.assertNotIn("Persist entries left including this one: 0.", rendered)
+
+    def test_persistent_integer_run_does_not_advertise_pd(self):
+        DataEntryDefinition.objects.create(
+            user=self.user,
+            name="workout",
+            normalized_name="workout",
+            entry_type=DataEntryDefinition.EntryType.INTEGER,
+            settings={"persist_enabled": True, "persist_amount": 3},
+        )
+
+        rows = self._dispatch(".start workout")
+
+        rendered = "\n".join(rows)
+        self.assertIn("Each message saves immediately.", rendered)
+        self.assertNotIn(".pd", rendered)
+
+    def test_pd_is_rejected_for_integer_gather(self):
+        DataEntryDefinition.objects.create(
+            user=self.user,
+            name="workout",
+            normalized_name="workout",
+            entry_type=DataEntryDefinition.EntryType.INTEGER,
+            settings={"persist_enabled": True, "persist_amount": 3},
+        )
+
+        self._dispatch(".start workout")
+        rows = self._dispatch(".pd")
+
+        self.assertEqual(
+            ["Persistent done is only available for text gathers that you finish manually."],
+            rows,
+        )
+
     def test_scheduler_queues_due_runs_without_interrupting_active_capture(self):
         due_definition = DataEntryDefinition.objects.create(
             user=self.user,
@@ -311,6 +380,80 @@ class DataEntryGatewayTests(TestCase):
             definition=next_definition,
         )
         self.assertEqual(DataEntryRun.Status.COLLECTING, promoted.status)
+
+    def test_finalize_persistent_run_continues_without_showing_zero_remaining(self):
+        definition = DataEntryDefinition.objects.create(
+            user=self.user,
+            name="journal",
+            normalized_name="journal",
+            entry_type=DataEntryDefinition.EntryType.MANUAL_TEXT,
+            settings={"persist_enabled": True, "persist_amount": 2},
+        )
+
+        self._dispatch(".start journal")
+        self._dispatch("first")
+
+        rows = self._dispatch(".done")
+
+        rendered = "\n".join(rows)
+        self.assertEqual(1, len(rows))
+        self.assertIn("Saved 'journal'.", rendered)
+        self.assertIn("Continued 'journal' (Manual Text).", rendered)
+        self.assertIn("Persist entries left including this one: 1.", rendered)
+        self.assertNotIn("Persist entries left including this one: 0.", rendered)
+        self.assertEqual(
+            1,
+            DataEntryRun.objects.filter(
+                user=self.user,
+                definition=definition,
+                status=DataEntryRun.Status.SUBMITTED,
+            ).count(),
+        )
+        self.assertEqual(
+            1,
+            DataEntryRun.objects.filter(
+                user=self.user,
+                definition=definition,
+                status=DataEntryRun.Status.COLLECTING,
+            ).count(),
+        )
+
+    def test_persistent_done_saves_current_entry_and_stops_chain(self):
+        definition = DataEntryDefinition.objects.create(
+            user=self.user,
+            name="journal",
+            normalized_name="journal",
+            entry_type=DataEntryDefinition.EntryType.MANUAL_TEXT,
+            settings={"persist_enabled": True, "persist_amount": 4},
+        )
+
+        self._dispatch(".start journal")
+        self._dispatch("first")
+
+        rows = self._dispatch("!pd")
+
+        rendered = "\n".join(rows)
+        self.assertIn("Saved 'journal'.", rendered)
+        self.assertNotIn("Continued 'journal'", rendered)
+        self.assertEqual(
+            1,
+            DataEntryEntry.objects.filter(user=self.user, definition=definition).count(),
+        )
+        self.assertEqual(
+            1,
+            DataEntryRun.objects.filter(
+                user=self.user,
+                definition=definition,
+                status=DataEntryRun.Status.SUBMITTED,
+            ).count(),
+        )
+        self.assertFalse(
+            DataEntryRun.objects.filter(
+                user=self.user,
+                definition=definition,
+                status=DataEntryRun.Status.COLLECTING,
+            ).exists()
+        )
 
     def test_dismiss_scheduled_runs_keeps_active_run(self):
         definition = DataEntryDefinition.objects.create(
@@ -482,6 +625,12 @@ class DataEntryGatewayTests(TestCase):
     def test_all_entry_types_can_be_captured(self):
         cases = [
             (
+                "trip_report",
+                "string",
+                ["checkpoint alpha"],
+                {"text": "checkpoint alpha", "transformed_text": "checkpoint alpha"},
+            ),
+            (
                 "journal",
                 "text",
                 ["line one", "line two", ".done"],
@@ -516,6 +665,18 @@ class DataEntryGatewayTests(TestCase):
                 "float",
                 ["7.5"],
                 {"value": 7.5},
+            ),
+            (
+                "morning_walk",
+                "bool",
+                ["yes"],
+                {"value": True},
+            ),
+            (
+                "did_not_do_it",
+                "bool",
+                ["nope"],
+                {"value": False},
             ),
             (
                 "photo",
@@ -570,5 +731,5 @@ class DataEntryGatewayTests(TestCase):
                 entry = DataEntryEntry.objects.get(user=self.user, run=run)
                 self.assertEqual(expected_payload, entry.structured_payload)
                 self.assertEqual(DataEntryRun.Status.SUBMITTED, run.status)
-                if entry_type in {"int", "float"}:
+                if entry_type in {"string", "int", "float"}:
                     self.assertTrue(any("Saved" in row for row in last_rows))

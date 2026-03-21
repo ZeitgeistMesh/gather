@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import timedelta
+from urllib.parse import urlencode
 
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.db import transaction
@@ -721,3 +722,22 @@ class TranslationPreview(LoginRequiredMixin, View):
                 "note": "Preview endpoint is non-mutating; final translation occurs in runtime sync.",
             }
         )
+
+
+class CommandRoutingRedirect(LoginRequiredMixin, View):
+    def _target_url(self, request):
+        service = str(
+            request.GET.get("service") or request.POST.get("service") or ""
+        ).strip()
+        identifier = str(
+            request.GET.get("identifier") or request.POST.get("identifier") or ""
+        ).strip()
+        if service and identifier:
+            return f"{reverse('compose_page')}?{urlencode({'service': service, 'identifier': identifier})}"
+        return reverse("compose_workspace")
+
+    def get(self, request):
+        return redirect(self._target_url(request))
+
+    def post(self, request):
+        return redirect(self._target_url(request))

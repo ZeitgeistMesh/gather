@@ -1277,18 +1277,119 @@ class SignalClient(ClientBase):
             catalog_error="",
         )
 
-    async def _refresh_runtime_catalog_safe(self) -> None:
-        try:
-            await self._refresh_runtime_catalog()
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            transport.update_runtime_state(
-                self.service,
-                catalog_error=str(exc).strip()[:300],
-                catalog_refreshed_at=int(time.time()),
+        await self._upsert_groups_from_catalog(group_rows)
+        await self._sync_contact_names_from_catalog(contact_rows)
+
+    async def _upsert_groups_from_catalog(self, group_rows: list) -> None:
+        """Ensure each Signal group has a Person + PersonIdentifier + PlatformChatLink."""
+        if not group_rows:
+            return
+        all_pis = await sync_to_async(list)(
+            PersonIdentifier.objects.filter(service="signal").select_related("user")
+        )
+        seen_user_ids: set = set()
+        users = []
+        for pi in all_pis:
+            if pi.user_id not in seen_user_ids:
+                seen_user_ids.add(pi.user_id)
+                users.append(pi.user)
+        if not users:
+            return
+
+        for user in users:
+            for group_row in group_rows:
+                group_id = str(group_row.get("id") or group_row.get("identifier") or "").strip()
+                group_name = str(group_row.get("name") or "").strip() or group_id or "Signal Group"
+                if not group_id:
+                    continue
+
+                # Ensure PersonIdentifier exists for this group
+                existing_pi = await sync_to_async(
+                    lambda: PersonIdentifier.objects.filter(
+                        user=user, service="signal", identifier=group_id
+                    ).select_related("person").first()
+                )()
+                if existing_pi is None:
+                    person = await sync_to_async(Person.objects.create)(
+                        user=user, name=group_name
+                    )
+                    existing_pi = await sync_to_async(PersonIdentifier.objects.create)(
+                        user=user, service="signal", identifier=group_id, person=person
+                    )
+                    self.log.info(
+                        "[Signal] created group Person+PI group_id=%s name=%s user=%s",
+                        group_id, group_name, user.id,
+                    )
+                # Never overwrite a manually-configured Person name
+
+                await sync_to_async(PlatformChatLink.objects.update_or_create)(
+                    user=user,
+                    service="signal",
+                    chat_identifier=group_id,
+                    defaults={
+                        "person": existing_pi.person,
+                        "person_identifier": existing_pi,
+                        "is_group": True,
+                        "chat_name": group_name,
+                    },
+                )
+
+        self.log.info("[Signal] upserted %d groups from catalog", len(group_rows))
+
+    async def _sync_contact_names_from_catalog(self, contact_rows: list) -> None:
+        """Update Person.name from signal-cli profile when the current name is auto-generated.
+        Never updates group identifiers or manually-set names."""
+        if not contact_rows:
+            return
+        for row in contact_rows:
+            catalog_name = str(row.get("name") or "").strip()
+            if not catalog_name:
+                continue
+            identifiers_list = list(row.get("identifiers") or [])
+            if not identifiers_list:
+                continue
+            # Skip group identifiers — group names are managed by _upsert_groups_from_catalog
+            if any(str(i or "").startswith("group.") for i in identifiers_list):
+                continue
+            pis = await sync_to_async(list)(
+                PersonIdentifier.objects.filter(
+                    service="signal", identifier__in=identifiers_list
+                ).select_related("person")
             )
-            self.log.warning("signal catalog refresh failed: %s", exc)
+            for pi in pis:
+                if str(pi.identifier or "").startswith("group."):
+                    continue
+                person = pi.person
+                current_name = str(person.name or "").strip()
+                # Only update if name looks auto-generated (empty, bare UUID/number, or "Signal …" prefix)
+                is_auto = (
+                    not current_name
+                    or current_name.startswith("Signal ")
+                    or current_name in identifiers_list
+                )
+                if is_auto and current_name != catalog_name:
+                    await sync_to_async(
+                        lambda: Person.objects.filter(id=person.id).update(name=catalog_name)
+                    )()
+                    self.log.info(
+                        "[Signal] updated contact name identifier=%s %r -> %r",
+                        pi.identifier, current_name, catalog_name,
+                    )
+
+    async def _refresh_runtime_catalog_safe(self) -> None:
+        while not self._stopping:
+            try:
+                await self._refresh_runtime_catalog()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                transport.update_runtime_state(
+                    self.service,
+                    catalog_error=str(exc).strip()[:300],
+                    catalog_refreshed_at=int(time.time()),
+                )
+                self.log.warning("signal catalog refresh failed: %s", exc)
+            await asyncio.sleep(300)  # refresh every 5 minutes
 
     async def _drain_runtime_commands(self):
         """Process queued runtime commands (e.g., web UI sends via composite router)."""
@@ -1640,6 +1741,23 @@ class SignalClient(ClientBase):
                 )
         return xmpp_attachments, compose_media_urls
 
+    def _group_sender_label(self, source_uuid: str, source_number: str) -> str:
+        """Return a human-readable label for the sender of a group message."""
+        contacts = transport.get_runtime_state(self.service).get("contacts") or []
+        for row in contacts:
+            if not isinstance(row, dict):
+                continue
+            row_uuid = str(row.get("uuid") or "").strip()
+            row_number = str(row.get("number") or "").strip()
+            row_name = str(row.get("name") or "").strip()
+            if not row_name:
+                continue
+            if source_uuid and row_uuid and source_uuid == row_uuid:
+                return row_name
+            if source_number and row_number and _digits_only(source_number) == _digits_only(row_number):
+                return row_name
+        return source_number or source_uuid or "?"
+
     async def _relay_signal_inbound_to_xmpp(
         self,
         *,
@@ -1649,6 +1767,7 @@ class SignalClient(ClientBase):
         compose_media_urls,
         source_uuid,
         source_number,
+        source_name="",
         ts,
     ):
         resolved_text_by_session = {}
@@ -1700,10 +1819,18 @@ class SignalClient(ClientBase):
                 resolved_text_by_session[session_key] = resolved_text
                 continue
 
+            is_group = str(identifier.identifier or "").startswith("group.")
+            xmpp_relay_text = relay_text
+            if is_group and (source_uuid or source_number or source_name):
+                sender_label = source_name or self._group_sender_label(source_uuid, source_number)
+                if xmpp_relay_text:
+                    xmpp_relay_text = f"{sender_label}: {xmpp_relay_text}"
+                else:
+                    xmpp_relay_text = sender_label
             uploaded_urls = await self.ur.xmpp.client.send_from_external(
                 user,
                 identifier,
-                relay_text,
+                xmpp_relay_text,
                 False,
                 attachments=xmpp_attachments,
                 source_ref={
@@ -2020,6 +2147,7 @@ class SignalClient(ClientBase):
             envelope.get("sourceUuid") or envelope.get("source") or ""
         ).strip()
         source_number = str(envelope.get("sourceNumber") or "").strip()
+        source_name = str(envelope.get("sourceName") or "").strip()
         bot_uuid = str(getattr(self.client, "bot_uuid", "") or "").strip()
         bot_phone = str(getattr(self.client, "phone_number", "") or "").strip()
         if source_uuid and bot_uuid and source_uuid == bot_uuid:
@@ -2205,6 +2333,7 @@ class SignalClient(ClientBase):
             compose_media_urls=compose_media_urls,
             source_uuid=source_uuid,
             source_number=source_number,
+            source_name=source_name,
             ts=ts,
         )
 

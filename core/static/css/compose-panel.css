@@ -9,6 +9,112 @@
   gap: 0.75rem;
 }
 
+.compose-shell .compose-shell-head-actions {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.compose-shell .compose-feature-menu {
+  position: relative;
+}
+
+.compose-shell .compose-feature-menu[open] > summary {
+  border-color: color-mix(in srgb, var(--bulma-link, #3273dc) 32%, var(--bulma-border, #dbdbdb));
+  background: var(--bulma-scheme-main, #fff);
+}
+
+.compose-shell .compose-feature-menu > summary {
+  list-style: none;
+}
+
+.compose-shell .compose-feature-menu > summary::-webkit-details-marker {
+  display: none;
+}
+
+.compose-shell .compose-feature-toggle {
+  gap: 0.35rem;
+}
+
+.compose-shell .compose-feature-popover {
+  position: absolute;
+  top: calc(100% + 0.45rem);
+  right: 0;
+  z-index: 20;
+  width: min(23rem, calc(100vw - 2rem));
+  padding: 0.85rem;
+  border: 1px solid var(--bulma-border, #dbdbdb);
+  border-radius: 1rem;
+  background: var(--bulma-scheme-main, #fff);
+  box-shadow: 0 18px 40px rgba(15, 23, 42, 0.14);
+}
+
+.compose-shell .compose-feature-popover-head {
+  margin-bottom: 0.55rem;
+}
+
+.compose-shell .compose-feature-popover-title,
+.compose-shell .compose-feature-title,
+.compose-shell .compose-feature-summary {
+  margin: 0;
+}
+
+.compose-shell .compose-feature-popover-title,
+.compose-shell .compose-feature-title {
+  font-weight: 600;
+}
+
+.compose-shell .compose-feature-popover-copy,
+.compose-shell .compose-feature-summary {
+  color: var(--bulma-text-weak, #6b7280);
+  font-size: 0.75rem;
+  line-height: 1.35;
+}
+
+.compose-shell .compose-feature-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.compose-shell .compose-feature-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.65rem 0.7rem;
+  border: 1px solid color-mix(in srgb, var(--bulma-border, #dbdbdb) 88%, transparent);
+  border-radius: 0.9rem;
+  background: var(--bulma-scheme-main-bis, #f7f8fa);
+}
+
+.compose-shell .compose-feature-copy {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.compose-shell .compose-feature-title-row {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.2rem;
+}
+
+.compose-shell .compose-feature-state {
+  border-radius: 999px;
+}
+
+.compose-shell .compose-feature-form {
+  flex: 0 0 auto;
+}
+
+.compose-shell .compose-feature-button {
+  border-color: color-mix(in srgb, var(--bulma-border, #dbdbdb) 85%, transparent);
+  background: var(--bulma-scheme-main, #fff);
+}
+
 .compose-shell .compose-shell-eyebrow,
 .compose-shell .compose-meta-line,
 .compose-shell .compose-empty,
@@ -393,6 +499,21 @@
 }
 
 @media (max-width: 768px) {
+  .compose-shell .compose-feature-popover {
+    position: static;
+    width: 100%;
+    margin-top: 0.45rem;
+  }
+
+  .compose-shell .compose-feature-row {
+    flex-direction: column;
+  }
+
+  .compose-shell .compose-feature-form,
+  .compose-shell .compose-feature-button {
+    width: 100%;
+  }
+
   .compose-shell .compose-context-row {
     flex-wrap: wrap;
   }

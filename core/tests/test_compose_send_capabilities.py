@@ -6,7 +6,21 @@ from unittest.mock import AsyncMock, patch
 from django.test import TestCase
 from django.urls import reverse
 
-from core.models import ChatSession, Message, Person, PersonIdentifier, User
+from core.models import (
+    BusinessPlanDocument,
+    ChatSession,
+    ChatTaskSource,
+    CommandAction,
+    CommandChannelBinding,
+    CommandProfile,
+    Message,
+    MessageEvent,
+    Person,
+    PersonIdentifier,
+    TaskProject,
+    User,
+    WorkspaceConversation,
+)
 from core.views.compose import COMPOSE_ASSET_VERSION
 
 
@@ -14,6 +28,43 @@ class ComposeSendCapabilityTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user("compose-send", "send@example.com", "pw")
         self.client.force_login(self.user)
+
+    def _enable_bp_for_signal_chat(self, identifier="+15551230000"):
+        person = Person.objects.create(user=self.user, name="BP Person")
+        person_identifier = PersonIdentifier.objects.create(
+            user=self.user,
+            person=person,
+            service="signal",
+            identifier=identifier,
+        )
+        profile = CommandProfile.objects.create(
+            user=self.user,
+            slug="bp",
+            name="Business Plan",
+            enabled=True,
+            trigger_token=".bp",
+            reply_required=True,
+            exact_match_only=True,
+        )
+        CommandChannelBinding.objects.create(
+            profile=profile,
+            direction="ingress",
+            service="signal",
+            channel_identifier=identifier,
+            enabled=True,
+        )
+        for action_type, position in (
+            ("extract_bp", 0),
+            ("save_document", 1),
+            ("post_result", 2),
+        ):
+            CommandAction.objects.create(
+                profile=profile,
+                action_type=action_type,
+                enabled=True,
+                position=position,
+            )
+        return person, person_identifier
 
     @patch("core.views.compose.transport.enqueue_runtime_command")
     @patch("core.views.compose.transport.send_message_raw", new_callable=AsyncMock)
@@ -107,6 +158,136 @@ class ComposeSendCapabilityTests(TestCase):
         self.assertNotIn("data-engage-send-url=", content)
         self.assertNotIn("compose-ticks", content)
         self.assertNotIn("compose-receipt-modal", content)
+
+    def test_compose_page_shows_chat_feature_controls(self):
+        project = TaskProject.objects.create(user=self.user, name="Compose Tasks")
+        ChatTaskSource.objects.create(
+            user=self.user,
+            service="signal",
+            channel_identifier="+15551230000",
+            project=project,
+            settings={"announce_task_id": True},
+            enabled=True,
+        )
+
+        response = self.client.get(
+            reverse("compose_page"),
+            {
+                "service": "signal",
+                "identifier": "+15551230000",
+            },
+        )
+
+        self.assertEqual(200, response.status_code)
+        content = response.content.decode("utf-8")
+        self.assertIn("Features", content)
+        self.assertIn("Business Plans", content)
+        self.assertIn("Tasks", content)
+        self.assertIn("Task ID replies", content)
+        self.assertIn(reverse("compose_toggle_command"), content)
+
+    def test_compose_toggle_command_hx_returns_feature_controls_partial(self):
+        response = self.client.post(
+            reverse("compose_toggle_command"),
+            {
+                "service": "signal",
+                "identifier": "+15551230000",
+                "slug": "bp",
+                "enabled": "1",
+                "panel_id": "compose-panel-test",
+            },
+            HTTP_HX_REQUEST="true",
+        )
+
+        self.assertEqual(200, response.status_code)
+        content = response.content.decode("utf-8")
+        self.assertIn('id="compose-panel-test-feature-controls"', content)
+        self.assertIn("Business Plans", content)
+        self.assertIn("Disable", content)
+        self.assertIn("Business Plans enabled for this chat.", content)
+
+    @patch("core.views.compose.process_inbound_translation", new_callable=AsyncMock)
+    @patch("core.views.compose.process_inbound_assist", new_callable=AsyncMock)
+    @patch("core.views.compose.transport.enqueue_runtime_command")
+    @patch("core.views.compose.transport.get_runtime_client")
+    @patch("core.views.compose.transport.send_message_raw", new_callable=AsyncMock)
+    def test_compose_send_surfaces_bp_reply_requirement(
+        self,
+        mocked_send_message_raw,
+        mocked_get_runtime_client,
+        mocked_enqueue_runtime_command,
+        mocked_process_inbound_assist,
+        mocked_process_inbound_translation,
+    ):
+        person, _person_identifier = self._enable_bp_for_signal_chat()
+        mocked_get_runtime_client.return_value = object()
+        mocked_send_message_raw.return_value = 1234567890
+        mocked_enqueue_runtime_command.return_value = "notify-1"
+
+        response = self.client.post(
+            reverse("compose_send"),
+            {
+                "service": "signal",
+                "identifier": "+15551230000",
+                "person": str(person.id),
+                "text": ".bp",
+                "failsafe_arm": "1",
+                "failsafe_confirm": "1",
+            },
+        )
+
+        self.assertEqual(200, response.status_code)
+        self.assertContains(
+            response,
+            "Business Plans needs a reply target here.",
+        )
+        payload = json.loads(response.headers["HX-Trigger"])["composeSendResult"]
+        self.assertTrue(payload["ok"])
+        self.assertEqual("warning", payload["level"])
+        self.assertFalse(BusinessPlanDocument.objects.exists())
+        mocked_process_inbound_assist.assert_awaited()
+        mocked_process_inbound_translation.assert_awaited()
+
+    @patch("core.views.compose.process_inbound_translation", new_callable=AsyncMock)
+    @patch("core.views.compose.process_inbound_assist", new_callable=AsyncMock)
+    @patch("core.views.compose.transport.enqueue_runtime_command")
+    @patch("core.views.compose.transport.get_runtime_client")
+    @patch("core.views.compose.transport.send_message_raw", new_callable=AsyncMock)
+    def test_compose_send_confirms_bp_document_saved(
+        self,
+        mocked_send_message_raw,
+        mocked_get_runtime_client,
+        mocked_enqueue_runtime_command,
+        mocked_process_inbound_assist,
+        mocked_process_inbound_translation,
+    ):
+        person, _person_identifier = self._enable_bp_for_signal_chat()
+        mocked_get_runtime_client.return_value = object()
+        mocked_send_message_raw.return_value = 1234567890
+        mocked_enqueue_runtime_command.return_value = "notify-2"
+
+        response = self.client.post(
+            reverse("compose_send"),
+            {
+                "service": "signal",
+                "identifier": "+15551230000",
+                "person": str(person.id),
+                "text": ".bp set direct plan body",
+                "failsafe_arm": "1",
+                "failsafe_confirm": "1",
+            },
+        )
+
+        self.assertEqual(200, response.status_code)
+        self.assertContains(response, "Business plan saved to Business Plans.")
+        payload = json.loads(response.headers["HX-Trigger"])["composeSendResult"]
+        self.assertTrue(payload["ok"])
+        self.assertEqual("success", payload["level"])
+        doc = BusinessPlanDocument.objects.get()
+        self.assertEqual("direct plan body", doc.content_markdown)
+        self.assertEqual("web", doc.source_service)
+        mocked_process_inbound_assist.assert_awaited()
+        mocked_process_inbound_translation.assert_awaited()
 
     def test_compose_widget_declares_compose_assets_on_widget_shell(self):
         response = self.client.get(
@@ -370,3 +551,100 @@ class ComposeSendCapabilityTests(TestCase):
         html = str(payload.get("messages_html") or "")
         self.assertIn("Reply to: Anchor message for reply preview", html)
         self.assertNotIn("data-reply-preview=", html)
+
+    def test_compose_thread_does_not_render_non_image_url_only_text_as_image(self):
+        person = Person.objects.create(user=self.user, name="URL Contact")
+        identifier = PersonIdentifier.objects.create(
+            user=self.user,
+            person=person,
+            service="whatsapp",
+            identifier="447490296227",
+        )
+        session = ChatSession.objects.create(user=self.user, identifier=identifier)
+        url = (
+            "https://e.customeriomail.com/e/c/"
+            "eyJlbWFpbF9pZCI6ImRnU3ByUWtBQUktQ0VvNkNFZ0djMGdwRGhOQlFxRENuUVVZekFrZz0i/"
+            "55116ac87e9ba5f4a641e314540c5c064a7c2dc8c2f997459fdf69b4a1fea7b4"
+        )
+        Message.objects.create(
+            user=self.user,
+            session=session,
+            sender_uuid="447490296227@s.whatsapp.net",
+            text=url,
+            ts=1710000003000,
+            custom_author="CONTACT",
+            source_service="whatsapp",
+            source_chat_id="447490296227@s.whatsapp.net",
+        )
+
+        response = self.client.get(
+            reverse("compose_thread"),
+            {
+                "service": "whatsapp",
+                "identifier": "447490296227",
+            },
+        )
+
+        self.assertEqual(200, response.status_code)
+        html = str(response.json().get("messages_html") or "")
+        self.assertIn(url, html)
+        self.assertNotIn('class="compose-image"', html)
+
+    def test_compose_thread_recovers_image_from_platform_event_metadata_for_url_only_text(self):
+        person = Person.objects.create(user=self.user, name="Recovered Image Contact")
+        identifier = PersonIdentifier.objects.create(
+            user=self.user,
+            person=person,
+            service="whatsapp",
+            identifier="447490296227",
+        )
+        session = ChatSession.objects.create(user=self.user, identifier=identifier)
+        message = Message.objects.create(
+            user=self.user,
+            session=session,
+            sender_uuid="contact",
+            text="https://share.zm.is/file_share/opaque-image-token",
+            ts=1710000004000,
+            custom_author="CONTACT",
+            source_service="whatsapp",
+            source_chat_id="447490296227@s.whatsapp.net",
+        )
+        conversation = WorkspaceConversation.objects.create(
+            user=self.user,
+            platform_type="whatsapp",
+            title="Recovered Image Thread",
+            platform_thread_id="recovered-image-thread",
+        )
+        MessageEvent.objects.create(
+            user=self.user,
+            conversation=conversation,
+            ts=1710000004000,
+            direction="in",
+            text="",
+            source_system="whatsapp",
+            attachments=[
+                {
+                    "url": "https://share.zm.is/file_share/opaque-image-token",
+                    "content_type": "image/png",
+                    "filename": "screenshot.png",
+                }
+            ],
+            raw_payload_ref={},
+        )
+
+        response = self.client.get(
+            reverse("compose_thread"),
+            {
+                "service": "whatsapp",
+                "identifier": "447490296227",
+            },
+        )
+
+        self.assertEqual(200, response.status_code)
+        html = str(response.json().get("messages_html") or "")
+        self.assertIn('class="compose-image"', html)
+        self.assertIn("compose-image-fallback is-hidden", html)
+        self.assertNotIn(
+            '<p class="compose-body is-size-7">https://share.zm.is/file_share/opaque-image-token</p>',
+            html,
+        )

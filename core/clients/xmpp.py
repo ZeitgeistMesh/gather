@@ -2,6 +2,7 @@ import asyncio
 import base64
 import json
 import logging
+import mimetypes
 import os
 import re
 import time
@@ -175,7 +176,10 @@ def _filename_from_url(url_value):
 
 
 def _content_type_from_filename_or_url(url_value, default="application/octet-stream"):
-    _ = url_value
+    if url_value:
+        guessed, _ = mimetypes.guess_type(str(url_value))
+        if guessed:
+            return guessed
     return str(default or "application/octet-stream")
 
 
@@ -692,16 +696,20 @@ class XMPPComponent(ComponentXMPP):
 
     async def send_sent_carbon_copy(
         self, *, user_jid, contact_jid, body_text, attachment_url=None
-    ) -> bool:
+    ) -> str | None:
+        """Send a privileged carbon copy of an outgoing message.
+
+        Returns the XMPP message ID on success, None on failure.
+        """
         if not self._can_send_privileged_messages(user_jid):
             self.log.debug(
                 "Skipping sent carbon copy for %s: outgoing message privilege unavailable",
                 user_jid,
             )
-            return False
+            return None
         plugin = self.plugin.get("xep_0356", None)
         if plugin is None:
-            return False
+            return None
         try:
             msg = self._build_privileged_outbound_message(
                 user_jid=user_jid,
@@ -709,6 +717,7 @@ class XMPPComponent(ComponentXMPP):
                 body_text=body_text,
                 attachment_url=attachment_url,
             )
+            xmpp_id = str(msg.get("id") or uuid.uuid4().hex)
             domain = str(user_jid.split("@", 1)[1] if "@" in user_jid else "").strip()
             perms = plugin.granted_privileges.get(domain) if domain else None
             if perms is not None and perms.message == MessagePermission.OUTGOING:
@@ -720,7 +729,7 @@ class XMPPComponent(ComponentXMPP):
                 user_jid,
                 contact_jid,
             )
-            return True
+            return xmpp_id
         except Exception as exc:
             self.log.warning(
                 "Failed to send privileged carbon copy user=%s contact=%s: %s",
@@ -728,7 +737,7 @@ class XMPPComponent(ComponentXMPP):
                 contact_jid,
                 exc,
             )
-            return False
+            return None
 
     async def enable_carbons(self):
         """Enable XMPP Message Carbons (XEP-0280)"""
@@ -2937,25 +2946,12 @@ class XMPPComponent(ComponentXMPP):
         except Exception as exc:
             self.log.warning("XMPP relay OMEMO settings lookup failed: %s", exc)
         if is_outgoing_message:
-            xmpp_id = await self.send_xmpp_message(
-                recipient_jid,
-                sender_jid,
-                f"YOU: {text}",
-                use_omemo_encryption=relay_encrypt_with_omemo,
+            carbon_xmpp_id = await self.send_sent_carbon_copy(
+                user_jid=recipient_jid,
+                contact_jid=sender_jid,
+                body_text=text,
             )
-            try:
-                await self.send_sent_carbon_copy(
-                    user_jid=recipient_jid,
-                    contact_jid=sender_jid,
-                    body_text=text,
-                )
-            except Exception as exc:
-                self.log.warning(
-                    "Sent carbon copy failed after fallback relay user=%s contact=%s: %s",
-                    recipient_jid,
-                    sender_jid,
-                    exc,
-                )
+            xmpp_id = carbon_xmpp_id or uuid.uuid4().hex
             transport.record_bridge_mapping(
                 user_id=user.id,
                 person_id=person_identifier.person_id,

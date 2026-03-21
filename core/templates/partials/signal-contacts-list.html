@@ -1,58 +1,30 @@
-{% load pretty %}
+{% include 'mixins/partials/notify.html' %}
 
-{% load cache %}
-
-{% cache 600 objects_signal_account_detail request.user.id object %}
-  {% include 'mixins/partials/notify.html' %}
-
-  {% if object_list is not None %}
-    <table
-      class="table is-fullwidth is-hoverable">
-      <thead>
+{% if object_list is not None %}
+  <table class="table is-fullwidth is-hoverable">
+    <thead>
+      <tr>
         <th>name</th>
         <th>number</th>
-        <th>uuid</th>
         <th>verified</th>
-        <th>blocked</th>
-      </thead>
+      </tr>
+    </thead>
+    <tbody>
       {% for item in object_list.contacts %}
         <tr>
-          <td>{{ item.name }}</td>
-          <td>{{ item.number }}</td>
-          <td>
-            <a
-              class="has-text-grey button nowrap-child"
-              onclick="window.prompt('Copy to clipboard: Ctrl+C, Enter', '{{ item.uuid }}');">
-              <span class="icon" title="Copy to clipboard" aria-label="Copy to clipboard">
-                <i class="fa-solid fa-copy" aria-hidden="true"></i>
-              </span>
-            </a>
-          </td>
+          <td>{{ item.name|default:item.uuid }}</td>
+          <td>{{ item.number|default:"—" }}</td>
           <td>
             {% if item.identity.status == "TRUSTED_VERIFIED" %}
-              <span class="icon">
-                <i class="fa-solid fa-check"></i>
-              </span>
+              <span class="icon has-text-success" title="Verified"><i class="fa-solid fa-check"></i></span>
             {% else %}
-              <span class="icon">
-                <i class="fa-solid fa-xmark"></i>
-              </span>
-            {% endif %}
-          </td>
-          <td>
-            {% if item.blocked %}
-              <span class="icon">
-                <i class="fa-solid fa-check"></i>
-              </span>
-            {% else %}
-              <span class="icon">
-                <i class="fa-solid fa-xmark"></i>
-              </span>
+              <span class="icon has-text-grey" title="Not verified"><i class="fa-solid fa-xmark"></i></span>
             {% endif %}
           </td>
         </tr>
+      {% empty %}
+        <tr><td colspan="3" class="has-text-grey">No contacts</td></tr>
       {% endfor %}
-
-    </table>
-  {% endif %}
-{% endcache %}
+    </tbody>
+  </table>
+{% endif %}

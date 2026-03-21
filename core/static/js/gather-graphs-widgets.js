@@ -157,6 +157,14 @@
     }
     root.dataset.gatherChartBound = "1";
 
+    var panel = root.closest(".gia-widget-panel");
+    if (panel && chartData.title) {
+      var titleEl = panel.querySelector(".gia-widget-title");
+      if (titleEl) {
+        titleEl.textContent = chartData.title;
+      }
+    }
+
     var definitionSelect = root.querySelector("[data-gather-chart-definition]");
     var typeSelect = root.querySelector("[data-gather-chart-type]");
     var css = window.getComputedStyle(document.documentElement);
@@ -187,9 +195,9 @@
         maintainAspectRatio: false,
         layout: {
           padding: {
-            bottom: 18,
-            left: 4,
-            right: 6
+            bottom: 30,
+            left: 8,
+            right: 10
           }
         },
         plugins: {
@@ -206,7 +214,7 @@
               autoSkip: true,
               maxTicksLimit: 8,
               color: axisTextStrong,
-              padding: 10,
+              padding: 14,
               font: {
                 size: 13,
                 weight: "500"
@@ -254,10 +262,14 @@
 
     function reload(kind) {
       var url = chartReloadUrl(root, chartData, kind);
-      var shell = getWidgetShell(root);
-      if (url && shell && window.htmx) {
-        window.htmx.ajax("GET", url, { target: shell, swap: "outerHTML" });
+      if (!url || !window.htmx) {
+        return;
       }
+      var control = root.closest(".gia-widget-control");
+      if (!control) {
+        return;
+      }
+      window.htmx.ajax("GET", url + "&fragment=1", { target: control, swap: "innerHTML" });
     }
 
     if (definitionSelect) {
@@ -284,22 +296,61 @@
     root.dataset.gatherGraphsLauncherBound = "1";
     var definitionSelect = root.querySelector("[data-gather-graphs-definition]");
     var rangeSelect = root.querySelector("[data-gather-graphs-range]");
-    root.querySelectorAll("[data-gather-chart-kind]").forEach(function (button) {
-      button.addEventListener("click", function () {
-        var definition = definitionSelect ? definitionSelect.value : "";
-        var rangeKey = rangeSelect ? rangeSelect.value : "90d";
-        if (!definition) {
-          return;
-        }
-        var kind = button.getAttribute("data-gather-chart-kind") || "line";
-        var url = "/gather/graphs/widget/chart/?definition="
-          + encodeURIComponent(definition)
-          + "&chart=" + encodeURIComponent(kind)
-          + "&range=" + encodeURIComponent(rangeKey);
-        button.setAttribute("data-widget-url", url);
-        button.setAttribute("hx-get", url);
-      });
+    var endpoint = root.getAttribute("data-gather-chart-endpoint") || "/gather/graphs/widget/chart/";
+
+    function getChartUrl(kind) {
+      var definition = definitionSelect ? definitionSelect.value : "";
+      var rangeKey = rangeSelect ? rangeSelect.value : "90d";
+      if (!definition) {
+        return "";
+      }
+      return endpoint
+        + "?definition="
+        + encodeURIComponent(definition)
+        + "&chart=" + encodeURIComponent(kind)
+        + "&range=" + encodeURIComponent(rangeKey);
+    }
+
+    root.addEventListener("click", function (event) {
+      var button = event.target.closest("[data-gather-chart-kind]");
+      if (!button) {
+        return;
+      }
+      var url = getChartUrl(button.getAttribute("data-gather-chart-kind") || "line");
+      if (!url || !window.htmx) {
+        return;
+      }
+      var target = document.getElementById("widgets-here");
+      if (!target) {
+        return;
+      }
+      event.stopPropagation();
+      window.htmx.ajax("GET", url, { target: target, swap: "beforeend" });
     });
+
+    function syncLauncherButtons() {
+      root.querySelectorAll("[data-gather-chart-kind]").forEach(function (button) {
+        var url = getChartUrl(button.getAttribute("data-gather-chart-kind") || "line");
+        if (url) {
+          button.setAttribute("data-widget-url", url);
+          button.setAttribute("hx-get", url);
+        } else {
+          button.removeAttribute("data-widget-url");
+          button.removeAttribute("hx-get");
+        }
+      });
+      if (window.giaEnableWidgetSpawnButtons) {
+        window.giaEnableWidgetSpawnButtons(root);
+      }
+    }
+
+    if (definitionSelect) {
+      definitionSelect.addEventListener("change", syncLauncherButtons);
+    }
+    if (rangeSelect) {
+      rangeSelect.addEventListener("change", syncLauncherButtons);
+    }
+    syncLauncherButtons();
   }
 
   function scan(scope) {
@@ -320,6 +371,22 @@
 
   document.addEventListener("gia:widget-ready", function (event) {
     scan((event && event.detail && event.detail.root) || document);
+  });
+
+  document.addEventListener("htmx:afterSwap", function (event) {
+    var target = event && event.detail ? event.detail.target : null;
+    if (!target || !target.querySelector) {
+      return;
+    }
+    // Only bind chart widgets that are NOT inside a pending widget shell.
+    // Widgets inside .js-gia-widget-shell are about to be cloned by processWidgetShell;
+    // binding them now would set gatherChartBound on the original, which gets copied
+    // to the clone and prevents bindChartWidget from running after gia:widget-ready.
+    target.querySelectorAll("[data-gather-chart-widget]").forEach(function (el) {
+      if (!el.closest(".js-gia-widget-shell")) {
+        bindChartWidget(el);
+      }
+    });
   });
 
   document.addEventListener("htmx:beforeSwap", function (event) {

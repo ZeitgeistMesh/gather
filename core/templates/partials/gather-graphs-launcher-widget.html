@@ -1,5 +1,6 @@
 <div
   class="gia-workspace-launcher gia-gather-graphs-launcher"
+  data-gather-chart-endpoint="{% url 'gather_graphs_chart_widget' %}"
   data-gather-graphs-launcher>
   <div class="content is-small">
     <p class="mb-2">
@@ -42,12 +43,9 @@
         <button
           type="button"
           class="button is-light gia-action-button js-widget-spawn-trigger gia-gather-graph-type-button"
-          {% if default_definition_id %}
-          data-widget-url="{% url 'gather_graphs_chart_widget' %}?definition={{ default_definition_id }}&chart={{ graph_type.key }}&range=90d"
-          hx-get="{% url 'gather_graphs_chart_widget' %}?definition={{ default_definition_id }}&chart={{ graph_type.key }}&range=90d"
           hx-target="#widgets-here"
           hx-swap="beforeend"
-          {% endif %}
+          data-widget-url="{% url 'gather_graphs_chart_widget' %}"
           data-gather-chart-kind="{{ graph_type.key }}">
           <span class="icon is-small"><i class="fa-solid {{ graph_type.icon }}"></i></span>
           <span>{{ graph_type.label }}</span>

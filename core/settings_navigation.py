@@ -95,19 +95,13 @@ SETTINGS_NAVIGATION_TREE = (
     {
         "key": "modules",
         "label": "Modules",
-        "href_name": "command_routing",
+        "href_name": "business_plan_inbox",
         "children": (
-            {
-                "key": "command_routing",
-                "label": "Commands",
-                "href_name": "command_routing",
-                "route_names": ("modules_settings", "command_routing"),
-            },
             {
                 "key": "business_plans",
                 "label": "Business Plans",
                 "href_name": "business_plan_inbox",
-                "route_names": ("business_plan_inbox", "business_plan_editor"),
+                "route_names": ("modules_settings", "business_plan_inbox", "business_plan_editor"),
             },
             {
                 "key": "translation",

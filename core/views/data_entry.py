@@ -21,6 +21,13 @@ from core.models import DataEntryDefinition, DataEntryEntry, DataEntryRun
 
 
 GATHER_GRAPH_WS_TOKEN_SALT = "gather-graphs-ws-v1"
+GATHER_ASSET_VERSION = "20260321b"
+
+
+def _versioned_gather_asset(path: str) -> str:
+    return f"{static(path)}?v={GATHER_ASSET_VERSION}"
+
+
 GRAPH_TYPE_DEFINITIONS = (
     {
         "key": "line",
@@ -460,6 +467,10 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
             "details": "Free text with AI enabled on submit by default.",
         },
         {
+            "label": "String",
+            "details": "One text message per capture. Saves immediately after each message.",
+        },
+        {
             "label": "Bullet Points",
             "details": "One bullet point per message. Stays open until you finish with .done.",
         },
@@ -474,6 +485,10 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
         {
             "label": "Float",
             "details": "Decimal numbers. Saves immediately after one valid value. AI is not available.",
+        },
+        {
+            "label": "Boolean",
+            "details": "Yes/no question. Saves immediately after any response. Truthy: y, yes, true, done, ya, ye, 1. Everything else is falsy. AI is not available.",
         },
         {
             "label": "Image",
@@ -519,6 +534,39 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
             request.POST.get("schedule_interval_unit"),
         )
 
+    @staticmethod
+    def _resolve_window_hour(value):
+        """Parse a schedule window hour value (0–23) or return None if blank/invalid."""
+        text = str(value or "").strip()
+        if not text:
+            return None
+        try:
+            hour = int(text)
+        except (ValueError, TypeError):
+            return None
+        if 0 <= hour <= 23:
+            return hour
+        return None
+
+    @classmethod
+    def _resolve_persist_configuration(cls, request, *, fallback_amount: int = 1):
+        persist_enabled = bool(request.POST.get("persist_enabled") or "")
+        if persist_enabled:
+            persist_amount = data_entry_gateway.normalize_persist_amount(
+                request.POST.get("persist_amount"),
+                default=None,
+            )
+            if persist_amount is None:
+                return False, fallback_amount, "Persist amount must be a whole number 0 or greater."
+            return True, int(persist_amount), ""
+        persist_amount = data_entry_gateway.normalize_persist_amount(
+            request.POST.get("persist_amount"),
+            default=fallback_amount,
+        )
+        if persist_amount is None:
+            persist_amount = fallback_amount
+        return False, int(persist_amount), ""
+
     @classmethod
     def build_context_for_user(cls, user):
         definitions = list(
@@ -541,6 +589,8 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
                 row.schedule_hour_value,
                 row.schedule_minute_value,
             ) = cls._split_schedule(row.schedule_expression)
+            row.persist_enabled = data_entry_gateway.definition_persist_enabled(row)
+            row.persist_amount = data_entry_gateway.definition_persist_amount(row)
         recent_runs = list(
             DataEntryRun.objects.filter(user=user)
             .select_related("definition")
@@ -622,6 +672,10 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
 
         if action == "definition_create":
             schedule_expression = self._resolve_schedule_expression(request)
+            persist_enabled, persist_amount, persist_error = self._resolve_persist_configuration(
+                request,
+                fallback_amount=1,
+            )
             if daily_time_selected and not schedule_expression:
                 if getattr(request, "htmx", False):
                     return self._notify_response(
@@ -637,8 +691,17 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
                         request,
                         ["Enter a valid custom interval."],
                         level=messages.ERROR,
-                    )
+                )
                 messages.error(request, "Enter a valid custom interval.")
+                return redirect("data_entry_settings")
+            if persist_error:
+                if getattr(request, "htmx", False):
+                    return self._notify_response(
+                        request,
+                        [persist_error],
+                        level=messages.ERROR,
+                    )
+                messages.error(request, persist_error)
                 return redirect("data_entry_settings")
             result = async_to_sync(data_entry_gateway.create_definition)(
                 request.user,
@@ -648,6 +711,8 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
                 description=str(request.POST.get("description") or "").strip(),
                 default_prompt=str(request.POST.get("default_prompt") or "").strip(),
                 default_ai_enabled=bool(request.POST.get("default_ai_enabled") or ""),
+                persist_enabled=persist_enabled,
+                persist_amount=persist_amount,
             )
             return self._emit_result(request, result)
 
@@ -676,6 +741,10 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
                 user=request.user,
             )
             schedule_expression = self._resolve_schedule_expression(request)
+            persist_enabled, persist_amount, persist_error = self._resolve_persist_configuration(
+                request,
+                fallback_amount=data_entry_gateway.definition_persist_amount(definition),
+            )
             if daily_time_selected and not schedule_expression:
                 if getattr(request, "htmx", False):
                     return self._notify_response(
@@ -708,6 +777,15 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
                     "Unknown schedule. Try a daily time or a custom interval like every 4 hours.",
                 )
                 return redirect("data_entry_settings")
+            if persist_error:
+                if getattr(request, "htmx", False):
+                    return self._notify_response(
+                        request,
+                        [persist_error],
+                        level=messages.ERROR,
+                    )
+                messages.error(request, persist_error)
+                return redirect("data_entry_settings")
             definition.schedule_expression = schedule_expression
             definition.default_ai_enabled = bool(
                 request.POST.get("default_ai_enabled") or ""
@@ -716,12 +794,26 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
                 request.POST.get("default_prompt") or ""
             ).strip()
             definition.description = str(request.POST.get("description") or "").strip()
+            definition.settings = data_entry_gateway.definition_settings_with_persist(
+                definition.settings,
+                persist_enabled=persist_enabled,
+                persist_amount=persist_amount,
+            )
+            definition.schedule_window_start = self._resolve_window_hour(
+                request.POST.get("schedule_window_start")
+            )
+            definition.schedule_window_end = self._resolve_window_hour(
+                request.POST.get("schedule_window_end")
+            )
             definition.save(
                 update_fields=[
                     "schedule_expression",
                     "default_ai_enabled",
                     "default_prompt",
                     "description",
+                    "settings",
+                    "schedule_window_start",
+                    "schedule_window_end",
                     "updated_at",
                 ]
             )
@@ -824,6 +916,7 @@ class GatherGraphsPage(LoginRequiredMixin, View):
                 "launcher_widget_url": reverse("gather_graphs_launcher_widget"),
                 "viewer_widget_url": reverse("gather_graphs_viewer_widget"),
                 "setup_widget_url": reverse("gather_graphs_setup_widget"),
+                "gather_asset_version": GATHER_ASSET_VERSION,
             },
         )
 
@@ -858,7 +951,7 @@ class GatherGraphsLauncherWidget(LoginRequiredMixin, View):
                 "create_widget_url": reverse("gather_graphs_create_widget"),
                 "graphs_page_url": reverse("gather_graphs"),
                 "graph_types": GRAPH_TYPE_DEFINITIONS,
-                "widget_script_srcs": [static("js/gather-graphs-widgets.js")],
+                "widget_script_srcs": [_versioned_gather_asset("js/gather-graphs-widgets.js")],
                 "range_options": (
                     ("24h", "24 hours"),
                     ("7d", "7 days"),
@@ -904,7 +997,7 @@ class GatherGraphsCreateWidget(LoginRequiredMixin, View):
                 "prompt_help_text": context["prompt_help_text"],
                 "schedule_suggestions": context["schedule_suggestions"],
                 "schedule_units": context["schedule_units"],
-                "widget_script_srcs": [static("js/gather-setup-widgets.js")],
+                "widget_script_srcs": [_versioned_gather_asset("js/gather-setup-widgets.js")],
             },
         )
 
@@ -992,7 +1085,7 @@ class GatherGraphsViewerWidget(LoginRequiredMixin, View):
                     "custom": "Custom range",
                 }.get(range_key, "Last 90 days"),
                 "gather_graph_ws_token": _gather_graph_ws_token(request.user),
-                "widget_script_srcs": [static("js/gather-graphs-live.js")],
+                "widget_script_srcs": [_versioned_gather_asset("js/gather-graphs-live.js")],
             },
         )
 
@@ -1057,25 +1150,24 @@ class GatherGraphsChartWidget(LoginRequiredMixin, View):
 
         suffix = selected_definition.normalized_name if selected_definition is not None else "empty"
         chart_payload_script_id = f"gather-chart-payload-{uuid.uuid4().hex[:12]}"
-        return render(
-            request,
-            "mixins/wm/widget.html",
-            {
-                "title": chart_payload["title"],
-                "unique": f"gather-graph-{suffix}-{graph_spec['key']}-{uuid.uuid4().hex[:8]}",
-                "window_content": "partials/gather-graphs-chart-widget.html",
-                "widget_icon": f"fa-solid {graph_spec['icon']}",
-                "widget_options": 'gs-w="6" gs-h="6" gs-x="0" gs-y="5"',
-                "chart_payload": chart_payload,
-                "chart_payload_script_id": chart_payload_script_id,
-                "definitions": definitions,
-                "selected_definition_id": chart_payload["definition_id"],
-                "graph_types": GRAPH_TYPE_DEFINITIONS,
-                "graph_type": graph_spec["key"],
-                "widget_script_srcs": [
-                    static("js/chart.js"),
-                    static("js/gather-graphs-widgets.js"),
-                ],
-                "widget_control_class": "gia-widget-control-no-scroll",
-            },
-        )
+        ctx = {
+            "title": chart_payload["title"],
+            "unique": f"gather-graph-{suffix}-{graph_spec['key']}-{uuid.uuid4().hex[:8]}",
+            "window_content": "partials/gather-graphs-chart-widget.html",
+            "widget_icon": f"fa-solid {graph_spec['icon']}",
+            "widget_options": 'gs-w="6" gs-h="6" gs-x="0" gs-y="5"',
+            "chart_payload": chart_payload,
+            "chart_payload_script_id": chart_payload_script_id,
+            "definitions": definitions,
+            "selected_definition_id": chart_payload["definition_id"],
+            "graph_types": GRAPH_TYPE_DEFINITIONS,
+            "graph_type": graph_spec["key"],
+            "widget_script_srcs": [
+                _versioned_gather_asset("js/chart.js"),
+                _versioned_gather_asset("js/gather-graphs-widgets.js"),
+            ],
+            "widget_control_class": "gia-widget-control-no-scroll",
+        }
+        if request.GET.get("fragment"):
+            return render(request, "partials/gather-graphs-chart-widget.html", ctx)
+        return render(request, "mixins/wm/widget.html", ctx)

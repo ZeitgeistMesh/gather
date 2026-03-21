@@ -275,8 +275,12 @@
       state.websocketReady = false;
     };
 
+    const pageHidden = function () {
+      return document.visibilityState === "hidden";
+    };
+
     const poll = async function (forceScroll) {
-      if (state.polling || state.websocketReady) {
+      if (state.polling || state.websocketReady || pageHidden()) {
         return;
       }
       state.polling = true;
@@ -349,7 +353,10 @@
 
     const setupWebSocket = function () {
       const wsPath = String(thread.dataset.wsUrl || "").trim();
-      if (!wsPath || !window.WebSocket) {
+      if (!wsPath || !window.WebSocket || pageHidden()) {
+        return;
+      }
+      if (state.socket && state.socket.readyState <= 1) {
         return;
       }
       try {
@@ -386,6 +393,15 @@
         state.websocketReady = false;
         state.socket = null;
       }
+    };
+
+    const handleVisibilityChange = function () {
+      if (pageHidden()) {
+        closeSocket();
+        return;
+      }
+      setupWebSocket();
+      poll(false);
     };
 
     const switchThreadContext = function (
@@ -568,9 +584,11 @@
       setHistoryLoader("", !thread.querySelector(".compose-row"));
       scrollToBottom(true);
       setupWebSocket();
+      document.addEventListener("visibilitychange", handleVisibilityChange);
 
       state.pollTimer = setInterval(function () {
         if (!document.getElementById(config.panelId)) {
+          document.removeEventListener("visibilitychange", handleVisibilityChange);
           if (window.GIAComposePanel) {
             window.GIAComposePanel.destroyPanel(config.panelId);
           }

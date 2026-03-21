@@ -105,6 +105,14 @@ BUILTIN_COMMAND_DEFINITIONS: tuple[CommandDefinition, ...] = (
         scope_key="gateway.data_entry.done",
     ),
     CommandDefinition(
+        name="pd",
+        aliases=("persistdone", "persistentdone"),
+        summary="Save the current entry and end the persistent run",
+        usage=".pd",
+        category="data_entry",
+        scope_key="gateway.data_entry.pd",
+    ),
+    CommandDefinition(
         name="cancel",
         aliases=("abort", "stop", "exit", "close"),
         summary="Cancel the active gather",
@@ -245,6 +253,43 @@ def resolve_command(
             tuple(args),
             via_alias="" if alias == spec.name else alias,
         )
+    return None
+
+
+def ambiguous_command_candidates(
+    value: str,
+    *,
+    definitions: tuple[CommandDefinition, ...] | None = None,
+) -> list[str] | None:
+    """Return sorted list of primary command names when token prefix-matches multiple commands.
+
+    Returns None if the token exactly matches a name/alias (not ambiguous), matches
+    exactly one command (not ambiguous), or matches nothing.
+    """
+    prefix, token, args = _normalize_command_text(value)
+    if not prefix or not token:
+        return None
+    definitions = definitions or BUILTIN_COMMAND_DEFINITIONS
+    arg_count = len(args)
+    # Exact name or alias match → resolve_command will handle it, not ambiguous
+    for spec in definitions:
+        if spec.name == token and arg_count_matches(spec, arg_count):
+            return None
+        for alias in spec.aliases:
+            if alias == token and arg_count_matches(spec, arg_count):
+                return None
+    # Collect all commands whose name or alias starts with the token
+    deduped: dict[str, None] = {}
+    for spec in definitions:
+        if not arg_count_matches(spec, arg_count):
+            continue
+        if spec.name.startswith(token):
+            deduped[spec.name] = None
+        for alias in spec.aliases:
+            if alias.startswith(token):
+                deduped[spec.name] = None
+    if len(deduped) > 1:
+        return sorted(deduped.keys())
     return None
 
 

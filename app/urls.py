@@ -188,7 +188,7 @@ urlpatterns = [
     ),
     path(
         "settings/command-routing/",
-        automation.CommandRoutingSettings.as_view(),
+        automation.CommandRoutingRedirect.as_view(),
         name="command_routing",
     ),
     path(

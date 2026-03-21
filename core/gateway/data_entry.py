@@ -36,6 +36,7 @@ ENTRY_TYPE_ALIASES = {
     "manual_text": DataEntryDefinition.EntryType.MANUAL_TEXT,
     "text_ai": DataEntryDefinition.EntryType.MANUAL_TEXT_AI,
     "manual_text_ai": DataEntryDefinition.EntryType.MANUAL_TEXT_AI,
+    "string": DataEntryDefinition.EntryType.STRING,
     "bullet": DataEntryDefinition.EntryType.BULLET_POINTS,
     "bullets": DataEntryDefinition.EntryType.BULLET_POINTS,
     "bullet_points": DataEntryDefinition.EntryType.BULLET_POINTS,
@@ -45,6 +46,8 @@ ENTRY_TYPE_ALIASES = {
     "int": DataEntryDefinition.EntryType.INTEGER,
     "integer": DataEntryDefinition.EntryType.INTEGER,
     "float": DataEntryDefinition.EntryType.FLOAT,
+    "bool": DataEntryDefinition.EntryType.BOOLEAN,
+    "boolean": DataEntryDefinition.EntryType.BOOLEAN,
     "image": DataEntryDefinition.EntryType.IMAGE,
     "video": DataEntryDefinition.EntryType.VIDEO,
     "audio": DataEntryDefinition.EntryType.AUDIO,
@@ -52,8 +55,22 @@ ENTRY_TYPE_ALIASES = {
 
 
 NON_AI_ENTRY_TYPES = {
+    DataEntryDefinition.EntryType.STRING,
     DataEntryDefinition.EntryType.INTEGER,
     DataEntryDefinition.EntryType.FLOAT,
+    DataEntryDefinition.EntryType.BOOLEAN,
+}
+
+AUTO_SUBMIT_ENTRY_TYPES = {
+    DataEntryDefinition.EntryType.STRING,
+    DataEntryDefinition.EntryType.INTEGER,
+    DataEntryDefinition.EntryType.FLOAT,
+    DataEntryDefinition.EntryType.BOOLEAN,
+}
+
+PERSISTENT_DONE_ENTRY_TYPES = {
+    DataEntryDefinition.EntryType.MANUAL_TEXT,
+    DataEntryDefinition.EntryType.MANUAL_TEXT_AI,
 }
 
 PROMPT_HELP_TEXT = (
@@ -70,6 +87,12 @@ NO_ACTIVE_GATHER_CAPTURE_FEEDBACK = (
 NO_EFFECT_COMMAND_FEEDBACK = (
     "Nothing changed. Use .help to see what you can do here."
 )
+
+DEFINITION_PERSIST_ENABLED_KEY = "persist_enabled"
+DEFINITION_PERSIST_AMOUNT_KEY = "persist_amount"
+RUN_PERSIST_ENABLED_KEY = "persist_enabled"
+RUN_PERSIST_REMAINING_KEY = "persist_remaining"
+RUN_PERSIST_UNLIMITED_KEY = "persist_unlimited"
 
 
 @dataclass(slots=True)
@@ -158,6 +181,113 @@ def inactive_feedback(*, attempted_command: bool) -> str:
     if attempted_command:
         return NO_ACTIVE_GATHER_COMMAND_FEEDBACK
     return NO_ACTIVE_GATHER_CAPTURE_FEEDBACK
+
+
+def normalize_persist_amount(value, *, default: int | None = 1) -> int | None:
+    if value is None:
+        text = ""
+    else:
+        text = str(value).strip()
+    if not text:
+        return default
+    if not re.fullmatch(r"-?\d+", text):
+        return None
+    amount = int(text)
+    if amount < 0:
+        return None
+    return amount
+
+
+def definition_persist_enabled(definition: DataEntryDefinition) -> bool:
+    settings = dict(getattr(definition, "settings", {}) or {})
+    return bool(settings.get(DEFINITION_PERSIST_ENABLED_KEY))
+
+
+def definition_persist_amount(definition: DataEntryDefinition) -> int:
+    settings = dict(getattr(definition, "settings", {}) or {})
+    amount = normalize_persist_amount(settings.get(DEFINITION_PERSIST_AMOUNT_KEY), default=1)
+    return int(amount if amount is not None else 1)
+
+
+def definition_settings_with_persist(
+    base_settings,
+    *,
+    persist_enabled: bool,
+    persist_amount: int,
+):
+    settings = dict(base_settings or {})
+    settings[DEFINITION_PERSIST_ENABLED_KEY] = bool(persist_enabled)
+    settings[DEFINITION_PERSIST_AMOUNT_KEY] = max(0, int(persist_amount or 0))
+    return settings
+
+
+def _initial_run_settings_for_definition(definition: DataEntryDefinition):
+    if not definition_persist_enabled(definition):
+        return {}
+    persist_amount = definition_persist_amount(definition)
+    settings = {
+        RUN_PERSIST_ENABLED_KEY: True,
+        RUN_PERSIST_UNLIMITED_KEY: persist_amount == 0,
+    }
+    if persist_amount > 0:
+        settings[RUN_PERSIST_REMAINING_KEY] = persist_amount
+    return settings
+
+
+def _persist_state_for_run(run: DataEntryRun) -> tuple[bool, bool, int]:
+    settings = dict(getattr(run, "settings", {}) or {})
+    enabled = bool(settings.get(RUN_PERSIST_ENABLED_KEY))
+    unlimited = bool(settings.get(RUN_PERSIST_UNLIMITED_KEY))
+    remaining = normalize_persist_amount(settings.get(RUN_PERSIST_REMAINING_KEY), default=0)
+    if unlimited and enabled:
+        return True, True, 0
+    if enabled and remaining and remaining > 0:
+        return True, False, int(remaining)
+    return False, False, 0
+
+
+def _persist_status_line(run: DataEntryRun) -> str:
+    enabled, unlimited, remaining = _persist_state_for_run(run)
+    if not enabled:
+        return ""
+    if unlimited:
+        return "Persist entries left: unlimited."
+    return f"Persist entries left including this one: {remaining}."
+
+
+def _run_supports_persistent_done(run: DataEntryRun | None) -> bool:
+    if run is None:
+        return False
+    return run.definition.entry_type in PERSISTENT_DONE_ENTRY_TYPES
+
+
+def _next_persist_run_settings(run: DataEntryRun):
+    enabled, unlimited, remaining = _persist_state_for_run(run)
+    if not enabled:
+        return None
+    if unlimited:
+        return {
+            RUN_PERSIST_ENABLED_KEY: True,
+            RUN_PERSIST_UNLIMITED_KEY: True,
+        }
+    if remaining <= 1:
+        return None
+    return {
+        RUN_PERSIST_ENABLED_KEY: True,
+        RUN_PERSIST_UNLIMITED_KEY: False,
+        RUN_PERSIST_REMAINING_KEY: remaining - 1,
+    }
+
+
+def _continuation_response_line(saved_run: DataEntryRun, next_run: DataEntryRun) -> str:
+    parts = [
+        f"Saved '{saved_run.definition.name}'.",
+        f"Continued '{next_run.definition.name}' ({_format_type_label(next_run.definition.entry_type)}).",
+    ]
+    persist_line = _persist_status_line(next_run)
+    if persist_line:
+        parts.append(persist_line)
+    return " ".join(parts)
 
 
 def _xmpp_user_domain() -> str:
@@ -485,6 +615,13 @@ def _render_fragment_text(run: DataEntryRun) -> str:
     return "\n".join(str(row.text or "") for row in rows).strip()
 
 
+_BOOL_TRUTHY = {"y", "1", "yes", "true", "done", "ya", "ye"}
+
+
+def _parse_bool(value: str) -> bool:
+    return value.strip().lower() in _BOOL_TRUTHY
+
+
 def _validate_numeric(entry_type: str, value: str) -> tuple[bool, str]:
     text = str(value or "").strip()
     if not text:
@@ -503,10 +640,14 @@ def _validate_numeric(entry_type: str, value: str) -> tuple[bool, str]:
 
 def _build_structured_payload(run: DataEntryRun, original_text: str, transformed_text: str):
     entry_type = str(run.definition.entry_type or "")
+    if entry_type == DataEntryDefinition.EntryType.STRING:
+        return {"text": original_text, "transformed_text": transformed_text}
     if entry_type == DataEntryDefinition.EntryType.INTEGER:
         return {"value": int(original_text.strip())}
     if entry_type == DataEntryDefinition.EntryType.FLOAT:
         return {"value": float(original_text.strip())}
+    if entry_type == DataEntryDefinition.EntryType.BOOLEAN:
+        return {"value": _parse_bool(original_text)}
     if entry_type in {
         DataEntryDefinition.EntryType.BULLET_POINTS,
         DataEntryDefinition.EntryType.BULLET_POINTS_AI,
@@ -554,13 +695,15 @@ async def create_definition(
     description: str = "",
     default_prompt: str = "",
     default_ai_enabled: bool = False,
+    persist_enabled: bool = False,
+    persist_amount=1,
 ):
     resolved_type = _resolve_entry_type(entry_type)
     if not resolved_type:
         return DataEntryActionResult(
             handled=True,
             responses=[
-                "Unknown type. Try text, text_ai, bullets, bullets_ai, int, float, image, video, or audio."
+                "Unknown type. Try text, text_ai, string, bullets, bullets_ai, int, float, image, video, or audio."
             ],
         )
 
@@ -576,6 +719,15 @@ async def create_definition(
     interval_value, interval_unit = split_interval_schedule_expression(schedule_value)
     if interval_value and interval_unit:
         schedule_value = format_interval_expression(interval_value, interval_unit)
+    resolved_persist_amount = normalize_persist_amount(
+        persist_amount,
+        default=1,
+    )
+    if resolved_persist_amount is None:
+        return DataEntryActionResult(
+            handled=True,
+            responses=["Persist amount must be a whole number 0 or greater."],
+        )
 
     def _create():
         existing = DataEntryDefinition.objects.filter(
@@ -598,6 +750,11 @@ async def create_definition(
                     DataEntryDefinition.EntryType.BULLET_POINTS_AI,
                 }
                 or bool(default_ai_enabled and entry_type_supports_ai(resolved_type))
+            ),
+            settings=definition_settings_with_persist(
+                {},
+                persist_enabled=bool(persist_enabled),
+                persist_amount=int(resolved_persist_amount),
             ),
         )
         return row, True
@@ -676,6 +833,7 @@ async def start_run(
             service=str(service or "xmpp"),
             channel_identifier=str(channel_identifier or ""),
             sender_identifier=str(sender_identifier or ""),
+            settings=_initial_run_settings_for_definition(definition),
         )
         return row, True, ""
 
@@ -762,7 +920,7 @@ async def append_fragment(
 
     run, fragment, code = await sync_to_async(_append)()
 
-    if is_numeric:
+    if run.definition.entry_type in AUTO_SUBMIT_ENTRY_TYPES:
         return await finalize_run(user)
     return DataEntryActionResult(handled=True, responses=[])
 
@@ -845,14 +1003,35 @@ def _promote_next_scheduled_run_sync(
     return run
 
 
-def _start_messages_for_run(run: DataEntryRun, *, verb: str = "Started") -> list[str]:
+def _start_messages_for_run(
+    run: DataEntryRun,
+    *,
+    verb: str = "Started",
+    include_help_line: bool = True,
+) -> list[str]:
+    persist_active, _persist_unlimited, _persist_remaining = _persist_state_for_run(run)
     lines = [
         f"{verb} '{run.definition.name}' ({_format_type_label(run.definition.entry_type)}).",
-        "Use .done to finish, .cancel to stop, .undo to remove the previous fragment, and .help for context-aware help.",
     ]
+    if include_help_line:
+        if persist_active and _run_supports_persistent_done(run):
+            lines.append(
+                "Use .done to save and continue, .pd to save and stop the persistent run, .cancel to stop without saving, .undo to remove the previous fragment, and .help for context-aware help."
+            )
+        elif run.definition.entry_type in AUTO_SUBMIT_ENTRY_TYPES:
+            lines.append(
+                "Each message saves immediately. Use .cancel to stop, .undo to remove the previous fragment, and .help for context-aware help."
+            )
+        else:
+            lines.append(
+                "Use .done to finish, .cancel to stop, .undo to remove the previous fragment, and .help for context-aware help."
+            )
     description = str(getattr(run.definition, "description", "") or "").strip()
     if description:
         lines.append(description)
+    persist_line = _persist_status_line(run)
+    if persist_line:
+        lines.append(persist_line)
     return lines
 
 
@@ -1254,10 +1433,15 @@ async def show_help(user):
             ],
         )
     type_label = _format_type_label(run.definition.entry_type)
+    persist_active, _persist_unlimited, _persist_remaining = _persist_state_for_run(run)
+    can_persist_done = persist_active and _run_supports_persistent_done(run)
     lines = [f"Active gather: {run.definition.name} ({type_label})."]
     description = str(getattr(run.definition, "description", "") or "").strip()
     if description:
         lines.append(description)
+    persist_line = _persist_status_line(run)
+    if persist_line:
+        lines.extend(["", persist_line])
     lines.extend(
         [
             "",
@@ -1266,6 +1450,12 @@ async def show_help(user):
             "",
             "Primary commands:",
             ".done",
+        ]
+    )
+    if can_persist_done:
+        lines.append(".pd")
+    lines.extend(
+        [
             ".cancel",
             ".stopall",
             ".delete <name>",
@@ -1274,6 +1464,12 @@ async def show_help(user):
             ".prompt",
             "",
             ".undo removes the previous fragment while you are capturing.",
+        ]
+    )
+    if can_persist_done:
+        lines.append(".pd saves this entry and ends the persistent run after this capture.")
+    lines.extend(
+        [
             "",
             PROMPT_HELP_TEXT,
             "",
@@ -1282,6 +1478,10 @@ async def show_help(user):
         ]
     )
     if run.definition.entry_type in {
+        DataEntryDefinition.EntryType.STRING,
+    }:
+        lines.extend(["", "Enter one text message. Each message is submitted immediately."])
+    elif run.definition.entry_type in {
         DataEntryDefinition.EntryType.INTEGER,
         DataEntryDefinition.EntryType.FLOAT,
     }:
@@ -1296,7 +1496,7 @@ async def show_help(user):
     return DataEntryActionResult(handled=True, responses=["\n".join(lines)])
 
 
-async def finalize_run(user):
+async def finalize_run(user, *, stop_persist: bool = False):
     run = await get_active_run(user)
     if run is None:
         return DataEntryActionResult(
@@ -1340,21 +1540,56 @@ async def finalize_run(user):
         run.status = DataEntryRun.Status.SUBMITTED
         run.completed_at = timezone.now()
         run.save(update_fields=["ai_enabled", "status", "completed_at", "updated_at"])
-        return run
+        next_run = None
+        if not stop_persist:
+            next_settings = _next_persist_run_settings(run)
+            if next_settings is not None:
+                next_run = DataEntryRun.objects.create(
+                    user=user,
+                    definition=run.definition,
+                    status=DataEntryRun.Status.COLLECTING,
+                    ai_enabled=bool(
+                        run.ai_enabled and entry_type_supports_ai(run.definition.entry_type)
+                    ),
+                    prompt_text=str(run.prompt_text or ""),
+                    service=str(run.service or "xmpp"),
+                    channel_identifier=str(run.channel_identifier or ""),
+                    sender_identifier=str(run.sender_identifier or ""),
+                    settings=next_settings,
+                )
+        return run, next_run
 
-    await sync_to_async(_finalize)()
-    responses = [f"Saved '{run.definition.name}'."]
-    next_result = await activate_next_scheduled_run(
-        user,
-        service="xmpp",
-        channel_identifier=xmpp_jid_for_user(user),
-        sender_identifier=xmpp_jid_for_user(user),
-    )
-    responses.extend(next_result.responses)
+    _saved_run, next_persist_run = await sync_to_async(_finalize)()
+    if next_persist_run is not None:
+        responses = [_continuation_response_line(run, next_persist_run)]
+    else:
+        responses = [f"Saved '{run.definition.name}'."]
+        next_result = await activate_next_scheduled_run(
+            user,
+            service="xmpp",
+            channel_identifier=xmpp_jid_for_user(user),
+            sender_identifier=xmpp_jid_for_user(user),
+        )
+        responses.extend(next_result.responses)
     return DataEntryActionResult(
         handled=True,
         responses=responses,
     )
+
+
+async def persistent_done(user):
+    run = await get_active_run(user)
+    if run is None:
+        return DataEntryActionResult(
+            handled=True,
+            responses=[inactive_feedback(attempted_command=True)],
+        )
+    if not _run_supports_persistent_done(run):
+        return DataEntryActionResult(
+            handled=True,
+            responses=["Persistent done is only available for text gathers that you finish manually."],
+        )
+    return await finalize_run(user, stop_persist=True)
 
 
 def enqueue_due_runs(*, now=None, service: str = "xmpp") -> dict:
@@ -1372,6 +1607,16 @@ def enqueue_due_runs(*, now=None, service: str = "xmpp") -> dict:
         next_due_at = next_due_at_for_definition(definition)
         if next_due_at is None or next_due_at > current_time:
             continue
+        window_start = definition.schedule_window_start
+        window_end = definition.schedule_window_end
+        if window_start is not None and window_end is not None:
+            local_hour = current_time.astimezone(timezone.get_current_timezone()).hour
+            if window_start <= window_end:
+                in_window = window_start <= local_hour < window_end
+            else:
+                in_window = local_hour >= window_start or local_hour < window_end
+            if not in_window:
+                continue
         existing_due = (
             DataEntryRun.objects.filter(
                 user=definition.user,
@@ -1392,6 +1637,7 @@ def enqueue_due_runs(*, now=None, service: str = "xmpp") -> dict:
             prompt_text=str(definition.default_prompt or ""),
             service=str(service or "xmpp"),
             scheduled_for=next_due_at,
+            settings=_initial_run_settings_for_definition(definition),
         )
         created_runs.append(run)
     return {"checked": checked, "created": len(created_runs), "runs": created_runs}

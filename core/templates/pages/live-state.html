@@ -322,9 +322,30 @@
   requestAnimationFrame(tick);
 
   // WebSocket.
+  var reconnectTimer = null;
+  var ws = null;
+
+  function clearReconnectTimer() {
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+  }
+
+  function closeSocket() {
+    clearReconnectTimer();
+    if (ws) {
+      try { ws.close(); } catch (e) {}
+      ws = null;
+    }
+  }
+
   function connect() {
+    if (document.visibilityState === "hidden") {
+      setStatus("idle", "paused");
+      return;
+    }
     setStatus("connecting", "connecting\u2026");
-    var ws;
     try {
       ws = new WebSocket((location.protocol === "https:" ? "wss" : "ws") + "://" + location.host + WS_URL);
     } catch (e) {
@@ -346,13 +367,28 @@
       }
     };
     ws.onclose = function () {
+      ws = null;
+      if (document.visibilityState === "hidden") {
+        setStatus("idle", "paused");
+        return;
+      }
       setStatus("error", "disconnected \u2014 reconnecting");
-      setTimeout(connect, 3000);
+      clearReconnectTimer();
+      reconnectTimer = setTimeout(connect, 3000);
     };
     ws.onerror = function () {
       setStatus("error", "error");
     };
   }
+
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "hidden") {
+      closeSocket();
+      setStatus("idle", "paused");
+      return;
+    }
+    connect();
+  });
 
   connect();
 })();

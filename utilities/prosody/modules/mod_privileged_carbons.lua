@@ -97,7 +97,7 @@ local function deliver_carbon_to_user_sessions(bare_jid, inner)
 			local copy = st.clone(carbon);
 			copy.attr.xmlns = "jabber:client";
 			copy.attr.to = session.full_jid;
-			session.rawsend(tostring(copy));
+			session.send(copy);
 			delivered = true;
 		end
 	end

@@ -102,9 +102,11 @@ async def gather_graphs_ws_application(scope, receive, send):
     _, last_seen = await sync_to_async(_serialize_entries)(user_id)
     disconnect_task = asyncio.create_task(receive())
 
+    poll_interval = 5.0
+
     while True:
         try:
-            done, _ = await asyncio.wait({disconnect_task}, timeout=1.0)
+            done, _ = await asyncio.wait({disconnect_task}, timeout=poll_interval)
             if disconnect_task in done:
                 event = disconnect_task.result()
                 if event and event.get("type") == "websocket.disconnect":

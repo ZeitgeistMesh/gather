@@ -105,7 +105,7 @@ async def live_state_ws_application(scope, receive, send):
     while True:
         event = None
         try:
-            event = await asyncio.wait_for(receive(), timeout=0.5)
+            event = await asyncio.wait_for(receive(), timeout=5.0)
         except asyncio.TimeoutError:
             event = None
 

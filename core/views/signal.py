@@ -327,11 +327,23 @@ class SignalChatsList(SuperUserRequiredMixin, ObjectList):
             user=self.request.user,
             service="signal",
             is_group=True,
-        ):
+        ).select_related("person_identifier__person", "person"):
             group_id = str(link.chat_identifier or "").strip()
             if not group_id:
                 continue
-            query = urlencode({"service": "signal", "identifier": group_id})
+            # Prefer the manually-configured person name; fall back to signal-cli group name
+            if link.person_identifier_id and link.person_identifier.person:
+                group_display_name = link.person_identifier.person.name
+                group_person_id = str(link.person_identifier.person_id)
+                query = urlencode({"service": "signal", "identifier": group_id, "person": group_person_id})
+            elif link.person_id and link.person:
+                group_display_name = link.person.name
+                group_person_id = str(link.person_id)
+                query = urlencode({"service": "signal", "identifier": group_id, "person": group_person_id})
+            else:
+                group_display_name = link.chat_name or group_id
+                group_person_id = ""
+                query = urlencode({"service": "signal", "identifier": group_id})
             rows.append(
                 {
                     "chat": None,
@@ -340,10 +352,11 @@ class SignalChatsList(SuperUserRequiredMixin, ObjectList):
                     "compose_widget_id": compose_widget_dom_id(
                         "signal",
                         group_id,
-                        None,
+                        group_person_id or None,
                     ),
-                    "ai_url": reverse("ai_workspace"),
-                    "person_name": "",
+                    "ai_url": f"{reverse('ai_workspace')}?person={group_person_id}" if group_person_id else reverse("ai_workspace"),
+                    "person_name": group_display_name,
+                    "person_id": group_person_id,
                     "manual_icon_class": "fa-solid fa-users",
                     "can_compose": True,
                     "match_url": "",
@@ -403,6 +416,7 @@ class SignalChatsList(SuperUserRequiredMixin, ObjectList):
                     if row.get("is_group"):
                         row["availability_label"] = aggregate_label
 
+        self.extra_context = {"show_availability": show_availability}
         return rows
 
 

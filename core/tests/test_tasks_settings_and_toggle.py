@@ -20,7 +20,9 @@ from core.models import (
 )
 from core.tasks.engine import process_inbound_task_intelligence
 from core.views.compose import (
+    _chat_feature_options_for_channel,
     _command_options_for_channel,
+    _toggle_task_capture_for_channel,
     _toggle_task_announce_for_channel,
 )
 from core.views.tasks import (
@@ -119,6 +121,32 @@ class TaskAnnounceToggleTests(TestCase):
         self.assertEqual("", err)
         self.source.refresh_from_db()
         self.assertTrue(bool(self.source.settings.get("announce_task_id")))
+
+    def test_toggle_task_capture_updates_source_settings(self):
+        ok, err = _toggle_task_capture_for_channel(
+            user=self.user,
+            service="whatsapp",
+            identifier="120363402761690215",
+            enabled=False,
+        )
+        self.assertTrue(ok)
+        self.assertEqual("", err)
+        self.source.refresh_from_db()
+        self.assertFalse(bool(self.source.enabled))
+        self.assertFalse(bool(self.source.settings.get("derive_enabled", True)))
+
+    def test_chat_feature_options_include_bp_and_tasks(self):
+        options = _chat_feature_options_for_channel(
+            self.user,
+            "whatsapp",
+            "120363402761690215",
+        )
+        by_slug = {str(row.get("slug") or ""): row for row in options}
+        self.assertIn("bp", by_slug)
+        self.assertIn("task_capture", by_slug)
+        self.assertIn("task_announce", by_slug)
+        self.assertEqual("Tasks", by_slug["task_capture"]["name"])
+        self.assertEqual("Task ID replies", by_slug["task_announce"]["name"])
 
     def test_command_options_include_bp_subcommands(self):
         options = _command_options_for_channel(

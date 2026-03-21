@@ -110,7 +110,7 @@ CAPABILITY_SCOPES: tuple[CapabilityScope, ...] = (
         label="Business plan command",
         description="Controls Business Plan command execution.",
         group="command",
-        owner_path="/settings/command-routing/",
+        owner_path="/compose/workspace/",
     ),
 )
 

@@ -538,14 +538,14 @@ a.panel-block:hover {
   display: inline-flex;
   align-items: center;
   justify-content: flex-start;
-  width: 4rem;
-  height: 1.95rem;
+  width: 2.05rem;
+  height: 2.05rem;
   flex: 0 0 auto;
 }
 
 .brand-theme-logo {
   display: block;
-  width: 4rem;
+  width: 2.05rem;
   height: auto;
   shape-rendering: geometricPrecision;
   text-rendering: geometricPrecision;
@@ -582,6 +582,7 @@ a.panel-block:hover {
   min-width: 8.25rem;
   max-width: 8.25rem;
   justify-content: flex-start;
+  text-align: left;
   border-radius: 1.1rem;
   border-color: var(--gia-border);
   background: color-mix(in srgb, var(--gia-surface-2) 90%, white 10%);
@@ -1905,6 +1906,7 @@ html.gia-has-workspace-root {
   position: relative;
   flex: 1 1 auto;
   min-height: 19rem;
+  padding-bottom: 0.75rem;
 }
 
 .gia-gather-chart-shell canvas {

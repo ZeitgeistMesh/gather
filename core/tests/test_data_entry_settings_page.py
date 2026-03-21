@@ -47,6 +47,9 @@ class DataEntrySettingsPageTests(TestCase):
         self.assertContains(response, "Purge records")
         self.assertNotContains(response, "Custom repeat")
         self.assertNotContains(response, "Capture flow")
+        self.assertContains(response, "Persist")
+        self.assertContains(response, "Use <code>0</code> for no limit.", html=True)
+        self.assertContains(response, "String")
 
     def test_post_create_definition(self):
         response = self.client.post(
@@ -64,6 +67,58 @@ class DataEntrySettingsPageTests(TestCase):
         definition = DataEntryDefinition.objects.get(user=self.user)
         self.assertEqual("pushups", definition.normalized_name)
         self.assertEqual("every 1 day", definition.schedule_expression)
+
+    def test_manual_only_gatherer_shows_manual_badge(self):
+        DataEntryDefinition.objects.create(
+            user=self.user,
+            name="workout",
+            normalized_name="workout",
+            entry_type=DataEntryDefinition.EntryType.INTEGER,
+            schedule_expression="",
+            active=True,
+        )
+
+        response = self.client.get(reverse("data_entry_settings"))
+
+        self.assertEqual(200, response.status_code)
+        self.assertContains(response, '<span class="tag is-link is-light">Manual</span>', html=True)
+
+    def test_post_create_definition_supports_persist_defaults(self):
+        response = self.client.post(
+            reverse("data_entry_settings"),
+            {
+                "action": "definition_create",
+                "name": "journal",
+                "entry_type": "manual_text",
+                "schedule_expression": "1d",
+                "persist_enabled": "1",
+                "persist_amount": "0",
+            },
+            follow=True,
+        )
+
+        self.assertEqual(200, response.status_code)
+        definition = DataEntryDefinition.objects.get(user=self.user)
+        self.assertTrue(definition.settings["persist_enabled"])
+        self.assertEqual(0, definition.settings["persist_amount"])
+
+    def test_post_create_definition_rejects_invalid_persist_amount(self):
+        response = self.client.post(
+            reverse("data_entry_settings"),
+            {
+                "action": "definition_create",
+                "name": "journal",
+                "entry_type": "manual_text",
+                "schedule_expression": "1d",
+                "persist_enabled": "1",
+                "persist_amount": "-3",
+            },
+            follow=True,
+        )
+
+        self.assertEqual(200, response.status_code)
+        self.assertContains(response, "Persist amount must be a whole number 0 or greater.")
+        self.assertFalse(DataEntryDefinition.objects.filter(user=self.user).exists())
 
     def test_post_create_definition_supports_prompt_and_ai_defaults(self):
         response = self.client.post(
@@ -250,6 +305,11 @@ class DataEntrySettingsPageTests(TestCase):
         self.assertContains(launcher, "Rolling average")
         self.assertContains(launcher, reverse("gather_graphs_create_widget"))
         self.assertContains(launcher, reverse("gather_graphs_manage_widget"))
+        self.assertContains(
+            launcher,
+            f'data-gather-chart-endpoint="{reverse("gather_graphs_chart_widget")}"',
+            html=False,
+        )
 
     def test_graph_setup_widget_renders_setup_cards(self):
         response = self.client.get(reverse("gather_graphs_setup_widget"))
@@ -265,6 +325,7 @@ class DataEntrySettingsPageTests(TestCase):
         self.assertContains(response, "Create gatherer")
         self.assertContains(response, "Default prompt")
         self.assertContains(response, "Finish with AI")
+        self.assertContains(response, "String")
 
     def test_graph_manage_widget_renders_existing_definitions(self):
         definition = DataEntryDefinition.objects.create(
@@ -559,6 +620,49 @@ class DataEntrySettingsPageTests(TestCase):
         self.assertEqual(200, response.status_code)
         definition.refresh_from_db()
         self.assertFalse(definition.default_ai_enabled)
+
+    def test_definition_defaults_updates_persist_settings(self):
+        definition = DataEntryDefinition.objects.create(
+            user=self.user,
+            name="journal",
+            normalized_name="journal",
+            entry_type=DataEntryDefinition.EntryType.MANUAL_TEXT,
+        )
+
+        response = self.client.post(
+            reverse("data_entry_settings"),
+            {
+                "action": "definition_defaults",
+                "definition_id": str(definition.id),
+                "schedule_preset": "daily_time",
+                "schedule_hour": "09",
+                "schedule_minute": "30",
+                "persist_enabled": "1",
+                "persist_amount": "3",
+            },
+            follow=True,
+        )
+
+        self.assertEqual(200, response.status_code)
+        definition.refresh_from_db()
+        self.assertTrue(definition.settings["persist_enabled"])
+        self.assertEqual(3, definition.settings["persist_amount"])
+
+    def test_definition_defaults_render_amount_disabled_when_persist_is_off(self):
+        definition = DataEntryDefinition.objects.create(
+            user=self.user,
+            name="journal",
+            normalized_name="journal",
+            entry_type=DataEntryDefinition.EntryType.MANUAL_TEXT,
+        )
+
+        response = self.client.get(reverse("data_entry_settings"))
+
+        self.assertEqual(200, response.status_code)
+        self.assertRegex(
+            response.content.decode(),
+            rf'id="persist-amount-{definition.id}"[^>]*disabled',
+        )
 
     def test_definition_defaults_accept_repeat_preset(self):
         definition = DataEntryDefinition.objects.create(

@@ -1,0 +1,34 @@
+<div id="{{ panel_id }}-feature-controls" class="compose-feature-popover">
+  <div class="compose-feature-popover-head">
+    <p class="compose-feature-popover-title">Chat features</p>
+    <p class="compose-feature-popover-copy">Turn features on for this chat without leaving Compose.</p>
+  </div>
+  <div class="compose-feature-list">
+    {% for feature in chat_feature_options %}
+      <div class="compose-feature-row">
+        <div class="compose-feature-copy">
+          <div class="compose-feature-title-row">
+            <p class="compose-feature-title">{{ feature.name }}</p>
+            <span class="tag is-light compose-feature-state{% if feature.enabled_here %} is-success{% endif %}">{{ feature.enabled_label }}</span>
+          </div>
+          <p class="compose-feature-summary">{{ feature.summary }}</p>
+        </div>
+        <form
+          class="compose-feature-form"
+          hx-post="{% url 'compose_toggle_command' %}"
+          hx-target="#{{ panel_id }}-feature-controls"
+          hx-swap="outerHTML"
+          hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'>
+          <input type="hidden" name="service" value="{{ service }}">
+          <input type="hidden" name="identifier" value="{{ identifier }}">
+          <input type="hidden" name="slug" value="{{ feature.slug }}">
+          <input type="hidden" name="panel_id" value="{{ panel_id }}">
+          <input type="hidden" name="enabled" value="{% if feature.enabled_here %}0{% else %}1{% endif %}">
+          <button class="button is-small is-light compose-feature-button" type="submit">
+            {% if feature.enabled_here %}Disable{% else %}Enable{% endif %}
+          </button>
+        </form>
+      </div>
+    {% endfor %}
+  </div>
+</div>

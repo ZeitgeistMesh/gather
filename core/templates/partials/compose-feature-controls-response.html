@@ -1,0 +1,4 @@
+{% include "partials/compose-feature-controls.html" %}
+{% if notice_message %}
+  {% include "mixins/partials/notify.html" with message=notice_message class=notice_class|default:'info' %}
+{% endif %}

@@ -15,6 +15,8 @@ from core.views.compose import (
     _serialize_messages_with_artifacts,
 )
 
+_WS_POLL_TIMEOUT = 5.0
+
 
 def _safe_int(value, default=0):
     try:
@@ -151,7 +153,6 @@ def _load_since(user_id, service, identifier, person_id, after_ts, limit):
 
     return {
         "messages": serialized_messages,
-        "messages_html": _render_compose_message_rows(serialized_messages),
         "last_ts": int(newest or after_ts or 0),
         "person_id": int(effective_person_id),
     }
@@ -202,7 +203,7 @@ async def compose_ws_application(scope, receive, send):
     while True:
         event = None
         try:
-            event = await asyncio.wait_for(receive(), timeout=1.2)
+            event = await asyncio.wait_for(receive(), timeout=_WS_POLL_TIMEOUT)
         except asyncio.TimeoutError:
             event = None
 

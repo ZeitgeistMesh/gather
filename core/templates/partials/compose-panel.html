@@ -66,9 +66,18 @@
         {{ service|title }} · {{ identifier }}
       </p>
     </div>
-    {% if behavioral_graphs_page_url %}
-      {% include "partials/behavioral-graph-launcher.html" with button_label="Graphs" show_widget_actions=behavioral_show_widget_actions default_widget_url=behavioral_graphs_widget_url default_page_url=behavioral_graphs_page_url graph_groups=behavioral_graph_groups %}
-    {% endif %}
+    <div class="compose-shell-head-actions">
+      <details class="compose-feature-menu">
+        <summary class="button is-small is-light compose-feature-toggle">
+          <span class="icon is-small"><i class="fa-solid fa-sliders"></i></span>
+          <span>Features</span>
+        </summary>
+        {% include "partials/compose-feature-controls.html" %}
+      </details>
+      {% if behavioral_graphs_page_url %}
+        {% include "partials/behavioral-graph-launcher.html" with button_label="Graphs" show_widget_actions=behavioral_show_widget_actions default_widget_url=behavioral_graphs_widget_url default_page_url=behavioral_graphs_page_url graph_groups=behavioral_graph_groups %}
+      {% endif %}
+    </div>
   </div>
 
   {% if signal_ingest_warning %}

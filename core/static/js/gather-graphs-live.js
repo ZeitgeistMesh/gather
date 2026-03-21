@@ -40,9 +40,41 @@
     }
 
     root.dataset.gatherLiveInitialized = "1";
+    root._gatherReconnectTimer = null;
+
+    function clearReconnectTimer() {
+      if (root._gatherReconnectTimer) {
+        window.clearTimeout(root._gatherReconnectTimer);
+        root._gatherReconnectTimer = null;
+      }
+    }
+
+    function closeSocket() {
+      clearReconnectTimer();
+      if (root._gatherSocket) {
+        try {
+          root._gatherSocket.close();
+        } catch (_error) {
+          // Ignore close errors during teardown.
+        }
+        delete root._gatherSocket;
+      }
+    }
+
+    function scheduleReconnect(delayMs) {
+      clearReconnectTimer();
+      root._gatherReconnectTimer = window.setTimeout(function () {
+        root._gatherReconnectTimer = null;
+        openSocket();
+      }, delayMs);
+    }
 
     function openSocket() {
       if (!root.isConnected) {
+        return;
+      }
+      if (document.visibilityState === "hidden") {
+        setStatus(root, "Paused", "tag is-light");
         return;
       }
       if (root._gatherSocket && root._gatherSocket.readyState <= 1) {
@@ -94,13 +126,29 @@
         if (!root.isConnected) {
           return;
         }
+        if (document.visibilityState === "hidden") {
+          setStatus(root, "Paused", "tag is-light");
+          return;
+        }
         setStatus(root, "Disconnected", "tag is-light");
-        window.setTimeout(function () {
-          openSocket();
-        }, 1000);
+        scheduleReconnect(2500);
       });
     }
 
+    function handleVisibilityChange() {
+      if (!root.isConnected) {
+        return;
+      }
+      if (document.visibilityState === "hidden") {
+        setStatus(root, "Paused", "tag is-light");
+        closeSocket();
+        return;
+      }
+      openSocket();
+    }
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    root._gatherVisibilityHandler = handleVisibilityChange;
     openSocket();
   }
 
@@ -125,6 +173,14 @@
       if (root._gatherSocket) {
         root._gatherSocket.close();
         delete root._gatherSocket;
+      }
+      if (root._gatherReconnectTimer) {
+        window.clearTimeout(root._gatherReconnectTimer);
+        root._gatherReconnectTimer = null;
+      }
+      if (root._gatherVisibilityHandler) {
+        document.removeEventListener("visibilitychange", root._gatherVisibilityHandler);
+        delete root._gatherVisibilityHandler;
       }
     });
   });

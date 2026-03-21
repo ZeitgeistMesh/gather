@@ -152,6 +152,33 @@
                 </div>
               </div>
             </div>
+            <div class="gia-gather-form-grid" data-gia-persist-control>
+              <div class="field">
+                <label class="label is-size-7" for="persist-enabled-create">Persist</label>
+                <div class="control">
+                  <label class="checkbox is-size-7 gia-gather-toggle" for="persist-enabled-create">
+                    <span class="gia-gather-toggle-copy">Continue straight into the next entry after each save</span>
+                    <input id="persist-enabled-create" type="checkbox" name="persist_enabled" value="1" data-gia-persist-enabled>
+                  </label>
+                </div>
+              </div>
+              <div class="field">
+                <label class="label is-size-7" for="persist-amount-create">Amount</label>
+                <div class="control">
+                  <input
+                    id="persist-amount-create"
+                    class="input"
+                    name="persist_amount"
+                    inputmode="numeric"
+                    min="0"
+                    step="1"
+                    value="1"
+                    data-gia-persist-amount
+                    disabled>
+                </div>
+                <p class="help mb-0">Use <code>0</code> for no limit.</p>
+              </div>
+            </div>
             <div class="buttons mb-0">
               <button class="button is-link" type="submit">Create Gatherer</button>
             </div>
@@ -176,6 +203,8 @@
                     <h3 class="title is-6 mb-0">{{ row.name }}</h3>
                     {% if active_run and active_run.definition_id == row.id %}
                       <span class="tag is-link is-light">Live</span>
+                    {% elif row.active and not row.schedule_expression %}
+                      <span class="tag is-link is-light">Manual</span>
                     {% elif row.active %}
                       <span class="tag is-success is-light">Active</span>
                     {% else %}
@@ -210,6 +239,16 @@
                     <span class="gia-gather-metric-label">Runs</span>
                     <span class="gia-gather-metric-value">{{ row.run_count }}</span>
                   </div>
+                  <div class="gia-gather-metric">
+                    <span class="gia-gather-metric-label">Persist</span>
+                    <span class="gia-gather-metric-value">{% if row.persist_enabled %}{% if row.persist_amount == 0 %}Unlimited{% else %}{{ row.persist_amount }}{% endif %}{% else %}Off{% endif %}</span>
+                  </div>
+                  {% if row.schedule_window_start is not None and row.schedule_window_end is not None %}
+                    <div class="gia-gather-metric">
+                      <span class="gia-gather-metric-label">Window</span>
+                      <span class="gia-gather-metric-value">{{ row.schedule_window_start }}:00 – {{ row.schedule_window_end }}:00</span>
+                    </div>
+                  {% endif %}
                   {% if row.queued_count %}
                     <div class="gia-gather-metric">
                       <span class="gia-gather-metric-label">Queued</span>
@@ -356,6 +395,48 @@
                         <button class="gia-segmented-control-option{% if row.schedule_mode == 'daily_time' %} is-active{% endif %}" type="button" data-gia-repeat-choice="daily_time">Daily time</button>
                         <button class="gia-segmented-control-option{% if row.schedule_mode != 'daily_time' %} is-active{% endif %}" type="button" data-gia-repeat-choice="custom">Custom</button>
                       </div>
+                      <div class="gia-gather-form-grid mt-3">
+                        <div class="field">
+                          <label class="label is-size-7" for="window-start-{{ row.id }}">
+                            Active from (hour)
+                            <details class="gia-inline-help">
+                              <summary aria-label="About active window">
+                                <span class="icon is-small"><i class="fa-solid fa-circle-question"></i></span>
+                              </summary>
+                              <div class="gia-inline-help-panel is-size-7">
+                                Set both start and end to restrict triggers to a time window. Leave blank to trigger at any hour. Use 0–23 (e.g. 9 for 9am, 22 for 10pm). End wraps midnight if end &lt; start.
+                              </div>
+                            </details>
+                          </label>
+                          <div class="control">
+                            <input
+                              id="window-start-{{ row.id }}"
+                              class="input"
+                              name="schedule_window_start"
+                              inputmode="numeric"
+                              min="0"
+                              max="23"
+                              step="1"
+                              placeholder="–"
+                              value="{{ row.schedule_window_start|default:'' }}">
+                          </div>
+                        </div>
+                        <div class="field">
+                          <label class="label is-size-7" for="window-end-{{ row.id }}">Active until (hour)</label>
+                          <div class="control">
+                            <input
+                              id="window-end-{{ row.id }}"
+                              class="input"
+                              name="schedule_window_end"
+                              inputmode="numeric"
+                              min="0"
+                              max="23"
+                              step="1"
+                              placeholder="–"
+                              value="{{ row.schedule_window_end|default:'' }}">
+                          </div>
+                        </div>
+                      </div>
                       <div class="gia-repeat-panel{% if row.schedule_mode == 'daily_time' %} is-active{% endif %}" data-gia-repeat-panel="daily_time">
                         <div class="gia-time-entry" data-gia-time-group>
                           <input class="input gia-time-input" name="schedule_hour" inputmode="numeric" maxlength="2" placeholder="08" value="{{ row.schedule_hour_value }}" data-gia-time-part="hour">
@@ -413,6 +494,39 @@
                           </label>
                         {% endif %}
                       </div>
+                    </div>
+                  </div>
+                  <div class="gia-gather-form-grid" data-gia-persist-control>
+                    <div class="field">
+                      <label class="label is-size-7" for="persist-enabled-{{ row.id }}">Persist</label>
+                      <div class="control">
+                        <label class="checkbox is-size-7 gia-gather-toggle" for="persist-enabled-{{ row.id }}">
+                          <span class="gia-gather-toggle-copy">Continue straight into the next entry after each save</span>
+                          <input
+                            id="persist-enabled-{{ row.id }}"
+                            type="checkbox"
+                            name="persist_enabled"
+                            value="1"
+                            {% if row.persist_enabled %}checked{% endif %}
+                            data-gia-persist-enabled>
+                        </label>
+                      </div>
+                    </div>
+                    <div class="field">
+                      <label class="label is-size-7" for="persist-amount-{{ row.id }}">Amount</label>
+                      <div class="control">
+                        <input
+                          id="persist-amount-{{ row.id }}"
+                          class="input"
+                          name="persist_amount"
+                          inputmode="numeric"
+                          min="0"
+                          step="1"
+                          value="{{ row.persist_amount }}"
+                          data-gia-persist-amount
+                          {% if not row.persist_enabled %}disabled{% endif %}>
+                      </div>
+                      <p class="help mb-0">Use <code>0</code> for no limit.</p>
                     </div>
                   </div>
                   <div class="buttons mb-0">
@@ -672,6 +786,20 @@
           textarea.rows = expanded ? 5 : 1;
           toggle.setAttribute("aria-expanded", expanded ? "true" : "false");
         });
+      });
+
+      shell.querySelectorAll("[data-gia-persist-control]").forEach(function(wrapper) {
+        const checkbox = wrapper.querySelector("[data-gia-persist-enabled]");
+        const amountInput = wrapper.querySelector("[data-gia-persist-amount]");
+        if (!checkbox || !amountInput) return;
+        function applyPersistState() {
+          const enabled = !!checkbox.checked;
+          amountInput.disabled = !enabled;
+          amountInput.readOnly = !enabled;
+          amountInput.setAttribute("aria-disabled", enabled ? "false" : "true");
+        }
+        checkbox.addEventListener("change", applyPersistState);
+        applyPersistState();
       });
 
       shell.querySelectorAll("[data-gather-edit-toggle]").forEach(function(button) {

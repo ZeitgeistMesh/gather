@@ -2174,10 +2174,12 @@ class DataEntryDefinition(models.Model):
     class EntryType(models.TextChoices):
         MANUAL_TEXT = "manual_text", "Manual Text"
         MANUAL_TEXT_AI = "manual_text_ai", "Manual Text (AI)"
+        STRING = "string", "String"
         BULLET_POINTS = "bullet_points", "Bullet Points"
         BULLET_POINTS_AI = "bullet_points_ai", "Bullet Points (AI)"
         INTEGER = "integer", "Integer"
         FLOAT = "float", "Float"
+        BOOLEAN = "boolean", "Boolean"
         IMAGE = "image", "Image"
         VIDEO = "video", "Video"
         AUDIO = "audio", "Audio"
@@ -2193,6 +2195,16 @@ class DataEntryDefinition(models.Model):
     description = models.TextField(blank=True, default="")
     entry_type = models.CharField(max_length=32, choices=EntryType.choices)
     schedule_expression = models.CharField(max_length=255, blank=True, default="")
+    schedule_window_start = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        help_text="Only trigger at or after this hour (0–23, local time). Leave blank to trigger at any hour.",
+    )
+    schedule_window_end = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        help_text="Only trigger before this hour (0–23, local time). Leave blank to trigger at any hour.",
+    )
     default_ai_enabled = models.BooleanField(default=False)
     default_prompt = models.TextField(blank=True, default="")
     settings = models.JSONField(default=dict, blank=True)
@@ -2249,6 +2261,7 @@ class DataEntryRun(models.Model):
     channel_identifier = models.CharField(max_length=255, blank=True, default="")
     sender_identifier = models.CharField(max_length=255, blank=True, default="")
     scheduled_for = models.DateTimeField(null=True, blank=True)
+    settings = models.JSONField(default=dict, blank=True)
     started_at = models.DateTimeField(auto_now_add=True)
     completed_at = models.DateTimeField(null=True, blank=True)
     cancelled_at = models.DateTimeField(null=True, blank=True)

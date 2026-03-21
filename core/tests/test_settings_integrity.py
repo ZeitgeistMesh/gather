@@ -76,7 +76,7 @@ class SettingsIntegrityTests(TestCase):
         self.assertEqual(302, response.status_code)
         self.assertEqual(reverse("tasks_hub"), response["Location"])
 
-    def test_command_routing_cross_links_tasks_and_permissions(self):
+    def test_command_routing_redirects_to_compose_workspace(self):
         CommandProfile.objects.create(
             user=self.user,
             slug="bp",
@@ -87,9 +87,8 @@ class SettingsIntegrityTests(TestCase):
             exact_match_only=False,
         )
         response = self.client.get(reverse("command_routing"))
-        self.assertEqual(200, response.status_code)
-        self.assertContains(response, reverse("tasks_hub"))
-        self.assertContains(response, reverse("permission_settings"))
+        self.assertEqual(302, response.status_code)
+        self.assertEqual(reverse("compose_workspace"), response["Location"])
 
     def test_settings_nav_includes_translation_preview_route(self):
         request = self.factory.post(reverse("translation_preview"))

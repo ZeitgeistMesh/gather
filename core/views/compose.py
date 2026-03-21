@@ -56,6 +56,12 @@ from core.models import (
 from core.presence import get_settings as get_availability_settings
 from core.presence import latest_state_for_people, spans_for_range
 from core.realtime.typing_state import get_person_typing_state
+from core.tasks.chat_defaults import (
+    SAFE_TASK_FLAGS_DEFAULTS,
+    channel_variants as task_channel_variants,
+    ensure_default_source_for_chat,
+    normalize_channel_identifier,
+)
 from core.translation.engine import process_inbound_translation
 from core.transports.capabilities import supports, unsupported_reason
 from core.views.workspace import _build_engage_payload, _parse_draft_options
@@ -69,7 +75,7 @@ COMPOSE_WORKSPACE_CONTACTS_PAGE_SIZE = 12
 COMPOSE_WORKSPACE_HISTORY_PAGE_SIZE = 15
 COMPOSE_THREAD_WINDOW_OPTIONS = [20, 40, 60, 100, 200]
 COMPOSE_COMMAND_SLUGS = ("bp",)
-COMPOSE_ASSET_VERSION = "20260313b"
+COMPOSE_ASSET_VERSION = "20260320b"
 URL_PATTERN = re.compile(r"https?://[^\s<>'\"\\]+")
 SIGNAL_UUID_PATTERN = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
@@ -91,6 +97,7 @@ EMPTY_TEXT_VALUES = {
     "[no body]",
     "(no text)",
 }
+BP_COMMAND_PREFIX_RE = re.compile(r"^\s*(?:\.bp\b|#bp#?)", re.IGNORECASE)
 
 
 def _uniq_ordered(values):
@@ -458,30 +465,6 @@ def _looks_like_image_url(url_value: str) -> bool:
     return path.endswith(IMAGE_EXTENSIONS)
 
 
-def _is_xmpp_share_url(url_value: str) -> bool:
-    if not url_value:
-        return False
-    parsed = urlparse(url_value)
-    host = str(parsed.netloc or "").strip().lower()
-    configured = (
-        str(
-            getattr(settings, "XMPP_UPLOAD_SERVICE", "")
-            or getattr(settings, "XMPP_UPLOAD_JID", "")
-        )
-        .strip()
-        .lower()
-    )
-    if not configured:
-        return False
-    configured_host = configured
-    if "://" in configured:
-        configured_host = (urlparse(configured).netloc or configured_host).lower()
-    if "@" in configured_host:
-        configured_host = configured_host.split("@", 1)[-1]
-    configured_host = configured_host.split("/", 1)[0]
-    return host == configured_host
-
-
 def _image_url_from_text(text_value: str) -> str:
     urls = _image_urls_from_text(text_value)
     return urls[0] if urls else ""
@@ -493,14 +476,7 @@ def _image_urls_from_text(text_value: str) -> list[str]:
         return []
 
     confident = [url for url in urls if _looks_like_image_url(url)]
-    if confident:
-        return confident
-
-    # Fallback: some XMPP upload URLs have no file extension.
-    if _is_url_only_text(text_value):
-        return urls
-
-    return []
+    return confident
 
 
 def _looks_like_image_name(name_value: str) -> bool:
@@ -538,11 +514,7 @@ def _extract_attachment_image_urls(blob) -> list[str]:
             normalized = _clean_url(blob.get(key))
             if not normalized:
                 continue
-            if (
-                image_hint
-                or _looks_like_image_url(normalized)
-                or _is_xmpp_share_url(normalized)
-            ):
+            if image_hint or _looks_like_image_url(normalized):
                 direct_urls.append(normalized)
         urls.extend(direct_urls)
         blob_key = str(blob.get("blob_key") or "").strip()
@@ -572,8 +544,15 @@ def _attachment_image_urls_by_message(messages):
     unresolved = []
 
     for msg in rows:
-        text_value = str(msg.text or "").strip()
-        if text_value and text_value not in EMPTY_TEXT_VALUES:
+        text_value = str(msg.text or "")
+        stripped_text = text_value.strip()
+        if _image_urls_from_text(text_value):
+            continue
+        if (
+            stripped_text
+            and stripped_text not in EMPTY_TEXT_VALUES
+            and not _is_url_only_text(text_value)
+        ):
             continue
         unresolved.append(msg)
 
@@ -608,7 +587,6 @@ def _attachment_image_urls_by_message(messages):
     fallback_events = (
         MessageEvent.objects.filter(
             user=rows[0].user,
-            source_system="xmpp",
             ts__gte=min_ts,
             ts__lte=max_ts,
         )
@@ -616,16 +594,45 @@ def _attachment_image_urls_by_message(messages):
         .order_by("ts")
     )
     fallback_list = list(fallback_events)
+
+    def _source_candidates(message: Message) -> list[str]:
+        values = []
+        for candidate in (
+            str(getattr(message, "source_service", "") or "").strip().lower(),
+            str(
+                getattr(
+                    getattr(getattr(message, "session", None), "identifier", None),
+                    "service",
+                    "",
+                )
+                or ""
+            )
+            .strip()
+            .lower(),
+            "xmpp",
+        ):
+            if candidate and candidate not in values:
+                values.append(candidate)
+        return values
+
     for msg in missing:
         if str(msg.id) in by_message:
             continue
         msg_ts = int(msg.ts or 0)
+        source_candidates = _source_candidates(msg)
         candidates = [
-            event for event in fallback_list if abs(int(event.ts or 0) - msg_ts) <= 3000
+            event
+            for event in fallback_list
+            if abs(int(event.ts or 0) - msg_ts) <= 3000
+            and (
+                not source_candidates
+                or str(getattr(event, "source_system", "") or "").strip().lower()
+                in source_candidates
+            )
         ]
         if not candidates:
             continue
-        event = candidates[0]
+        event = min(candidates, key=lambda row: abs(int(row.ts or 0) - msg_ts))
         urls = _uniq_ordered(
             _extract_attachment_image_urls(event.attachments)
             + _extract_attachment_image_urls(event.raw_payload_ref or {})
@@ -895,7 +902,7 @@ def _serialize_messages_with_artifacts(
         item["image_urls"] = recovered
         item["image_url"] = recovered[0]
         text_value = str(msg.text or "").strip()
-        if text_value in EMPTY_TEXT_VALUES:
+        if text_value in EMPTY_TEXT_VALUES or _is_url_only_text(text_value):
             item["hide_text"] = True
             item["display_text"] = ""
 
@@ -1706,12 +1713,90 @@ def _toggle_task_announce_for_channel(
     enabled: bool,
 ) -> tuple[bool, str]:
     service_key = _default_service(service)
-    canonical_identifier = _canonical_command_channel_identifier(
-        service_key, identifier
-    )
+    canonical_identifier = normalize_channel_identifier(service_key, identifier)
     if not canonical_identifier:
         return (False, "missing_identifier")
-    variants = _command_channel_identifier_variants(service_key, canonical_identifier)
+    variants = task_channel_variants(service_key, canonical_identifier)
+    rows = list(
+        ChatTaskSource.objects.filter(
+            user=user,
+            service=service_key,
+            channel_identifier__in=list(variants),
+        ).order_by("-updated_at")
+    )
+    if not rows and enabled:
+        seeded = ensure_default_source_for_chat(
+            user=user,
+            service=service_key,
+            channel_identifier=canonical_identifier,
+        )
+        if seeded is not None:
+            rows = [seeded]
+    if not rows:
+        return (False, "task_source_mapping_missing")
+    for row in rows:
+        settings_row = dict(SAFE_TASK_FLAGS_DEFAULTS)
+        settings_row.update(dict(row.settings or {}))
+        if enabled:
+            row.enabled = True
+            settings_row["derive_enabled"] = True
+        settings_row["announce_task_id"] = bool(enabled)
+        row.settings = settings_row
+        row.save(update_fields=["enabled", "settings", "updated_at"])
+    return (True, "")
+
+
+def _toggle_task_capture_for_channel(
+    *,
+    user,
+    service: str,
+    identifier: str,
+    enabled: bool,
+) -> tuple[bool, str]:
+    service_key = _default_service(service)
+    canonical_identifier = normalize_channel_identifier(service_key, identifier)
+    if not canonical_identifier:
+        return (False, "missing_identifier")
+    variants = task_channel_variants(service_key, canonical_identifier)
+    rows = list(
+        ChatTaskSource.objects.filter(
+            user=user,
+            service=service_key,
+            channel_identifier__in=list(variants),
+        ).order_by("-updated_at")
+    )
+    if not rows and enabled:
+        seeded = ensure_default_source_for_chat(
+            user=user,
+            service=service_key,
+            channel_identifier=canonical_identifier,
+        )
+        if seeded is not None:
+            rows = [seeded]
+    if not rows:
+        return (False, "task_source_mapping_missing")
+    for row in rows:
+        settings_row = dict(SAFE_TASK_FLAGS_DEFAULTS)
+        settings_row.update(dict(row.settings or {}))
+        settings_row["derive_enabled"] = bool(enabled)
+        if not enabled:
+            settings_row["announce_task_id"] = False
+        row.enabled = bool(enabled)
+        row.settings = settings_row
+        row.save(update_fields=["enabled", "settings", "updated_at"])
+    return (True, "")
+
+
+def _task_feature_state_for_channel(user, service: str, identifier: str) -> dict:
+    service_key = _default_service(service)
+    canonical_identifier = normalize_channel_identifier(service_key, identifier)
+    if not canonical_identifier:
+        return {
+            "tasks_enabled": False,
+            "announce_task_id": False,
+            "has_task_source": False,
+        }
+    variants = task_channel_variants(service_key, canonical_identifier)
     rows = list(
         ChatTaskSource.objects.filter(
             user=user,
@@ -1720,13 +1805,115 @@ def _toggle_task_announce_for_channel(
         ).order_by("-updated_at")
     )
     if not rows:
-        return (False, "task_source_mapping_missing")
+        return {
+            "tasks_enabled": False,
+            "announce_task_id": False,
+            "has_task_source": False,
+        }
+    tasks_enabled = False
+    announce_task_id = False
     for row in rows:
-        settings_row = dict(row.settings or {})
-        settings_row["announce_task_id"] = bool(enabled)
-        row.settings = settings_row
-        row.save(update_fields=["settings", "updated_at"])
-    return (True, "")
+        settings_row = dict(SAFE_TASK_FLAGS_DEFAULTS)
+        settings_row.update(dict(row.settings or {}))
+        if bool(row.enabled) and bool(settings_row.get("derive_enabled", True)):
+            tasks_enabled = True
+        if bool(settings_row.get("announce_task_id", False)):
+            announce_task_id = True
+    return {
+        "tasks_enabled": bool(tasks_enabled),
+        "announce_task_id": bool(announce_task_id),
+        "has_task_source": True,
+    }
+
+
+def _chat_feature_options_for_channel(user, service: str, identifier: str) -> list[dict]:
+    command_options = _command_options_for_channel(user, service, identifier)
+    bp_enabled = any(
+        bool(row.get("enabled_here"))
+        for row in command_options
+        if row.get("toggle_slug") == "bp"
+    )
+    task_state = _task_feature_state_for_channel(user, service, identifier)
+    return [
+        {
+            "slug": "bp",
+            "name": "Business Plans",
+            "summary": "Reply with `.bp`, or use `.bp set` / `.bp set range` in this chat.",
+            "enabled_here": bool(bp_enabled),
+            "enabled_label": "On" if bp_enabled else "Off",
+        },
+        {
+            "slug": "task_capture",
+            "name": "Tasks",
+            "summary": "Turn task-like messages here into tasks.",
+            "enabled_here": bool(task_state["tasks_enabled"]),
+            "enabled_label": "On" if task_state["tasks_enabled"] else "Off",
+        },
+        {
+            "slug": "task_announce",
+            "name": "Task ID replies",
+            "summary": "Reply with a task ID when a new task is created here.",
+            "enabled_here": bool(task_state["announce_task_id"]),
+            "enabled_label": "On" if task_state["announce_task_id"] else "Off",
+        },
+    ]
+
+
+def _compose_feature_toggle_message(slug: str, enabled: bool) -> str:
+    labels = {
+        "bp": "Business Plans",
+        "task_capture": "Tasks",
+        "task_announce": "Task ID replies",
+    }
+    label = labels.get(str(slug or "").strip(), str(slug or "").strip() or "Feature")
+    if enabled:
+        return f"{label} enabled for this chat."
+    return f"{label} disabled for this chat."
+
+
+def _looks_like_bp_command(text: str) -> bool:
+    return bool(BP_COMMAND_PREFIX_RE.match(str(text or "")))
+
+
+def _compose_command_feedback(
+    message_text: str,
+    results,
+) -> tuple[str, str]:
+    if not _looks_like_bp_command(message_text):
+        return ("", "info")
+
+    rows = list(results or [])
+    if not rows:
+        return (
+            "Business Plans did not run. Enable it from Features for this chat first.",
+            "warning",
+        )
+
+    for row in rows:
+        payload = dict(getattr(row, "payload", {}) or {})
+        if bool(getattr(row, "ok", False)) and str(payload.get("document_id") or "").strip():
+            return ("Business plan saved to Business Plans.", "success")
+
+    first_error = ""
+    for row in rows:
+        error = str(getattr(row, "error", "") or "").strip()
+        if error:
+            first_error = error
+            break
+
+    friendly_errors = {
+        "reply_required": "Business Plans needs a reply target here. Reply to a message, or use `.bp set your text`.",
+        "bp_requires_reply_target": "`.bp` needs a reply target. Reply to a message first.",
+        "bp_set_empty_content": "`.bp set` needs inline text, or a reply target.",
+        "bp_set_range_requires_reply_target": "`.bp set range` must reply to the newest message in the range.",
+        "bp_set_range_empty_content": "`.bp set range` could not find any text to use.",
+        "ai_not_configured": "Business Plans AI mode needs an AI model configured first.",
+        "empty_ai_response": "Business Plans ran, but the AI response was empty.",
+    }
+    if first_error:
+        return (friendly_errors.get(first_error, f"Business Plans did not run: {first_error}."), "warning")
+
+    return ("Business Plans ran, but no document was saved.", "info")
 
 
 def _compose_urls(service, identifier, person_id):
@@ -2738,6 +2925,11 @@ def _panel_context(
         "behavioral_graphs_widget_url": behavioral_graphs_widget_url,
         "behavioral_graph_groups": behavioral_graph_groups,
         "behavioral_show_widget_actions": render_mode == "widget",
+        "chat_feature_options": _chat_feature_options_for_channel(
+            request.user,
+            base["service"],
+            base["identifier"],
+        ),
         "is_group": base.get("is_group", False),
         "group_name": base.get("group_name", ""),
     }
@@ -3888,7 +4080,14 @@ class ComposeToggleCommand(LoginRequiredMixin, View):
             "yes",
             "on",
         }
-        if slug == "task_announce":
+        if slug == "task_capture":
+            ok, error = _toggle_task_capture_for_channel(
+                user=request.user,
+                service=service,
+                identifier=channel_identifier,
+                enabled=enabled,
+            )
+        elif slug == "task_announce":
             ok, error = _toggle_task_announce_for_channel(
                 user=request.user,
                 service=service,
@@ -3904,6 +4103,24 @@ class ComposeToggleCommand(LoginRequiredMixin, View):
                 enabled=enabled,
             )
         if not ok:
+            if str(request.headers.get("HX-Request") or "").lower() == "true":
+                response = render(
+                    request,
+                    "partials/compose-feature-controls-response.html",
+                    {
+                        "panel_id": str(request.POST.get("panel_id") or "").strip(),
+                        "service": service,
+                        "identifier": channel_identifier,
+                        "chat_feature_options": _chat_feature_options_for_channel(
+                            request.user, service, channel_identifier
+                        ),
+                        "notice_message": str(error or "command_toggle_failed"),
+                        "notice_class": "danger",
+                    },
+                )
+                response.status_code = 400
+                response["HX-Reswap"] = "outerHTML"
+                return response
             return JsonResponse(
                 {
                     "ok": False,
@@ -3914,15 +4131,25 @@ class ComposeToggleCommand(LoginRequiredMixin, View):
         command_options = _command_options_for_channel(
             request.user, service, channel_identifier
         )
-        for row in command_options:
-            if row.get("slug") == slug:
-                row["enabled_here"] = bool(enabled)
-        message = (
-            f"{slug} enabled for this chat."
-            if enabled
-            else f"{slug} disabled for this chat."
+        feature_options = _chat_feature_options_for_channel(
+            request.user, service, channel_identifier
         )
-        scoped_settings_url = f"{reverse('command_routing')}?{urlencode({'service': service, 'identifier': channel_identifier})}"
+        message = _compose_feature_toggle_message(slug, enabled)
+        if str(request.headers.get("HX-Request") or "").lower() == "true":
+            response = render(
+                request,
+                "partials/compose-feature-controls-response.html",
+                {
+                    "panel_id": str(request.POST.get("panel_id") or "").strip(),
+                    "service": service,
+                    "identifier": channel_identifier,
+                    "chat_feature_options": feature_options,
+                    "notice_message": message,
+                    "notice_class": "success",
+                },
+            )
+            response["HX-Reswap"] = "outerHTML"
+            return response
         return JsonResponse(
             {
                 "ok": True,
@@ -3930,11 +4157,8 @@ class ComposeToggleCommand(LoginRequiredMixin, View):
                 "slug": slug,
                 "enabled": bool(enabled),
                 "command_options": command_options,
-                "settings_url": (
-                    f"{reverse('tasks_hub')}?{urlencode({'service': service, 'identifier': channel_identifier})}"
-                    if slug == "task_announce"
-                    else scoped_settings_url
-                ),
+                "feature_options": feature_options,
+                "settings_url": f"{reverse('compose_page')}?{urlencode({'service': service, 'identifier': channel_identifier})}",
             }
         )
 
@@ -3960,7 +4184,7 @@ class ComposeBindBP(ComposeToggleCommand):
                 "message": "bp enabled for this chat.",
                 "slug": "bp",
                 "enabled": True,
-                "settings_url": f"{reverse('command_routing')}?{urlencode({'service': service, 'identifier': str(identifier or '')})}",
+                "settings_url": f"{reverse('compose_page')}?{urlencode({'service': service, 'identifier': str(identifier or '')})}",
             }
         )
 
@@ -4620,8 +4844,10 @@ class ComposeSend(LoginRequiredMixin, View):
                 )
             except Exception:
                 pass
+        command_notice = ""
+        command_level = "success"
         if created_message is not None:
-            async_to_sync(process_inbound_message)(
+            command_results = async_to_sync(process_inbound_message)(
                 CommandContext(
                     service="web",
                     channel_identifier=str(base["identifier"] or ""),
@@ -4630,6 +4856,10 @@ class ComposeSend(LoginRequiredMixin, View):
                     message_text=text,
                     payload={},
                 )
+            )
+            command_notice, command_level = _compose_command_feedback(
+                text,
+                command_results,
             )
             async_to_sync(process_inbound_assist)(created_message)
             async_to_sync(process_inbound_translation)(created_message)
@@ -4649,19 +4879,22 @@ class ComposeSend(LoginRequiredMixin, View):
 
         # If we enqueued, inform the client the message is queued and include command id.
         if runtime_client is None:
+            queued_message = "Message queued for sending."
+            if command_notice:
+                queued_message = f"{queued_message} {command_notice}"
             return self._response(
                 request,
                 ok=True,
-                message="Message queued for sending.",
-                level="info",
+                message=queued_message,
+                level=command_level if command_notice else "info",
                 panel_id=panel_id,
             )
 
         return self._response(
             request,
             ok=True,
-            message="",
-            level="success",
+            message=command_notice,
+            level=command_level,
             panel_id=panel_id,
         )
 

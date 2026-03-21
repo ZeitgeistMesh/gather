@@ -5,11 +5,10 @@
 
 {% block extra_head_assets %}
   {{ block.super }}
-  <script defer src="{% static 'js/gather-graphs-live.js' %}"></script>
+  <script defer src="{% static 'js/gather-graphs-live.js' %}?v={{ gather_asset_version|default:'20260321b' }}"></script>
 {% endblock %}
 
 {% block load_widgets %}
   {% include "partials/workspace-widget-loader.html" with widget_url=launcher_widget_url %}
   {% include "partials/workspace-widget-loader.html" with widget_url=viewer_widget_url trigger_delay="100ms" %}
-  {% include "partials/workspace-widget-loader.html" with widget_url=setup_widget_url trigger_delay="140ms" %}
 {% endblock %}

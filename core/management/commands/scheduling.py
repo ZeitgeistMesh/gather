@@ -8,7 +8,7 @@ from core.util import logs
 
 log = logs.get_logger("scheduling")
 
-INTERVALS = [5, 60, 900, 1800, 3600, 14400, 86400]
+INTERVALS = [60]
 
 
 async def job(interval_seconds):

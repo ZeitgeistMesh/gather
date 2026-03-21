@@ -1194,4 +1194,4 @@ class AISettingsPage(LoginRequiredMixin, View):
 
 class ModulesSettingsPage(_SettingsCategoryPage):
     def get(self, request):
-        return HttpResponseRedirect(reverse("command_routing"))
+        return HttpResponseRedirect(reverse("business_plan_inbox"))

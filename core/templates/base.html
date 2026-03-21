@@ -489,9 +489,6 @@
                 <div class="navbar-item has-text-weight-semibold is-size-7 has-text-grey">
                   Modules
                 </div>
-                <a class="navbar-item{% if request.resolver_match.url_name == 'command_routing' %} is-current-route{% endif %}" href="{% url 'command_routing' %}">
-                  Commands
-                </a>
                 <a class="navbar-item{% if request.resolver_match.url_name == 'business_plan_inbox' or request.resolver_match.url_name == 'business_plan_editor' %} is-current-route{% endif %}" href="{% url 'business_plan_inbox' %}">
                   Business Plans
                 </a>
