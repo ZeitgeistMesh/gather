@@ -188,21 +188,65 @@ def record_bridge_mapping(
         if entry["upstream_ts"] <= 0 and entry["xmpp_ts"] <= 0:
             return None
 
+    def _is_partial_bridge_row(row):
+        has_xmpp = bool(str((row or {}).get("xmpp_message_id") or "").strip())
+        has_upstream = bool(str((row or {}).get("upstream_message_id") or "").strip())
+        return has_xmpp != has_upstream
+
+    def _is_complementary_partial(left, right):
+        left_local = str((left or {}).get("local_message_id") or "").strip()
+        right_local = str((right or {}).get("local_message_id") or "").strip()
+        if not left_local or left_local != right_local:
+            return False
+        if not _is_partial_bridge_row(left) or not _is_partial_bridge_row(right):
+            return False
+        left_has_xmpp = bool(str((left or {}).get("xmpp_message_id") or "").strip())
+        right_has_xmpp = bool(str((right or {}).get("xmpp_message_id") or "").strip())
+        return left_has_xmpp != right_has_xmpp
+
+    def _merge_bridge_rows(left, right):
+        merged = dict(left or {})
+        incoming = dict(right or {})
+        for key_name in (
+            "xmpp_message_id",
+            "upstream_message_id",
+            "upstream_author",
+            "text_preview",
+            "local_message_id",
+        ):
+            value = str(incoming.get(key_name) or "").strip()
+            if value:
+                merged[key_name] = value
+        for key_name in ("xmpp_ts", "upstream_ts", "updated_at"):
+            try:
+                current_val = int(merged.get(key_name) or 0)
+            except Exception:
+                current_val = 0
+            try:
+                incoming_val = int(incoming.get(key_name) or 0)
+            except Exception:
+                incoming_val = 0
+            merged[key_name] = max(current_val, incoming_val)
+        return merged
+
     deduped = []
+    merged_entry = dict(entry)
     for row in rows:
+        current = dict(row or {})
         same_xmpp = bool(entry["xmpp_message_id"]) and (
-            str((row or {}).get("xmpp_message_id") or "").strip()
+            str(current.get("xmpp_message_id") or "").strip()
             == entry["xmpp_message_id"]
         )
         same_upstream = bool(entry["upstream_message_id"]) and (
-            str((row or {}).get("upstream_message_id") or "").strip()
+            str(current.get("upstream_message_id") or "").strip()
             == entry["upstream_message_id"]
         )
-        if same_xmpp or same_upstream:
+        if same_xmpp or same_upstream or _is_complementary_partial(current, merged_entry):
+            merged_entry = _merge_bridge_rows(current, merged_entry)
             continue
-        deduped.append(dict(row or {}))
+        deduped.append(current)
 
-    deduped.append(entry)
+    deduped.append(merged_entry)
     if len(deduped) > 2000:
         deduped = deduped[-2000:]
     cache.set(key, deduped, timeout=_BRIDGE_MAP_TTL)
@@ -211,13 +255,13 @@ def record_bridge_mapping(
         service,
         user_id,
         person_id,
-        entry.get("xmpp_message_id") or "-",
-        entry.get("upstream_message_id") or "-",
-        entry.get("upstream_ts") or 0,
-        entry.get("local_message_id") or "-",
+        merged_entry.get("xmpp_message_id") or "-",
+        merged_entry.get("upstream_message_id") or "-",
+        merged_entry.get("upstream_ts") or 0,
+        merged_entry.get("local_message_id") or "-",
         len(deduped),
     )
-    return entry
+    return merged_entry
 
 
 def resolve_bridge_from_xmpp(
@@ -260,19 +304,77 @@ def resolve_bridge_from_upstream(
 ):
     key = _bridge_map_key(user_id, person_id, service)
     rows = list(cache.get(key) or [])
+
+    def _is_partial_bridge_row(row):
+        has_xmpp = bool(str((row or {}).get("xmpp_message_id") or "").strip())
+        has_upstream = bool(str((row or {}).get("upstream_message_id") or "").strip())
+        return has_xmpp != has_upstream
+
+    def _merge_bridge_rows(left, right):
+        merged = dict(left or {})
+        incoming = dict(right or {})
+        for key_name in (
+            "xmpp_message_id",
+            "upstream_message_id",
+            "upstream_author",
+            "text_preview",
+            "local_message_id",
+        ):
+            value = str(incoming.get(key_name) or "").strip()
+            if value:
+                merged[key_name] = value
+        for key_name in ("xmpp_ts", "upstream_ts", "updated_at"):
+            try:
+                current_val = int(merged.get(key_name) or 0)
+            except Exception:
+                current_val = 0
+            try:
+                incoming_val = int(incoming.get(key_name) or 0)
+            except Exception:
+                incoming_val = 0
+            merged[key_name] = max(current_val, incoming_val)
+        return merged
+
+    def _hydrate_bridge_row(row):
+        hydrated = dict(row or {})
+        if not hydrated:
+            return None
+        if str(hydrated.get("xmpp_message_id") or "").strip() and str(
+            hydrated.get("upstream_message_id") or ""
+        ).strip():
+            return hydrated
+        local_id = str(hydrated.get("local_message_id") or "").strip()
+        if not local_id or not _is_partial_bridge_row(hydrated):
+            return hydrated
+        needs_xmpp = not str(hydrated.get("xmpp_message_id") or "").strip()
+        for sibling in rows:
+            sibling_local = str((sibling or {}).get("local_message_id") or "").strip()
+            if sibling_local != local_id:
+                continue
+            sibling_row = dict(sibling or {})
+            if not _is_partial_bridge_row(sibling_row):
+                continue
+            sibling_has_xmpp = bool(
+                str(sibling_row.get("xmpp_message_id") or "").strip()
+            )
+            if sibling_has_xmpp == needs_xmpp:
+                hydrated = _merge_bridge_rows(hydrated, sibling_row)
+        return hydrated
+
     target_id = str(upstream_message_id or "").strip()
     if target_id:
         for row in reversed(rows):
             if str((row or {}).get("upstream_message_id") or "").strip() == target_id:
+                hydrated = _hydrate_bridge_row(row)
                 log.debug(
                     "reaction-bridge resolve-upstream-id-hit service=%s user=%s person=%s upstream_id=%s xmpp_id=%s",
                     service,
                     user_id,
                     person_id,
                     target_id,
-                    str((row or {}).get("xmpp_message_id") or "-").strip(),
+                    str((hydrated or {}).get("xmpp_message_id") or "-").strip(),
                 )
-                return dict(row or {})
+                return hydrated
     target_ts = int(upstream_ts or 0)
     if target_ts > 0:
         best = None
@@ -292,6 +394,7 @@ def resolve_bridge_from_upstream(
                 best = dict(row or {})
                 best_gap = gap
         if best is not None and best_gap is not None and best_gap <= 15_000:
+            best = _hydrate_bridge_row(best)
             log.debug(
                 "reaction-bridge resolve-upstream-ts-hit service=%s user=%s person=%s target_ts=%s gap_ms=%s picked_xmpp_id=%s picked_upstream_ts=%s",
                 service,
@@ -1145,9 +1248,10 @@ async def fetch_attachment(service: str, attachment_ref: dict):
                     filename=attachment_ref.get("filename")
                     or safe_url.rstrip("/").split("/")[-1]
                     or "attachment.bin",
-                    content_type=response.headers.get(
+                    content_type=attachment_ref.get("content_type")
+                    or response.headers.get(
                         "Content-Type",
-                        attachment_ref.get("content_type", "application/octet-stream"),
+                        "application/octet-stream",
                     ),
                     size=len(content),
                 )

@@ -120,4 +120,7 @@
   document.body.addEventListener("htmx:afterSwap", function (event) {
     bindAll(event.detail && event.detail.target ? event.detail.target : document);
   });
+  document.addEventListener("gia:widget-ready", function (event) {
+    bindAll(event.detail && event.detail.root ? event.detail.root : document);
+  });
 })();

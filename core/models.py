@@ -2180,6 +2180,7 @@ class DataEntryDefinition(models.Model):
         INTEGER = "integer", "Integer"
         FLOAT = "float", "Float"
         BOOLEAN = "boolean", "Boolean"
+        SESSION_LOG = "session_log", "Session log"
         IMAGE = "image", "Image"
         VIDEO = "video", "Video"
         AUDIO = "audio", "Audio"
@@ -2209,6 +2210,10 @@ class DataEntryDefinition(models.Model):
     default_prompt = models.TextField(blank=True, default="")
     settings = models.JSONField(default=dict, blank=True)
     active = models.BooleanField(default=True)
+    sort_order = models.PositiveSmallIntegerField(
+        default=0,
+        help_text="Controls the order gatherers fire when multiple are scheduled at the same time. Lower values fire first.",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -3077,6 +3082,42 @@ class UserAccessibilitySettings(models.Model):
     disable_animations = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+
+class UserGatewayProfile(models.Model):
+    """Per-user gateway preferences: elitist mode, help verbosity, expertise score."""
+
+    user = models.OneToOneField(
+        User,
+        on_delete=models.CASCADE,
+        related_name="gateway_profile",
+    )
+    elitist_mode = models.BooleanField(
+        default=False,
+        help_text=(
+            "Enable elitist mode. Tier advances automatically with expertise_score: "
+            "tier 1 (values only) → tier 2 (values + errors) → tier 3 (+ persist confirmations)."
+        ),
+    )
+    show_expert_tips = models.BooleanField(
+        default=True,
+        help_text="Show extended tips in gateway responses until you have built up experience.",
+    )
+    expertise_score = models.FloatField(
+        default=0.0,
+        help_text="Internal score tracking gateway command proficiency. Drives help verbosity.",
+    )
+    help_boost_until = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="Timestamp until which full help is shown (set by .help invocations).",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "user gateway profile"
+        verbose_name_plural = "user gateway profiles"
 
 
 class TaskCompletionPattern(models.Model):

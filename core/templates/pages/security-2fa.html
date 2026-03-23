@@ -1,89 +1,90 @@
 {% extends "base.html" %}
 
 {% block content %}
-  <section class="section">
-    <div class="container">
-      <div class="columns is-variable is-5">
-        <div class="column is-7">
-          <span class="tag is-dark is-medium">Security</span>
-          <h1 class="title is-3 mt-4">Your sign-in protection is managed through Authelia.</h1>
-          <p class="subtitle is-5">This workspace uses your trusted session from <code>auth.zm.is</code> so you can move between services without a second local login.</p>
+<div style="display: flex; align-items: flex-start; gap: 48px; max-width: 960px; margin: 0 auto;">
 
-          {% if auth_state.headers_present and auth_state.known_user %}
-            <article class="message is-success">
-              <div class="message-body">
-                <strong>This session is protected.</strong>
-                Your identity service account is matched to this workspace account and is being used for access here.
-              </div>
-            </article>
-          {% elif auth_state.headers_present %}
-            <article class="message is-warning">
-              <div class="message-body">
-                <strong>Your identity is known upstream, but this workspace does not have a matching local account yet.</strong>
-                The current onboarding path still expects the username in the identity service to match the local username exactly.
-              </div>
-            </article>
-          {% else %}
-            <article class="message is-warning">
-              <div class="message-body">
-                <strong>The identity service details were not forwarded on this request.</strong>
-                This page should normally show the current upstream session when the proxy chain is healthy.
-              </div>
-            </article>
-          {% endif %}
+  <div style="flex: 1; min-width: 0;">
+    <p class="gia-kicker" style="margin-bottom: 6px;">Security</p>
+    <h1 class="title is-4" style="margin-bottom: 8px;">Two-factor authentication.</h1>
+    <p class="subtitle is-6" style="margin-bottom: 1.5rem;">This workspace reads your verified identity from <code>auth.zm.is</code> and uses that session to protect access.</p>
 
-          <div class="box">
-            <div class="columns is-mobile is-multiline">
-              <div class="column is-6">
-                <p class="heading">Django user</p>
-                <p class="title is-5">{{ request.user.username }}</p>
-              </div>
-              <div class="column is-6">
-                <p class="heading">Authelia user</p>
-                <p class="title is-5">{% firstof auth_state.remote_user "Not provided" %}</p>
-              </div>
-              <div class="column is-6">
-                <p class="heading">Second factor required</p>
-                <p class="title is-5">{% if auth_state.second_factor_required %}Yes{% else %}No{% endif %}</p>
-              </div>
-              <div class="column is-6">
-                <p class="heading">Second factor satisfied</p>
-                <p class="title is-5">{% if auth_state.second_factor_satisfied %}Yes{% else %}Not confirmed{% endif %}</p>
-              </div>
-            </div>
-          </div>
+    {% if auth_state.headers_present and auth_state.known_user %}
+    <article class="message is-success" style="margin-bottom: 1.5rem;">
+      <div class="message-body" style="font-size: 0.875rem;">
+        <strong>Session protected.</strong> Identity matched and second-factor requirement satisfied.
+      </div>
+    </article>
+    {% elif auth_state.headers_present %}
+    <article class="message is-warning" style="margin-bottom: 1.5rem;">
+      <div class="message-body" style="font-size: 0.875rem;">
+        <strong>Identity received, local account not yet attached.</strong> This should resolve automatically on your next request.
+      </div>
+    </article>
+    {% else %}
+    <article class="message is-danger" style="margin-bottom: 1.5rem;">
+      <div class="message-body" style="font-size: 0.875rem;">
+        <strong>No identity headers received.</strong> The proxy chain may not be healthy.
+      </div>
+    </article>
+    {% endif %}
 
-          <div class="box">
-            <h2 class="title is-5">Session details</h2>
-            <div class="content">
-              <p><strong>Display name:</strong> {% firstof auth_state.remote_name "Not provided" %}</p>
-              <p><strong>Email:</strong> {% firstof auth_state.remote_email "Not provided" %}</p>
-              <p><strong>Groups:</strong> {% if auth_state.remote_groups %}{{ auth_state.remote_groups|join:", " }}{% else %}None forwarded{% endif %}</p>
-              <p><strong>Session source:</strong> {% firstof auth_state.session_source "local" %}</p>
-            </div>
-          </div>
-        </div>
-
-        <div class="column is-5">
-          <div class="box">
-            <h2 class="title is-5">Manage in Authelia</h2>
-            <p class="mb-4">Password changes and second-factor setup live in the identity service, not inside this workspace.</p>
-            <div class="buttons">
-              <a class="button is-link is-fullwidth" href="{{ authelia_security_url }}">Change Password</a>
-              <a class="button is-light is-fullwidth" href="{{ authelia_two_factor_url }}">Two-Factor Settings</a>
-            </div>
-          </div>
-
-          <div class="box">
-            <h2 class="title is-5">How this works</h2>
-            <div class="content">
-              <p>Your identity service verifies who you are before the request reaches this workspace.</p>
-              <p>This workspace accepts that verified identity and binds it to your matching local account.</p>
-              <p>That keeps one sign-in path across projects while still allowing each project to choose whether an additional factor is required.</p>
-            </div>
-          </div>
-        </div>
+    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1px; border: 1px solid var(--gia-border); background: var(--gia-border); border-radius: 0.5rem; overflow: hidden; margin-bottom: 1.5rem;">
+      <div style="background: var(--gia-surface-2); padding: 1rem 1.25rem;">
+        <p class="gia-kicker" style="margin-bottom: 4px;">Django user</p>
+        <p style="font-size: 0.95rem; color: var(--gia-text); font-weight: 500;">{{ request.user.username }}</p>
+      </div>
+      <div style="background: var(--gia-surface-2); padding: 1rem 1.25rem;">
+        <p class="gia-kicker" style="margin-bottom: 4px;">Authelia user</p>
+        <p style="font-size: 0.95rem; color: var(--gia-text); font-weight: 500;">{% firstof auth_state.remote_user "—" %}</p>
+      </div>
+      <div style="background: var(--gia-surface-2); padding: 1rem 1.25rem;">
+        <p class="gia-kicker" style="margin-bottom: 4px;">Second factor required</p>
+        <p style="font-size: 0.95rem; color: var(--gia-text); font-weight: 500;">{% if auth_state.second_factor_required %}Yes{% else %}No{% endif %}</p>
+      </div>
+      <div style="background: var(--gia-surface-2); padding: 1rem 1.25rem;">
+        <p class="gia-kicker" style="margin-bottom: 4px;">Second factor satisfied</p>
+        <p style="font-size: 0.95rem; {% if auth_state.second_factor_satisfied %}color: #22c55e;{% else %}color: var(--gia-text);{% endif %} font-weight: 500;">{% if auth_state.second_factor_satisfied %}Yes{% else %}No{% endif %}</p>
       </div>
     </div>
-  </section>
+
+    <div class="box" style="padding: 1.25rem;">
+      <p class="gia-kicker" style="margin-bottom: 0.75rem;">Session details</p>
+      <table style="width: 100%; border-collapse: collapse; font-size: 0.875rem;">
+        <tr style="border-bottom: 1px solid var(--gia-border);">
+          <td style="padding: 0.6rem 0; color: var(--gia-text-muted); width: 40%;">Display name</td>
+          <td style="padding: 0.6rem 0; color: var(--gia-text);">{% firstof auth_state.remote_name "—" %}</td>
+        </tr>
+        <tr style="border-bottom: 1px solid var(--gia-border);">
+          <td style="padding: 0.6rem 0; color: var(--gia-text-muted);">Email</td>
+          <td style="padding: 0.6rem 0; color: var(--gia-text);">{% firstof auth_state.remote_email "—" %}</td>
+        </tr>
+        <tr style="border-bottom: 1px solid var(--gia-border);">
+          <td style="padding: 0.6rem 0; color: var(--gia-text-muted);">Groups</td>
+          <td style="padding: 0.6rem 0; color: var(--gia-text);">{% if auth_state.remote_groups %}{{ auth_state.remote_groups|join:", " }}{% else %}none{% endif %}</td>
+        </tr>
+        <tr>
+          <td style="padding: 0.6rem 0; color: var(--gia-text-muted);">Session source</td>
+          <td style="padding: 0.6rem 0; color: var(--gia-text);">{% firstof auth_state.session_source "local" %}</td>
+        </tr>
+      </table>
+    </div>
+  </div>
+
+  <div style="width: 280px; flex-shrink: 0;">
+    <div class="box" style="padding: 1.25rem; margin-bottom: 1rem;">
+      <p class="gia-kicker" style="margin-bottom: 0.5rem;">Manage in Authelia</p>
+      <p style="font-size: 0.825rem; color: var(--gia-text-muted); margin-bottom: 1rem;">Password and second-factor methods live in the identity layer, not inside this workspace.</p>
+      <a class="button is-link is-fullwidth is-small" href="{{ authelia_security_url }}" style="margin-bottom: 0.5rem;">Security settings</a>
+      <a class="button is-light is-fullwidth is-small" href="{{ authelia_two_factor_url }}">Two-factor settings</a>
+    </div>
+
+    <div class="box" style="padding: 1.25rem;">
+      <p class="gia-kicker" style="margin-bottom: 0.5rem;">How this works</p>
+      <p style="font-size: 0.825rem; color: var(--gia-text-muted); margin-bottom: 0.75rem;">Authelia verifies your identity and whether a second factor is required for this app.</p>
+      <p style="font-size: 0.825rem; color: var(--gia-text-muted); margin-bottom: 0.75rem;">This workspace accepts that verified identity and binds it to your local account.</p>
+      <p style="font-size: 0.825rem; color: var(--gia-text-muted);">One sign-in path across all apps. Each app decides independently whether 2FA is mandatory.</p>
+    </div>
+  </div>
+
+</div>
 {% endblock %}

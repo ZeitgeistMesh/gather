@@ -173,7 +173,7 @@ class DataEntryGatewayTests(TestCase):
         rendered = "\n".join(rows)
         self.assertIn(".undo", rendered)
         self.assertIn(
-            ".undo — remove the previous fragment from the active gather, or the latest saved capture",
+            ".undo — remove the last fragment or latest saved entry",
             rendered,
         )
 
@@ -733,3 +733,242 @@ class DataEntryGatewayTests(TestCase):
                 self.assertEqual(DataEntryRun.Status.SUBMITTED, run.status)
                 if entry_type in {"string", "int", "float"}:
                     self.assertTrue(any("Saved" in row for row in last_rows))
+
+
+class SessionLogEdgeCaseTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            "session-log-user",
+            "session-log@example.com",
+            "x",
+        )
+
+    def _dispatch(self, text: str) -> list[str]:
+        rows: list[str] = []
+
+        def _emit(value: str) -> None:
+            rows.append(str(value or ""))
+
+        async_to_sync(dispatch_builtin_gateway_command)(
+            user=self.user,
+            command_text=text,
+            service="xmpp",
+            channel_identifier="tester@example.com",
+            sender_identifier="tester@example.com",
+            source_message=None,
+            message_meta={},
+            payload={},
+            emit=_emit,
+        )
+        return rows
+
+    def test_session_log_standard_mode_requires_two_steps(self):
+        """First message sets level, second is a reading."""
+        self._dispatch(".create workout session_log")
+        self._dispatch(".start workout")
+        rows = self._dispatch("170")
+        self.assertTrue(any("Level set to 170" in row for row in rows))
+        # Run still active — not auto-submitted
+        self.assertTrue(DataEntryRun.objects.filter(
+            user=self.user, status=DataEntryRun.Status.COLLECTING
+        ).exists())
+
+        rows = self._dispatch("30")
+        self.assertTrue(any("Reading 1" in row for row in rows))
+        # Still active
+        self.assertTrue(DataEntryRun.objects.filter(
+            user=self.user, status=DataEntryRun.Status.COLLECTING
+        ).exists())
+
+        rows = self._dispatch(".done")
+        self.assertTrue(any("Saved" in row for row in rows))
+        entry = DataEntryEntry.objects.get(user=self.user)
+        self.assertEqual(
+            {"groups": [{"level": 170.0, "readings": [30.0]}], "total_readings": 1},
+            entry.structured_payload,
+        )
+
+    def test_session_log_single_mode_auto_submits_on_one_number(self):
+        """In single mode, one number = one saved entry immediately."""
+        self._dispatch(".create steps session_log")
+        self._dispatch(".start steps")
+        self._dispatch(".single on")
+        rows = self._dispatch("8000")
+        # Should have auto-saved
+        run = DataEntryRun.objects.filter(user=self.user).latest("created_at")
+        entry = DataEntryEntry.objects.get(user=self.user, run=run)
+        self.assertEqual(DataEntryRun.Status.SUBMITTED, run.status)
+        self.assertEqual(
+            {"groups": [{"level": 0.0, "readings": [8000.0]}], "total_readings": 1},
+            entry.structured_payload,
+        )
+
+    def test_session_log_single_mode_with_custom_level(self):
+        """Single mode respects .set for level before reading."""
+        self._dispatch(".create hr session_log")
+        self._dispatch(".start hr")
+        self._dispatch(".single on")
+        self._dispatch(".set 160")
+        self._dispatch("72")  # reading at level 160
+        run = DataEntryRun.objects.filter(user=self.user).latest("created_at")
+        entry = DataEntryEntry.objects.get(user=self.user, run=run)
+        self.assertEqual(DataEntryRun.Status.SUBMITTED, run.status)
+        self.assertEqual(
+            {"groups": [{"level": 160.0, "readings": [72.0]}], "total_readings": 1},
+            entry.structured_payload,
+        )
+
+    def test_session_log_single_mode_toggle_off_restores_standard_flow(self):
+        """Toggling single off returns to standard two-step flow."""
+        self._dispatch(".create bpm session_log")
+        self._dispatch(".start bpm")
+        self._dispatch(".single on")
+        self._dispatch(".single off")
+        rows = self._dispatch("170")
+        self.assertTrue(any("Level set to 170" in row for row in rows))
+        # Not auto-submitted
+        self.assertTrue(DataEntryRun.objects.filter(
+            user=self.user, status=DataEntryRun.Status.COLLECTING
+        ).exists())
+
+    def test_session_log_cannot_finalize_without_readings(self):
+        """Standard mode: .done with only a level (no readings) is rejected."""
+        self._dispatch(".create workout session_log")
+        self._dispatch(".start workout")
+        self._dispatch("170")  # sets level only
+        rows = self._dispatch(".done")
+        self.assertTrue(any("No readings" in row for row in rows))
+        # Run still active
+        self.assertTrue(DataEntryRun.objects.filter(
+            user=self.user, status=DataEntryRun.Status.COLLECTING
+        ).exists())
+
+    def test_session_log_single_rejects_non_numeric(self):
+        """Non-numeric input in single mode returns an error, does not crash."""
+        self._dispatch(".create workout session_log")
+        self._dispatch(".start workout")
+        self._dispatch(".single on")
+        rows = self._dispatch("hello")
+        self.assertTrue(any("number" in row.lower() for row in rows))
+        # Run still active — nothing submitted
+        self.assertTrue(DataEntryRun.objects.filter(
+            user=self.user, status=DataEntryRun.Status.COLLECTING
+        ).exists())
+
+    def test_convert_integer_to_session_log_single(self):
+        """Converting an integer gatherer with existing entries to session_log single mode."""
+        self._dispatch(".create pushups int")
+        self._dispatch(".start pushups")
+        self._dispatch("20")  # creates entry with value: 20
+
+        rows = self._dispatch(".convert pushups session_log --single")
+        self.assertTrue(any("Converted" in row for row in rows))
+
+        definition = DataEntryDefinition.objects.get(
+            user=self.user, normalized_name="pushups"
+        )
+        self.assertEqual("session_log", definition.entry_type)
+        self.assertTrue(definition.settings.get("session_log_single"))
+
+        entry = DataEntryEntry.objects.get(user=self.user, definition=definition)
+        self.assertEqual(
+            {"groups": [{"level": 0.0, "readings": [20.0]}], "total_readings": 1},
+            entry.structured_payload,
+        )
+
+    def test_convert_integer_to_session_log_grouped(self):
+        """Converting an integer gatherer to session_log grouped mode with level."""
+        self._dispatch(".create reps int")
+        self._dispatch(".start reps")
+        self._dispatch("15")
+
+        self._dispatch(".convert reps session_log --level 50")
+
+        definition = DataEntryDefinition.objects.get(
+            user=self.user, normalized_name="reps"
+        )
+        self.assertEqual("session_log", definition.entry_type)
+        self.assertFalse(definition.settings.get("session_log_single"))
+
+        entry = DataEntryEntry.objects.get(user=self.user, definition=definition)
+        self.assertEqual(
+            {"groups": [{"level": 50.0, "readings": [15.0]}], "total_readings": 1},
+            entry.structured_payload,
+        )
+
+    def test_integer_and_session_log_together_do_not_interfere(self):
+        """Integer gatherer and session_log gatherer are independent."""
+        self._dispatch(".create pushups int")
+        self._dispatch(".create workout session_log")
+
+        # Submit integer
+        self._dispatch(".start pushups")
+        self._dispatch("25")
+        self.assertEqual(1, DataEntryEntry.objects.filter(user=self.user).count())
+
+        # Submit session_log
+        self._dispatch(".start workout")
+        self._dispatch("100")  # level
+        self._dispatch("30")   # reading
+        self._dispatch(".done")
+        self.assertEqual(2, DataEntryEntry.objects.filter(user=self.user).count())
+
+        entries = {
+            e.definition.normalized_name: e
+            for e in DataEntryEntry.objects.filter(user=self.user).select_related("definition")
+        }
+        self.assertEqual({"value": 25.0}, entries["pushups"].structured_payload)
+        self.assertEqual(
+            {"groups": [{"level": 100.0, "readings": [30.0]}], "total_readings": 1},
+            entries["workout"].structured_payload,
+        )
+
+    def test_helpall_resolves_via_ha_alias(self):
+        """'.ha' resolves to '.helpall' and prints the full manual."""
+        rows = self._dispatch(".ha")
+        self.assertEqual(1, len(rows))
+        self.assertIn("GIA Gateway Manual", rows[0])
+
+    def test_ha_is_not_blocked_by_disambiguation(self):
+        """'.ha' resolves without ambiguity; '.he' resolves to 'help' (exempt logic)."""
+        from core.gateway.definitions import ambiguous_command_candidates, resolve_command
+        # '.he' → help + helpall; helpall is exempt so only 1 non-exempt → not ambiguous
+        result_he = ambiguous_command_candidates(".he")
+        self.assertIsNone(result_he)
+        # '.he' resolves directly to 'help' (single non-exempt candidate)
+        resolution = resolve_command(".he")
+        self.assertIsNotNone(resolution)
+        self.assertEqual("help", resolution.spec.name)
+        # '.ha' → only helpall alias → not ambiguous at all
+        result_ha = ambiguous_command_candidates(".ha")
+        self.assertIsNone(result_ha)
+
+    def test_elitist_mode_reduces_response_to_dot(self):
+        """In elitist mode, all gateway responses collapse to a single dot."""
+        from core.models import UserGatewayProfile
+        profile, _ = UserGatewayProfile.objects.get_or_create(user=self.user)
+        profile.elitist_mode = True
+        profile.save()
+
+        self._dispatch(".create steps int")
+        rows = self._dispatch(".start steps")
+        self.assertEqual(["."], rows)
+
+        rows = self._dispatch("100")
+        self.assertEqual(["."], rows)
+
+    def test_elitist_mode_shows_description_on_start(self):
+        """In elitist mode, gatherer description appears instead of dot if set."""
+        from core.models import UserGatewayProfile, DataEntryDefinition
+        self._dispatch(".create mood int")
+        DataEntryDefinition.objects.filter(
+            user=self.user, normalized_name="mood"
+        ).update(description="Rate your mood 1–10.")
+
+        profile, _ = UserGatewayProfile.objects.get_or_create(user=self.user)
+        profile.elitist_mode = True
+        profile.save()
+
+        rows = self._dispatch(".start mood")
+        self.assertIn("Rate your mood 1–10.", rows)
+        self.assertNotIn(".", rows)  # dot not shown when description present

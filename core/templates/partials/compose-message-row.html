@@ -32,6 +32,15 @@
           decoding="async">
       </figure>
     {% endif %}
+    {% if msg.audio_urls %}
+      {% for audio_url in msg.audio_urls %}
+        <figure class="compose-media">
+          <audio controls preload="none" class="compose-audio">
+            <source src="{{ audio_url }}">
+          </audio>
+        </figure>
+      {% endfor %}
+    {% endif %}
     {% if not msg.hide_text %}
       <p class="compose-body is-size-7">{{ msg.display_text|default:"(no text)" }}</p>
     {% else %}

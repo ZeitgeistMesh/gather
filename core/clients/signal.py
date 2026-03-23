@@ -841,52 +841,26 @@ class HandleMessage(Command):
             return
 
         # Handle attachments across multiple Signal payload variants.
-        attachment_list = _extract_attachments(raw)
-        xmpp_attachments = []
-        compose_media_urls = []
+        (
+            attachment_list,
+            fetch_tasks,
+            compose_media_urls,
+            compose_attachment_refs,
+        ) = self._start_fetch_tasks(raw)
 
-        # Asynchronously fetch all attachments
         log.info(f"ATTACHMENT LIST {attachment_list}")
-        if attachment_list:
-            tasks = [
-                signalapi.fetch_signal_attachment(att["id"]) for att in attachment_list
-            ]
-            fetched_attachments = await asyncio.gather(*tasks)
-        else:
+        if not attachment_list:
             envelope = raw.get("envelope", {})
             log.info(f"No attachments found. Envelope keys: {list(envelope.keys())}")
-            fetched_attachments = []
-
-        for fetched, att in zip(fetched_attachments, attachment_list):
-            if not fetched:
-                log.warning(f"Failed to fetch attachment {att['id']} from Signal.")
-                continue
-
-            # Attach fetched file to XMPP
-            xmpp_attachments.append(
-                {
-                    "content": fetched["content"],
-                    "content_type": fetched["content_type"],
-                    "filename": fetched["filename"],
-                    "size": fetched["size"],
-                }
-            )
-            blob_key = media_bridge.put_blob(
-                service="signal",
-                content=fetched["content"],
-                filename=fetched["filename"],
-                content_type=fetched["content_type"],
-            )
-            if blob_key:
-                compose_media_urls.append(
-                    f"/compose/media/blob/?key={quote_plus(str(blob_key))}"
-                )
 
         # Keep relay payload text clean for XMPP. Blob URLs are web/history fallback
         # only and should not be injected into XMPP body text.
         relay_text = text
         if attachment_list and _is_compose_blob_only_text(relay_text):
             relay_text = ""
+
+        # Extract reply ref once — it's message-level, not identifier-level.
+        handle_reply_ref = reply_sync.extract_reply_ref(self.service, raw)
 
         # Forward incoming Signal messages to XMPP and apply mutate rules.
         identifier_text_overrides = {}
@@ -926,7 +900,7 @@ class HandleMessage(Command):
                         identifier,
                         result,
                         is_outgoing_message,
-                        attachments=xmpp_attachments,
+                        pending_attachments=list(zip(attachment_list, fetch_tasks)),
                         source_ref={
                             "upstream_message_id": "",
                             "upstream_author": str(
@@ -945,12 +919,21 @@ class HandleMessage(Command):
                 log.info(
                     f"Sending {len(xmpp_attachments)} attachments from Signal to XMPP."
                 )
+                handle_reply_target = None
+                if handle_reply_ref and not is_outgoing_message:
+                    try:
+                        _sess = await history.get_chat_session(user, identifier)
+                        handle_reply_target = await reply_sync.resolve_reply_target(
+                            user, _sess, handle_reply_ref
+                        )
+                    except Exception as _exc:
+                        log.debug("Could not resolve inbound reply target: %s", _exc)
                 uploaded_urls = await self.ur.xmpp.client.send_from_external(
                     user,
                     identifier,
                     relay_text,
                     is_outgoing_message,
-                    attachments=xmpp_attachments,
+                    pending_attachments=list(zip(attachment_list, fetch_tasks)),
                     source_ref={
                         "upstream_message_id": "",
                         "upstream_author": str(
@@ -958,6 +941,7 @@ class HandleMessage(Command):
                         ),
                         "upstream_ts": int(ts or 0),
                     },
+                    reply_target=handle_reply_target,
                 )
                 resolved_text = relay_text
                 if (not resolved_text) and uploaded_urls:
@@ -1012,7 +996,12 @@ class HandleMessage(Command):
                     reply_source_message_id=str(
                         reply_ref.get("reply_source_message_id") or ""
                     ),
-                    message_meta=reply_sync.apply_sync_origin({}, origin_tag),
+                    message_meta=reply_sync.apply_sync_origin(
+                        {
+                            "attachments": list(compose_attachment_refs or []),
+                        },
+                        origin_tag,
+                    ),
                 )
                 stored_messages.add(message_key)
                 # Notify unified router to ensure service context is preserved
@@ -1634,11 +1623,16 @@ class SignalClient(ClientBase):
         source_uuid: str,
         source_number: str,
         group_candidates: list[str] | None = None,
+        extra_candidates: list[str] | None = None,
     ):
         group_rows = await self._resolve_signal_group_identifiers(group_candidates or [])
         if group_rows:
             return _dedupe_person_identifiers(group_rows)
-        candidates = _identifier_candidates(source_uuid, source_number)
+        candidates = _identifier_candidates(
+            source_uuid,
+            source_number,
+            *(extra_candidates or []),
+        )
         if not candidates:
             return []
         identifiers = await sync_to_async(list)(
@@ -1649,7 +1643,31 @@ class SignalClient(ClientBase):
         )
         if identifiers:
             return _dedupe_person_identifiers(identifiers)
+        companion_candidates = _identifier_candidates(
+            *await sync_to_async(list)(
+                Chat.objects.filter(source_uuid__in=candidates).values_list(
+                    "source_number", flat=True
+                )
+            ),
+            *await sync_to_async(list)(
+                Chat.objects.filter(source_number__in=candidates).values_list(
+                    "source_uuid", flat=True
+                )
+            ),
+        )
+        if companion_candidates:
+            identifiers = await sync_to_async(list)(
+                PersonIdentifier.objects.filter(
+                    identifier__in=companion_candidates,
+                    service=self.service,
+                )
+            )
+            if identifiers:
+                return _dedupe_person_identifiers(identifiers)
         candidate_digits = {_digits_only(value) for value in candidates}
+        candidate_digits.update(
+            _digits_only(value) for value in companion_candidates
+        )
         candidate_digits = {value for value in candidate_digits if value}
         if not candidate_digits:
             return []
@@ -1741,6 +1759,54 @@ class SignalClient(ClientBase):
                 )
         return xmpp_attachments, compose_media_urls
 
+    def _start_fetch_tasks(self, payload: dict):
+        """
+        Create asyncio Tasks for all attachments immediately, before any
+        identifier lookups or other processing.  Tasks run in the background
+        so by the time we actually need the bytes they are likely already done.
+
+        Returns (
+            att_metas,
+            tasks,
+            compose_media_urls_accumulator,
+            compose_attachment_refs_accumulator,
+        ).
+        Tasks are standard asyncio.Task objects — they can be awaited more
+        than once (second await returns the cached result instantly), so the
+        same task list can be reused across multiple identifiers.
+        """
+        att_metas = _extract_attachments(payload)
+        compose_media_urls: list[str] = []
+        compose_attachment_refs: list[dict] = []
+
+        async def _fetch_one(att: dict):
+            fetched = await signalapi.fetch_signal_attachment(att["id"])
+            if fetched:
+                blob_key = media_bridge.put_blob(
+                    service="signal",
+                    content=fetched["content"],
+                    filename=fetched["filename"],
+                    content_type=fetched["content_type"],
+                )
+                if blob_key:
+                    compose_media_urls.append(
+                        f"/compose/media/blob/?key={quote_plus(str(blob_key))}"
+                    )
+                    compose_attachment_refs.append(
+                        {
+                            "blob_key": str(blob_key),
+                            "filename": str(fetched.get("filename") or ""),
+                            "content_type": str(
+                                fetched.get("content_type")
+                                or "application/octet-stream"
+                            ),
+                        }
+                    )
+            return fetched
+
+        tasks = [asyncio.create_task(_fetch_one(att)) for att in att_metas]
+        return att_metas, tasks, compose_media_urls, compose_attachment_refs
+
     def _group_sender_label(self, source_uuid: str, source_number: str) -> str:
         """Return a human-readable label for the sender of a group message."""
         contacts = transport.get_runtime_state(self.service).get("contacts") or []
@@ -1763,12 +1829,14 @@ class SignalClient(ClientBase):
         *,
         identifiers,
         relay_text,
-        xmpp_attachments,
+        att_metas,
+        fetch_tasks,
         compose_media_urls,
         source_uuid,
         source_number,
         source_name="",
         ts,
+        reply_ref=None,
     ):
         resolved_text_by_session = {}
         for identifier in identifiers:
@@ -1802,7 +1870,7 @@ class SignalClient(ClientBase):
                         identifier,
                         result,
                         False,
-                        attachments=xmpp_attachments,
+                        pending_attachments=list(zip(att_metas, fetch_tasks)),
                         source_ref={
                             "upstream_message_id": "",
                             "upstream_author": str(
@@ -1827,17 +1895,33 @@ class SignalClient(ClientBase):
                     xmpp_relay_text = f"{sender_label}: {xmpp_relay_text}"
                 else:
                     xmpp_relay_text = sender_label
+            self.log.info(
+                "signal inbound relay to XMPP: identifier=%s att_count=%d text_len=%d",
+                identifier.identifier,
+                len(att_metas),
+                len(str(xmpp_relay_text or "")),
+            )
+            inbound_reply_target = None
+            if reply_ref:
+                try:
+                    chat_session = await history.get_chat_session(user, identifier)
+                    inbound_reply_target = await reply_sync.resolve_reply_target(
+                        user, chat_session, reply_ref
+                    )
+                except Exception as exc:
+                    self.log.debug("Could not resolve inbound reply target: %s", exc)
             uploaded_urls = await self.ur.xmpp.client.send_from_external(
                 user,
                 identifier,
                 xmpp_relay_text,
                 False,
-                attachments=xmpp_attachments,
+                pending_attachments=list(zip(att_metas, fetch_tasks)),
                 source_ref={
                     "upstream_message_id": "",
                     "upstream_author": str(source_uuid or source_number or ""),
                     "upstream_ts": int(ts or 0),
                 },
+                reply_target=inbound_reply_target,
             )
             resolved_text = relay_text
             if (not resolved_text) and uploaded_urls:
@@ -1846,6 +1930,76 @@ class SignalClient(ClientBase):
                 resolved_text = "\n".join(compose_media_urls)
             resolved_text_by_session[session_key] = resolved_text
         return resolved_text_by_session
+
+    async def _persist_local_signal_bridge_ref(
+        self,
+        *,
+        user,
+        identifier,
+        local_message,
+        source_message_id="",
+        upstream_author="",
+        upstream_ts=0,
+        text_preview="",
+    ):
+        upstream_message_id = str(source_message_id or "").strip()
+        bridge = transport.resolve_bridge_from_upstream(
+            user_id=user.id,
+            person_id=identifier.person_id,
+            service=self.service,
+            upstream_message_id=upstream_message_id,
+            upstream_ts=int(upstream_ts or 0),
+        )
+        if not bridge and int(upstream_ts or 0) > 0:
+            bridge = transport.resolve_bridge_from_upstream(
+                user_id=user.id,
+                person_id=identifier.person_id,
+                service=self.service,
+                upstream_message_id="",
+                upstream_ts=int(upstream_ts or 0),
+            )
+        if not bridge:
+            return None
+
+        xmpp_message_id = str((bridge or {}).get("xmpp_message_id") or "").strip()
+        merged_upstream_message_id = str(
+            (bridge or {}).get("upstream_message_id") or upstream_message_id
+        ).strip()
+        merged_upstream_author = str(
+            (bridge or {}).get("upstream_author") or upstream_author or ""
+        ).strip()
+        try:
+            merged_upstream_ts = int((bridge or {}).get("upstream_ts") or upstream_ts or 0)
+        except Exception:
+            merged_upstream_ts = int(upstream_ts or 0)
+        try:
+            xmpp_ts = int((bridge or {}).get("xmpp_ts") or local_message.ts or 0)
+        except Exception:
+            xmpp_ts = int(local_message.ts or 0)
+
+        transport.record_bridge_mapping(
+            user_id=user.id,
+            person_id=identifier.person_id,
+            service=self.service,
+            xmpp_message_id=xmpp_message_id,
+            xmpp_ts=xmpp_ts,
+            upstream_message_id=merged_upstream_message_id,
+            upstream_author=merged_upstream_author,
+            upstream_ts=merged_upstream_ts,
+            text_preview=str(text_preview or local_message.text or ""),
+            local_message_id=str(local_message.id),
+        )
+        return await history.save_bridge_ref(
+            user=user,
+            identifier=identifier,
+            source_service=self.service,
+            local_message_id=str(local_message.id),
+            local_ts=int(local_message.ts or 0),
+            xmpp_message_id=xmpp_message_id,
+            upstream_message_id=merged_upstream_message_id,
+            upstream_author=merged_upstream_author,
+            upstream_ts=merged_upstream_ts,
+        )
 
     async def _process_raw_inbound_event(self, raw_message: str):
         try:
@@ -1914,7 +2068,20 @@ class SignalClient(ClientBase):
                 break
         if not preferred_group_id and group_candidates:
             preferred_group_id = str(group_candidates[0] or "").strip()
+        envelope_keys = sorted(list(envelope.keys()))
+        self.log.debug(
+            "signal raw inbound envelope_keys=%s group_candidates=%s preferred_group=%s",
+            envelope_keys,
+            group_candidates,
+            preferred_group_id or "-",
+        )
         sync_sent_message = _get_nested(envelope, ("syncMessage", "sentMessage")) or {}
+        self.log.debug(
+            "signal raw inbound: envelope_keys=%s has_sync_sent=%s group_candidates=%s",
+            envelope_keys,
+            bool(sync_sent_message),
+            group_candidates or "-",
+        )
         if isinstance(sync_sent_message, dict) and sync_sent_message:
             raw_text = sync_sent_message.get("message")
             if isinstance(raw_text, dict):
@@ -1935,24 +2102,32 @@ class SignalClient(ClientBase):
                 text = _extract_signal_text(payload, str(raw_text or "").strip())
 
             destination_uuid = str(
-                sync_sent_message.get("destinationUuid")
-                or sync_sent_message.get("destination")
+                sync_sent_message.get("destinationServiceId")
+                or sync_sent_message.get("destinationUuid")
+                or envelope.get("destinationServiceId")
+                or envelope.get("destinationUuid")
                 or ""
             ).strip()
             destination_number = str(
                 sync_sent_message.get("destinationNumber")
                 or sync_sent_message.get("destinationE164")
-                or sync_sent_message.get("destination")
+                or envelope.get("destinationNumber")
+                or ""
+            ).strip()
+            destination_fallback = str(
+                sync_sent_message.get("destination")
+                or envelope.get("destination")
                 or ""
             ).strip()
             identifiers = await self._resolve_signal_identifiers(
                 destination_uuid,
                 destination_number,
                 group_candidates,
+                extra_candidates=[destination_fallback],
             )
             if not identifiers:
                 identifiers = await self._auto_link_single_user_signal_identifier(
-                    destination_uuid,
+                    destination_uuid or destination_fallback,
                     destination_number,
                 )
             reaction_payload = _extract_signal_reaction(envelope)
@@ -2063,7 +2238,39 @@ class SignalClient(ClientBase):
                     last_inbound_exception_message="",
                 )
                 return
-            if identifiers and text:
+            sync_xmpp_attachments = []
+            sync_compose_attachment_refs = []
+            if identifiers:
+                sync_xmpp_attachments, _ = await self._build_xmpp_relay_attachments(
+                    payload
+                )
+                for attachment in sync_xmpp_attachments:
+                    blob_key = media_bridge.put_blob(
+                        service="signal",
+                        content=attachment["content"],
+                        filename=attachment["filename"],
+                        content_type=attachment["content_type"],
+                    )
+                    if blob_key:
+                        sync_compose_attachment_refs.append(
+                            {
+                                "blob_key": str(blob_key),
+                                "filename": str(attachment.get("filename") or ""),
+                                "content_type": str(
+                                    attachment.get("content_type")
+                                    or "application/octet-stream"
+                                ),
+                            }
+                        )
+                if sync_xmpp_attachments and _is_compose_blob_only_text(text):
+                    text = ""
+            self.log.info(
+                "signal sync carbon path: identifiers=%d text=%r has_attachments=%s",
+                len(identifiers),
+                (text or "")[:40],
+                bool(sync_xmpp_attachments),
+            )
+            if identifiers and (text or sync_xmpp_attachments):
                 ts_raw = (
                     sync_sent_message.get("timestamp")
                     or envelope.get("timestamp")
@@ -2112,7 +2319,7 @@ class SignalClient(ClientBase):
                     )()
                     if exists:
                         continue
-                    await history.store_message(
+                    local_message = await history.store_message(
                         session=session,
                         sender=sender_key,
                         text=text,
@@ -2128,8 +2335,35 @@ class SignalClient(ClientBase):
                         reply_source_message_id=str(
                             reply_ref.get("reply_source_message_id") or ""
                         ),
-                        message_meta={},
+                        message_meta={
+                            "attachments": list(sync_compose_attachment_refs or []),
+                        },
                     )
+                    source_ref = {
+                        "upstream_message_id": source_message_id,
+                        "upstream_author": sender_key,
+                        "upstream_ts": ts,
+                        "legacy_message_id": str(local_message.id),
+                        "xmpp_source_ts": int(local_message.ts or ts),
+                    }
+                    # Forward as a sent carbon to XMPP so the user sees their own
+                    # outgoing Signal messages in their XMPP client.
+                    try:
+                        await self.ur.xmpp.client.send_from_external(
+                            identifier.user,
+                            identifier,
+                            text,
+                            True,
+                            attachments=sync_xmpp_attachments,
+                            source_ref=source_ref,
+                            reply_target=reply_target,
+                        )
+                    except Exception as exc:
+                        self.log.warning(
+                            "signal sync carbon failed identifier=%s: %s",
+                            getattr(identifier, "identifier", "?"),
+                            exc,
+                        )
                 transport.update_runtime_state(
                     self.service,
                     last_inbound_ok_ts=int(time.time() * 1000),
@@ -2158,6 +2392,17 @@ class SignalClient(ClientBase):
             and _digits_only(source_number) == _digits_only(bot_phone)
         ):
             return
+
+        # Kick off attachment downloads immediately — they run while we do DB
+        # lookups below.  Tasks can be awaited multiple times (return cached
+        # result on subsequent awaits), so they are safe to share across
+        # multiple identifiers.
+        (
+            att_metas,
+            fetch_tasks,
+            compose_media_urls,
+            compose_attachment_refs,
+        ) = self._start_fetch_tasks(payload)
 
         identifiers = await self._resolve_signal_identifiers(
             source_uuid,
@@ -2296,12 +2541,11 @@ class SignalClient(ClientBase):
             payload, str(data_message.get("message") or "").strip()
         )
         relay_text = text
-        xmpp_attachments, compose_media_urls = await self._build_xmpp_relay_attachments(
-            payload
-        )
-        if xmpp_attachments and _is_compose_blob_only_text(relay_text):
+        # att_metas / fetch_tasks / compose_media_urls were created earlier.
+        # If there are no attachments the lists are all empty (no-op).
+        if att_metas and _is_compose_blob_only_text(relay_text):
             relay_text = ""
-        if not relay_text and not xmpp_attachments:
+        if not relay_text and not att_metas:
             return
 
         ts_raw = (
@@ -2329,12 +2573,14 @@ class SignalClient(ClientBase):
         resolved_text_by_session = await self._relay_signal_inbound_to_xmpp(
             identifiers=identifiers,
             relay_text=relay_text,
-            xmpp_attachments=xmpp_attachments,
+            att_metas=att_metas,
+            fetch_tasks=fetch_tasks,
             compose_media_urls=compose_media_urls,
             source_uuid=source_uuid,
             source_number=source_number,
             source_name=source_name,
             ts=ts,
+            reply_ref=reply_ref,
         )
 
         for identifier in identifiers:
@@ -2372,7 +2618,18 @@ class SignalClient(ClientBase):
                 reply_source_message_id=str(
                     reply_ref.get("reply_source_message_id") or ""
                 ),
-                message_meta={},
+                message_meta={
+                    "attachments": list(compose_attachment_refs or []),
+                },
+            )
+            await self._persist_local_signal_bridge_ref(
+                user=identifier.user,
+                identifier=identifier,
+                local_message=local_message,
+                source_message_id=source_message_id,
+                upstream_author=sender_key,
+                upstream_ts=ts,
+                text_preview=message_text,
             )
             await self.ur.message_received(
                 self.service,
@@ -2409,6 +2666,11 @@ class SignalClient(ClientBase):
                         payload = [payload]
                     if not isinstance(payload, list):
                         payload = []
+                    if payload:
+                        self.log.info(
+                            "signal http poll: got %d items",
+                            len(payload),
+                        )
                     for item in payload:
                         if not isinstance(item, dict):
                             continue

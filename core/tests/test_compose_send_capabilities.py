@@ -21,6 +21,7 @@ from core.models import (
     User,
     WorkspaceConversation,
 )
+from core.messaging import media_bridge
 from core.views.compose import COMPOSE_ASSET_VERSION
 
 
@@ -205,6 +206,125 @@ class ComposeSendCapabilityTests(TestCase):
         self.assertIn("Business Plans", content)
         self.assertIn("Disable", content)
         self.assertIn("Business Plans enabled for this chat.", content)
+
+    @patch("core.views.compose.process_inbound_translation", new_callable=AsyncMock)
+    @patch("core.views.compose.process_inbound_assist", new_callable=AsyncMock)
+    @patch("core.views.compose.transport.enqueue_runtime_command")
+    @patch("core.views.compose.transport.get_runtime_client")
+    @patch("core.views.compose.transport.send_message_raw", new_callable=AsyncMock)
+    def test_compose_send_preserves_external_reply_source_for_queued_signal_send(
+        self,
+        mocked_send_message_raw,
+        mocked_get_runtime_client,
+        mocked_enqueue_runtime_command,
+        mocked_process_inbound_assist,
+        mocked_process_inbound_translation,
+    ):
+        person = Person.objects.create(user=self.user, name="Reply Person")
+        person_identifier = PersonIdentifier.objects.create(
+            user=self.user,
+            person=person,
+            service="signal",
+            identifier="+15551235555",
+        )
+        session = ChatSession.objects.create(user=self.user, identifier=person_identifier)
+        anchor = Message.objects.create(
+            user=self.user,
+            session=session,
+            sender_uuid="contact@example.test",
+            text="xmpp anchor",
+            ts=1710000000100,
+            custom_author="CONTACT",
+            source_service="xmpp",
+            source_message_id="xmpp-anchor-001",
+            source_chat_id="contact@example.test/mobile",
+        )
+        mocked_get_runtime_client.return_value = None
+        mocked_enqueue_runtime_command.return_value = "queued-1"
+
+        response = self.client.post(
+            reverse("compose_send"),
+            {
+                "service": "signal",
+                "identifier": "+15551235555",
+                "person": str(person.id),
+                "text": "queued reply",
+                "reply_to_message_id": str(anchor.id),
+                "failsafe_arm": "1",
+                "failsafe_confirm": "1",
+            },
+        )
+
+        self.assertEqual(200, response.status_code)
+        created = Message.objects.filter(session=session, text="queued reply").latest("ts")
+        self.assertEqual(anchor.id, created.reply_to_id)
+        self.assertEqual("xmpp", created.reply_source_service)
+        self.assertEqual("xmpp-anchor-001", created.reply_source_message_id)
+        mocked_send_message_raw.assert_not_awaited()
+        self.assertGreaterEqual(mocked_enqueue_runtime_command.call_count, 1)
+        self.assertEqual(
+            "send_message_raw",
+            mocked_enqueue_runtime_command.call_args_list[0].args[1],
+        )
+
+    @patch("core.views.compose.process_inbound_translation", new_callable=AsyncMock)
+    @patch("core.views.compose.process_inbound_assist", new_callable=AsyncMock)
+    @patch("core.views.compose.transport.enqueue_runtime_command")
+    @patch("core.views.compose.transport.get_runtime_client")
+    @patch("core.views.compose.transport.send_message_raw", new_callable=AsyncMock)
+    def test_compose_send_preserves_external_reply_source_for_inprocess_signal_send(
+        self,
+        mocked_send_message_raw,
+        mocked_get_runtime_client,
+        mocked_enqueue_runtime_command,
+        mocked_process_inbound_assist,
+        mocked_process_inbound_translation,
+    ):
+        person = Person.objects.create(user=self.user, name="Reply Person")
+        person_identifier = PersonIdentifier.objects.create(
+            user=self.user,
+            person=person,
+            service="signal",
+            identifier="+15551236666",
+        )
+        session = ChatSession.objects.create(user=self.user, identifier=person_identifier)
+        anchor = Message.objects.create(
+            user=self.user,
+            session=session,
+            sender_uuid="+15551236666",
+            text="signal anchor",
+            ts=1710000000200,
+            custom_author="CONTACT",
+            source_service="signal",
+            source_message_id="1771234567000",
+            source_chat_id="+15551236666",
+        )
+        mocked_get_runtime_client.return_value = object()
+        mocked_send_message_raw.return_value = 1771234567999
+
+        response = self.client.post(
+            reverse("compose_send"),
+            {
+                "service": "signal",
+                "identifier": "+15551236666",
+                "person": str(person.id),
+                "text": "inprocess reply",
+                "reply_to_message_id": str(anchor.id),
+                "failsafe_arm": "1",
+                "failsafe_confirm": "1",
+            },
+        )
+
+        self.assertEqual(200, response.status_code)
+        created = Message.objects.filter(session=session, text="inprocess reply").latest("ts")
+        self.assertEqual(anchor.id, created.reply_to_id)
+        self.assertEqual("signal", created.reply_source_service)
+        self.assertEqual("1771234567000", created.reply_source_message_id)
+        mocked_send_message_raw.assert_awaited_once()
+        self.assertEqual(
+            ["notify_xmpp_sent"],
+            [call.args[1] for call in mocked_enqueue_runtime_command.call_args_list],
+        )
 
     @patch("core.views.compose.process_inbound_translation", new_callable=AsyncMock)
     @patch("core.views.compose.process_inbound_assist", new_callable=AsyncMock)
@@ -648,3 +768,52 @@ class ComposeSendCapabilityTests(TestCase):
             '<p class="compose-body is-size-7">https://share.zm.is/file_share/opaque-image-token</p>',
             html,
         )
+
+    def test_compose_thread_recovers_signal_image_from_message_meta_attachments(self):
+        person = Person.objects.create(user=self.user, name="Signal Image Contact")
+        identifier = PersonIdentifier.objects.create(
+            user=self.user,
+            person=person,
+            service="signal",
+            identifier="147e75bd-91b7-4014-b9e5-12a44b978f7b",
+        )
+        session = ChatSession.objects.create(user=self.user, identifier=identifier)
+        blob_key = media_bridge.put_blob(
+            service="signal",
+            content=b"fake-image",
+            filename="signal-photo.jpg",
+            content_type="image/jpeg",
+        )
+        Message.objects.create(
+            user=self.user,
+            session=session,
+            sender_uuid="147e75bd-91b7-4014-b9e5-12a44b978f7b",
+            text="caption",
+            ts=1710000005000,
+            custom_author="CONTACT",
+            source_service="signal",
+            source_chat_id="147e75bd-91b7-4014-b9e5-12a44b978f7b",
+            message_meta={
+                "attachments": [
+                    {
+                        "blob_key": str(blob_key),
+                        "filename": "signal-photo.jpg",
+                        "content_type": "image/jpeg",
+                    }
+                ]
+            },
+        )
+
+        response = self.client.get(
+            reverse("compose_thread"),
+            {
+                "service": "signal",
+                "identifier": "147e75bd-91b7-4014-b9e5-12a44b978f7b",
+            },
+        )
+
+        self.assertEqual(200, response.status_code)
+        html = str(response.json().get("messages_html") or "")
+        self.assertIn('class="compose-image"', html)
+        self.assertIn("caption", html)
+        self.assertIn("/compose/media/blob/?key=", html)

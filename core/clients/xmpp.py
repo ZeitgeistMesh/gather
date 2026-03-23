@@ -175,12 +175,42 @@ def _filename_from_url(url_value):
     return name or "attachment"
 
 
+# mimetypes doesn't know about several common video/audio extensions; fill the gaps.
+_MIME_FALLBACKS = {
+    ".mkv": "video/x-matroska",
+    ".flv": "video/x-flv",
+    ".wmv": "video/x-ms-wmv",
+    ".m4v": "video/x-m4v",
+    ".ogv": "video/ogg",
+    ".ts":  "video/mp2t",
+    ".3gp": "video/3gpp",
+    ".3g2": "video/3gpp2",
+}
+
+
 def _content_type_from_filename_or_url(url_value, default="application/octet-stream"):
     if url_value:
         guessed, _ = mimetypes.guess_type(str(url_value))
         if guessed:
             return guessed
+        # Fall back to our table for extensions mimetypes doesn't cover
+        ext = os.path.splitext(str(url_value).split("?")[0].lower())[1]
+        if ext in _MIME_FALLBACKS:
+            return _MIME_FALLBACKS[ext]
     return str(default or "application/octet-stream")
+
+
+def _filename_with_extension(filename, content_type):
+    raw_name = str(filename or "").strip() or "attachment"
+    base, ext = os.path.splitext(raw_name)
+    if ext:
+        return raw_name
+    guessed_ext = mimetypes.guess_extension(
+        str(content_type or "").split(";", 1)[0].strip()
+    )
+    if guessed_ext:
+        return f"{base or raw_name}{guessed_ext}"
+    return raw_name
 
 
 def _extract_xml_attachment_urls(message_stanza):
@@ -281,6 +311,33 @@ def _parse_greentext_reaction(body_text):
     if not EMOJI_ONLY_PATTERN.match(emoji):
         return None
     return {"quoted_text": quoted, "emoji": emoji}
+
+
+def _parse_greentext_quote(body_text):
+    """Parse '> quoted text\nreply text' used by XMPP clients lacking XEP-0461.
+
+    Returns {"quoted_text": "...", "reply_text": "..."} or None.
+    """
+    lines = str(body_text or "").splitlines()
+    # Collect leading lines that start with >
+    quote_lines = []
+    i = 0
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith(">"):
+            quote_lines.append(stripped.lstrip(">").strip())
+            i += 1
+        else:
+            break
+    if not quote_lines:
+        return None
+    reply_lines = [l.strip() for l in lines[i:] if l.strip()]
+    if not reply_lines:
+        return None
+    return {
+        "quoted_text": " ".join(quote_lines),
+        "reply_text": "\n".join(reply_lines),
+    }
 
 
 def _omemo_plugin_available() -> bool:
@@ -511,6 +568,9 @@ class XMPPComponent(ComponentXMPP):
         self.add_event_handler("chatstate_inactive", self.on_chatstate_inactive)
         self.add_event_handler("chatstate_gone", self.on_chatstate_gone)
         self._omemo_component_pubsub = self._seed_component_omemo_pubsub()
+        # Cache: xmpp_message_id → prosody stanza-id, populated on successful MAM
+        # lookup so that repeated reply carbons for the same message avoid re-querying.
+        self._stanza_id_cache: dict[str, str] = {}
 
     @staticmethod
     def _clone_xml(node):
@@ -666,13 +726,36 @@ class XMPPComponent(ComponentXMPP):
         return f"{escaped_name}|{str(service or '').strip().lower()}@{self.boundjid.bare}"
 
     def _build_privileged_outbound_message(
-        self, *, user_jid, contact_jid, body_text, attachment_url=None
+        self,
+        *,
+        user_jid,
+        contact_jid,
+        body_text,
+        attachment_url=None,
+        attachment_filename=None,
+        attachment_content_type=None,
+        reply_xmpp_id=None,
+        message_id=None,
     ):
         msg = self.make_message(mto=contact_jid, mfrom=user_jid, mtype="chat")
-        if not msg.get("id"):
+        if message_id:
+            msg["id"] = str(message_id)
+        elif not msg.get("id"):
             msg["id"] = uuid.uuid4().hex
-        msg["body"] = str(body_text or "")
+        msg["body"] = str(body_text or attachment_url or "")
+        if reply_xmpp_id:
+            reply_el = ET.Element("{urn:xmpp:reply:0}reply")
+            reply_el.set("id", str(reply_xmpp_id))
+            reply_el.set("to", str(user_jid))
+            msg.xml.append(reply_el)
         if attachment_url:
+            attachment_el = ET.Element("{urn:xmpp:attachments}attachment")
+            attachment_el.set("url", str(attachment_url))
+            if attachment_filename:
+                attachment_el.set("filename", str(attachment_filename))
+            if attachment_content_type:
+                attachment_el.set("content_type", str(attachment_content_type))
+            msg.xml.append(attachment_el)
             oob_element = ET.Element("{jabber:x:oob}x")
             url_element = ET.SubElement(oob_element, "{jabber:x:oob}url")
             url_element.text = str(attachment_url)
@@ -694,8 +777,101 @@ class XMPPComponent(ComponentXMPP):
             return False
         return perms.message == MessagePermission.OUTGOING
 
+    async def lookup_stanza_id_via_mam(
+        self,
+        *,
+        user_jid: str,
+        contact_jid: str,
+        xmpp_message_id: str,
+        xmpp_ts_ms: int = 0,
+    ) -> str:
+        """Resolve the Prosody MAM stanza-id for a previously sent message.
+
+        Sends a custom IQ query to the local Prosody host via the GIA
+        module ``mod_mam_stanzaid_lookup`` (``urn:xf:gia:mam-lookup:0``).
+
+        Returns the stanza-id string if found, or ``xmpp_message_id`` as a
+        fallback so that callers always get a usable reply reference.
+
+        Results are cached in ``self._stanza_id_cache`` keyed by
+        ``xmpp_message_id`` to avoid repeated MAM round-trips for the same
+        original message.
+        """
+        LOOKUP_NS = "urn:xf:gia:mam-lookup:0"
+        cached = self._stanza_id_cache.get(xmpp_message_id)
+        if cached:
+            self.log.debug(
+                "mam-lookup cache hit xmpp_id=%s stanza_id=%s",
+                xmpp_message_id,
+                cached,
+            )
+            return cached
+
+        # Derive the server domain from the operator JID (user@domain).
+        server_domain = str(user_jid.split("@", 1)[1] if "@" in user_jid else "").strip()
+        if not server_domain:
+            self.log.debug("mam-lookup: cannot derive server domain from user_jid=%s", user_jid)
+            return xmpp_message_id
+
+        try:
+            iq = self.make_iq_get(ito=server_domain)
+            iq_id = str(iq.get("id") or uuid.uuid4().hex)
+            iq["id"] = iq_id
+            query_el = ET.SubElement(iq.xml, f"{{{LOOKUP_NS}}}query")
+            user_el = ET.SubElement(query_el, f"{{{LOOKUP_NS}}}user")
+            user_el.text = str(user_jid).split("/")[0]  # bare JID
+            mid_el = ET.SubElement(query_el, f"{{{LOOKUP_NS}}}message-id")
+            mid_el.text = str(xmpp_message_id)
+            if contact_jid:
+                with_el = ET.SubElement(query_el, f"{{{LOOKUP_NS}}}with")
+                with_el.text = str(contact_jid).split("/")[0]  # bare JID
+            if xmpp_ts_ms:
+                ts_el = ET.SubElement(query_el, f"{{{LOOKUP_NS}}}ts")
+                ts_el.text = str(int(xmpp_ts_ms))
+
+            self.log.debug(
+                "mam-lookup IQ sent user=%s message_id=%s with=%s ts_ms=%s",
+                user_jid,
+                xmpp_message_id,
+                contact_jid,
+                xmpp_ts_ms,
+            )
+            result_iq = await iq.send()
+            result_query = result_iq.xml.find(f".//{{{LOOKUP_NS}}}query")
+            if result_query is not None:
+                sid_el = result_query.find(f"{{{LOOKUP_NS}}}stanza-id")
+                if sid_el is not None and sid_el.text:
+                    stanza_id = str(sid_el.text).strip()
+                    if stanza_id:
+                        self._stanza_id_cache[xmpp_message_id] = stanza_id
+                        self.log.debug(
+                            "mam-lookup resolved xmpp_id=%s → stanza_id=%s",
+                            xmpp_message_id,
+                            stanza_id,
+                        )
+                        return stanza_id
+            self.log.debug(
+                "mam-lookup: no stanza-id returned for xmpp_id=%s; using original id",
+                xmpp_message_id,
+            )
+        except Exception as exc:
+            self.log.warning(
+                "mam-lookup IQ failed xmpp_id=%s: %s", xmpp_message_id, exc
+            )
+
+        return xmpp_message_id
+
     async def send_sent_carbon_copy(
-        self, *, user_jid, contact_jid, body_text, attachment_url=None
+        self,
+        *,
+        user_jid,
+        contact_jid,
+        body_text,
+        attachment_url=None,
+        attachment_filename=None,
+        attachment_content_type=None,
+        reply_xmpp_id=None,
+        message_id=None,
     ) -> str | None:
         """Send a privileged carbon copy of an outgoing message.
 
@@ -716,6 +892,10 @@ class XMPPComponent(ComponentXMPP):
                 contact_jid=contact_jid,
                 body_text=body_text,
                 attachment_url=attachment_url,
+                attachment_filename=attachment_filename,
+                attachment_content_type=attachment_content_type,
+                reply_xmpp_id=reply_xmpp_id,
+                message_id=message_id,
             )
             xmpp_id = str(msg.get("id") or uuid.uuid4().hex)
             domain = str(user_jid.split("@", 1)[1] if "@" in user_jid else "").strip()
@@ -738,6 +918,115 @@ class XMPPComponent(ComponentXMPP):
                 exc,
             )
             return None
+
+    async def send_received_carbon_copy(
+        self,
+        *,
+        user_jid,
+        contact_jid,
+        body_text,
+        attachment_url=None,
+        attachment_filename=None,
+        attachment_content_type=None,
+        reply_xmpp_id=None,
+        message_id=None,
+    ) -> str | None:
+        """Deliver a received-carbon copy of an inbound message to all user sessions.
+
+        Sends a privileged message with inner FROM=contact TO=user so that
+        mod_privileged_carbons distributes it as a <received> carbon to every
+        connected resource, ensuring multi-device delivery for Signal→XMPP.
+
+        Returns the XMPP message ID on success, None on failure.
+        """
+        if not self._can_send_privileged_messages(user_jid):
+            self.log.debug(
+                "Skipping received carbon copy for %s: outgoing message privilege unavailable",
+                user_jid,
+            )
+            return None
+        plugin = self.plugin.get("xep_0356", None)
+        if plugin is None:
+            return None
+        try:
+            msg = self.make_message(mto=user_jid, mfrom=contact_jid, mtype="chat")
+            if message_id:
+                msg["id"] = str(message_id)
+            elif not msg.get("id"):
+                msg["id"] = uuid.uuid4().hex
+            msg["body"] = str(body_text or attachment_url or "")
+            if reply_xmpp_id:
+                reply_el = ET.Element("{urn:xmpp:reply:0}reply")
+                reply_el.set("id", str(reply_xmpp_id))
+                reply_el.set("to", str(user_jid))
+                msg.xml.append(reply_el)
+            if attachment_url:
+                attachment_el = ET.Element("{urn:xmpp:attachments}attachment")
+                attachment_el.set("url", str(attachment_url))
+                if attachment_filename:
+                    attachment_el.set("filename", str(attachment_filename))
+                if attachment_content_type:
+                    attachment_el.set("content_type", str(attachment_content_type))
+                msg.xml.append(attachment_el)
+                oob_element = ET.Element("{jabber:x:oob}x")
+                url_element = ET.SubElement(oob_element, "{jabber:x:oob}url")
+                url_element.text = str(attachment_url)
+                msg.xml.append(oob_element)
+            xmpp_id = str(msg.get("id") or uuid.uuid4().hex)
+            domain = str(user_jid.split("@", 1)[1] if "@" in user_jid else "").strip()
+            perms = plugin.granted_privileges.get(domain) if domain else None
+            if perms is not None and perms.message == MessagePermission.OUTGOING:
+                plugin.send_privileged_message(msg)
+            else:
+                plugin._make_privileged_message(msg).send()
+            self.log.debug(
+                "Sent received carbon copy user=%s contact=%s",
+                user_jid,
+                contact_jid,
+            )
+            return xmpp_id
+        except Exception as exc:
+            self.log.warning(
+                "Failed to send received carbon copy user=%s contact=%s: %s",
+                user_jid,
+                contact_jid,
+                exc,
+            )
+            return None
+
+    async def _resolve_reply_xmpp_id(self, *, user_jid, contact_jid, reply_target):
+        reply_xmpp_id = None
+        reply_xmpp_ts_ms = 0
+        if reply_target is None:
+            return None
+
+        if str(getattr(reply_target, "source_service", "") or "") == "xmpp":
+            reply_xmpp_id = str(reply_target.source_message_id or "").strip() or None
+            reply_xmpp_ts_ms = int(getattr(reply_target, "ts", 0) or 0)
+
+        if not reply_xmpp_id:
+            bridge_refs = dict(
+                getattr(reply_target, "receipt_payload", None) or {}
+            ).get("bridge_refs") or {}
+            for rows in bridge_refs.values():
+                for row in reversed(list(rows or [])):
+                    xid = str(row.get("xmpp_message_id") or "").strip()
+                    if xid:
+                        reply_xmpp_id = xid
+                        reply_xmpp_ts_ms = int(row.get("xmpp_ts") or 0)
+                        break
+                if reply_xmpp_id:
+                    break
+
+        if not reply_xmpp_id:
+            return None
+
+        return await self.lookup_stanza_id_via_mam(
+            user_jid=user_jid,
+            contact_jid=contact_jid,
+            xmpp_message_id=reply_xmpp_id,
+            xmpp_ts_ms=reply_xmpp_ts_ms,
+        )
 
     async def enable_carbons(self):
         """Enable XMPP Message Carbons (XEP-0280)"""
@@ -2536,6 +2825,46 @@ class XMPPComponent(ComponentXMPP):
                 session,
                 reply_ref,
             )
+
+            # Build Signal quote metadata when the operator replies to a Signal message.
+            signal_quote_meta = {}
+            if recipient_service == "signal":
+                if parsed_reply_target and reply_target:
+                    # XEP-0461 native reply: resolve Signal ts + author from the target.
+                    target_source = str(reply_target.source_service or "")
+                    target_signal_ts = int(reply_target.source_message_id or 0) if target_source == "signal" else 0
+                    if target_signal_ts > 0:
+                        signal_quote_meta = {
+                            "quote_timestamp": target_signal_ts,
+                            "quote_author": str(reply_target.sender_uuid or ""),
+                            "quote_text": str(reply_target.text or ""),
+                        }
+                    # XEP-0461 clients often include a "> quoted\nreply" body for
+                    # backward compat; strip it so Signal doesn't receive the prefix.
+                    gq = _parse_greentext_quote(relay_body)
+                    if gq:
+                        relay_body = str(gq.get("reply_text") or "")
+                elif not parsed_reply_target:
+                    # Text-based quote: "> quoted\nreply text" from clients lacking XEP-0461.
+                    gq = _parse_greentext_quote(relay_body)
+                    if gq:
+                        hint_match = transport.resolve_bridge_from_text_hint(
+                            user_id=identifier.user_id,
+                            person_id=identifier.person_id,
+                            service=recipient_service,
+                            text_hint=str(gq.get("quoted_text") or ""),
+                        )
+                        qt = int((hint_match or {}).get("upstream_ts") or 0)
+                        if qt > 0:
+                            signal_quote_meta = {
+                                "quote_timestamp": qt,
+                                "quote_author": str((hint_match or {}).get("upstream_author") or ""),
+                                "quote_text": str(gq.get("quoted_text") or ""),
+                            }
+                        # Strip the "> quoted" prefix regardless of whether we found
+                        # the timestamp, so Signal doesn't receive the literal prefix.
+                        relay_body = str(gq.get("reply_text") or "")
+
             local_message = await history.store_message(
                 session=session,
                 sender="XMPP",
@@ -2606,13 +2935,15 @@ class XMPPComponent(ComponentXMPP):
                         "xmpp_source_ts": int(now().timestamp() * 1000),
                         "xmpp_body": relay_body,
                         "legacy_message_id": str(local_message.id),
+                        **signal_quote_meta,
                     },
                 )
                 self.log.info(
-                    "Relayed XMPP message to %s attachment_count=%s text_len=%s",
+                    "Relayed XMPP message to %s attachment_count=%s text_len=%s quote=%s",
                     recipient_service,
                     len(attachments),
                     len(str(relay_body or "")),
+                    bool(signal_quote_meta),
                 )
                 self.log.debug("Message sent unaltered")
                 return
@@ -2651,9 +2982,73 @@ class XMPPComponent(ComponentXMPP):
                     "xmpp_source_ts": int(now().timestamp() * 1000),
                     "xmpp_body": result,
                     "legacy_message_id": str(local_message.id),
+                    **signal_quote_meta,
                 },
             )
             self.log.debug("Message sent with modifications")
+
+    async def _pipeline_one_attachment(
+        self,
+        att_meta,
+        fetch_awaitable,
+        recipient_jid,
+        sender_jid,
+        *,
+        skip_direct_send=False,
+        attachment_body_text="",
+        reply_xmpp_id=None,
+    ):
+        """
+        Fetch attachment content and request an XMPP upload slot concurrently
+        (when size is known from metadata), then upload and send immediately.
+
+        fetch_awaitable may be an asyncio.Task (awaitable multiple times) or
+        any coroutine.  Using Tasks lets us share the same download across
+        multiple XMPP recipients without re-fetching.
+        """
+        size = int(att_meta.get("size") or 0)
+        filename = _filename_with_extension(
+            att_meta.get("filename") or att_meta.get("id") or "file",
+            att_meta.get("content_type") or "application/octet-stream",
+        )
+        content_type = str(att_meta.get("content_type") or "application/octet-stream")
+
+        if size > 0:
+            # Overlap: download from source + request upload slot simultaneously.
+            fetched, slot = await asyncio.gather(
+                fetch_awaitable,
+                self.request_upload_slot(recipient_jid, filename, content_type, size),
+                return_exceptions=True,
+            )
+            if isinstance(fetched, Exception) or not fetched:
+                self.log.warning("pipelined attachment fetch failed: %s", fetched)
+                return None
+            if isinstance(slot, Exception) or not slot:
+                self.log.warning("pipelined slot request failed: %s", slot)
+                return None
+        else:
+            # Size unknown from metadata — must fetch first to know the real size.
+            fetched = await fetch_awaitable
+            if not fetched:
+                return None
+            slot = await self.request_upload_slot(
+                recipient_jid,
+                str(fetched.get("filename") or filename),
+                str(fetched.get("content_type") or content_type),
+                int(fetched.get("size") or 0),
+            )
+            if not slot:
+                return None
+
+        return await self.upload_and_send(
+            dict(fetched),
+            slot,
+            recipient_jid,
+            sender_jid,
+            skip_direct_send=skip_direct_send,
+            attachment_body_text=attachment_body_text,
+            reply_xmpp_id=reply_xmpp_id,
+        )
 
     async def request_upload_slots(self, recipient_jid, attachments):
         """Requests upload slots for multiple attachments concurrently."""
@@ -2671,7 +3066,16 @@ class XMPPComponent(ComponentXMPP):
             if slot is not None
         ]
 
-    async def upload_and_send(self, att, upload_slot, recipient_jid, sender_jid):
+    async def upload_and_send(
+        self,
+        att,
+        upload_slot,
+        recipient_jid,
+        sender_jid,
+        skip_direct_send=False,
+        attachment_body_text="",
+        reply_xmpp_id=None,
+    ):
         """Uploads a file and immediately sends the corresponding XMPP message."""
         upload_url, put_url, auth_header = upload_slot
         try:
@@ -2704,13 +3108,27 @@ class XMPPComponent(ComponentXMPP):
                         return None
                 self.log.debug("Successfully uploaded %s to %s", filename, upload_url)
 
-                # Send XMPP message immediately after successful upload
-                xmpp_msg_id = await self.send_xmpp_message(
-                    recipient_jid, sender_jid, upload_url, attachment_url=upload_url
-                )
+                # Send XMPP message immediately after successful upload.
+                # For outgoing (sync carbon) messages skip the direct send — the
+                # caller sends a forged sent-carbon via send_sent_carbon_copy.
+                xmpp_msg_id = None
+                if not skip_direct_send:
+                    xmpp_msg_id = await self.send_xmpp_message(
+                        recipient_jid,
+                        sender_jid,
+                        str(attachment_body_text or ""),
+                        attachment_url=upload_url,
+                        attachment_filename=filename,
+                        attachment_content_type=content_type,
+                        reply_xmpp_id=reply_xmpp_id,
+                    )
                 return {
+                    "body_text": str(attachment_body_text or ""),
                     "url": upload_url,
                     "xmpp_message_id": xmpp_msg_id,
+                    "filename": filename,
+                    "content_type": content_type,
+                    "reply_xmpp_id": str(reply_xmpp_id or ""),
                 }
 
             except Exception as e:
@@ -2723,17 +3141,37 @@ class XMPPComponent(ComponentXMPP):
         sender_jid,
         body_text,
         attachment_url=None,
+        attachment_filename=None,
+        attachment_content_type=None,
         *,
         use_omemo_encryption=True,
+        reply_xmpp_id=None,
+        message_id=None,
     ):
         """Sends an XMPP message with either text or an attachment URL."""
         msg = self.make_message(mto=recipient_jid, mfrom=sender_jid, mtype="chat")
-        if not msg.get("id"):
+        if message_id:
+            msg["id"] = str(message_id)
+        elif not msg.get("id"):
             msg["id"] = uuid.uuid4().hex
         msg_id = str(msg.get("id") or "").strip()
-        msg["body"] = body_text  # Body must contain only text or the URL
+        # XEP-0066: body must equal the URL for clients to render inline.
+        msg["body"] = body_text if body_text else (attachment_url or "")
+
+        if reply_xmpp_id:
+            reply_el = ET.Element("{urn:xmpp:reply:0}reply")
+            reply_el.set("id", str(reply_xmpp_id))
+            reply_el.set("to", str(recipient_jid))
+            msg.xml.append(reply_el)
 
         if attachment_url:
+            attachment_el = ET.Element("{urn:xmpp:attachments}attachment")
+            attachment_el.set("url", str(attachment_url))
+            if attachment_filename:
+                attachment_el.set("filename", str(attachment_filename))
+            if attachment_content_type:
+                attachment_el.set("content_type", str(attachment_content_type))
+            msg.xml.append(attachment_el)
             # Include <x><url> (XEP-0066) to ensure client compatibility
             oob_element = ET.Element("{jabber:x:oob}x")
             url_element = ET.SubElement(oob_element, "{jabber:x:oob}url")
@@ -2923,15 +3361,28 @@ class XMPPComponent(ComponentXMPP):
         person_identifier,
         text,
         is_outgoing_message,
-        attachments=[],
+        attachments=None,
+        pending_attachments=None,
         source_ref=None,
+        reply_target=None,
     ):
-        """Handles sending XMPP messages with text and attachments."""
+        """Handles sending XMPP messages with text and attachments.
+
+        attachments: list of pre-fetched dicts {content, content_type, filename, size}
+        pending_attachments: list of (att_meta, fetch_awaitable) pairs — fetch and
+            slot-request run concurrently per attachment for minimum latency.
+        """
 
         sender_jid = self._contact_component_jid(
             person_identifier.person.name, person_identifier.service
         )
         recipient_jid = self._user_jid(person_identifier.user.username)
+        has_attachment_payloads = bool(attachments or pending_attachments)
+        reply_xmpp_id = await self._resolve_reply_xmpp_id(
+            user_jid=recipient_jid,
+            contact_jid=sender_jid,
+            reply_target=reply_target,
+        )
         relay_encrypt_with_omemo = True
         try:
             from core.models import UserXmppSecuritySettings
@@ -2945,11 +3396,12 @@ class XMPPComponent(ComponentXMPP):
                 )
         except Exception as exc:
             self.log.warning("XMPP relay OMEMO settings lookup failed: %s", exc)
-        if is_outgoing_message:
+        if is_outgoing_message and not has_attachment_payloads:
             carbon_xmpp_id = await self.send_sent_carbon_copy(
                 user_jid=recipient_jid,
                 contact_jid=sender_jid,
                 body_text=text,
+                reply_xmpp_id=reply_xmpp_id,
             )
             xmpp_id = carbon_xmpp_id or uuid.uuid4().hex
             transport.record_bridge_mapping(
@@ -2982,14 +3434,24 @@ class XMPPComponent(ComponentXMPP):
                 upstream_ts=int((source_ref or {}).get("upstream_ts") or 0),
             )
 
-        # Step 1: Send text message separately
-        elif text:
+        # Step 1: Send text message separately (inbound only — outgoing text is
+        # handled above via send_sent_carbon_copy).
+        elif text and not has_attachment_payloads:
             xmpp_id = await self.send_xmpp_message(
                 recipient_jid,
                 sender_jid,
                 text,
                 use_omemo_encryption=relay_encrypt_with_omemo,
+                reply_xmpp_id=reply_xmpp_id,
             )
+            if not is_outgoing_message:
+                await self.send_received_carbon_copy(
+                    user_jid=recipient_jid,
+                    contact_jid=sender_jid,
+                    body_text=text,
+                    reply_xmpp_id=reply_xmpp_id,
+                    message_id=xmpp_id,
+                )
             transport.record_bridge_mapping(
                 user_id=user.id,
                 person_id=person_identifier.person_id,
@@ -3020,35 +3482,106 @@ class XMPPComponent(ComponentXMPP):
                 upstream_ts=int((source_ref or {}).get("upstream_ts") or 0),
             )
 
-        if not attachments:
+        if not attachments and not pending_attachments:
             return []  # No attachments to process
 
-        # Step 2: Request upload slots concurrently
-        valid_uploads = await self.request_upload_slots(recipient_jid, attachments)
-        self.log.debug("Got upload slots")
-        if not valid_uploads:
-            self.log.debug("No valid upload slots obtained; attachment relay skipped")
-            return []
+        if pending_attachments:
+            # Pipelined path: for each attachment, fetch content and request upload
+            # slot concurrently, then upload immediately when both are ready.
+            # All attachments run their pipelines concurrently.
+            pipeline_tasks = [
+                self._pipeline_one_attachment(
+                    meta,
+                    fetch_aw,
+                    recipient_jid,
+                    sender_jid,
+                    skip_direct_send=is_outgoing_message,
+                    attachment_body_text=(text if idx == 0 else ""),
+                    reply_xmpp_id=(reply_xmpp_id if idx == 0 else None),
+                )
+                for idx, (meta, fetch_aw) in enumerate(pending_attachments)
+            ]
+            uploaded_rows = await asyncio.gather(*pipeline_tasks, return_exceptions=True)
+        else:
+            # Legacy path: pre-fetched content, still runs slot-requests and uploads
+            # concurrently across attachments.
+            valid_uploads = await self.request_upload_slots(recipient_jid, attachments or [])
+            self.log.debug("Got upload slots")
+            if not valid_uploads:
+                self.log.debug("No valid upload slots obtained; attachment relay skipped")
+                return []
+            upload_tasks = [
+                self.upload_and_send(
+                    att,
+                    slot,
+                    recipient_jid,
+                    sender_jid,
+                    skip_direct_send=is_outgoing_message,
+                    attachment_body_text=(text if idx == 0 else ""),
+                    reply_xmpp_id=(reply_xmpp_id if idx == 0 else None),
+                )
+                for idx, (att, slot) in enumerate(valid_uploads)
+            ]
+            uploaded_rows = await asyncio.gather(*upload_tasks)
 
-        # Step 3: Upload each file and send its message immediately after upload
-        upload_tasks = [
-            self.upload_and_send(att, slot, recipient_jid, sender_jid)
-            for att, slot in valid_uploads
-        ]
-        uploaded_rows = await asyncio.gather(*upload_tasks)  # Upload files concurrently
-        normalized_rows = [dict(row or {}) for row in uploaded_rows if row]
-        for row in normalized_rows:
+        self.log.debug("Attachments uploaded")
+        normalized_rows = [dict(row or {}) for row in uploaded_rows if row and not isinstance(row, Exception)]
+        if not normalized_rows and not is_outgoing_message and text:
+            # All attachment pipelines failed — fall back to sending text so
+            # the message body is not silently lost.
+            self.log.warning(
+                "send_from_external: all attachment pipelines failed; sending text-only fallback"
+            )
+            fallback_xmpp_id = await self.send_xmpp_message(
+                recipient_jid,
+                sender_jid,
+                text,
+                use_omemo_encryption=relay_encrypt_with_omemo,
+                reply_xmpp_id=reply_xmpp_id,
+            )
+            await self.send_received_carbon_copy(
+                user_jid=recipient_jid,
+                contact_jid=sender_jid,
+                body_text=text,
+                reply_xmpp_id=reply_xmpp_id,
+                message_id=fallback_xmpp_id,
+            )
+        for att_idx, row in enumerate(normalized_rows):
             if is_outgoing_message:
                 try:
-                    await self.send_sent_carbon_copy(
+                    carbon_xmpp_id = await self.send_sent_carbon_copy(
                         user_jid=recipient_jid,
                         contact_jid=sender_jid,
-                        body_text=str(row.get("url") or ""),
+                        body_text=str(row.get("body_text") or ""),
                         attachment_url=str(row.get("url") or ""),
+                        attachment_filename=str(row.get("filename") or ""),
+                        attachment_content_type=str(row.get("content_type") or ""),
+                        reply_xmpp_id=(reply_xmpp_id if att_idx == 0 else None),
                     )
+                    if carbon_xmpp_id:
+                        row["xmpp_message_id"] = carbon_xmpp_id
                 except Exception as exc:
                     self.log.warning(
                         "Attachment sent carbon copy failed user=%s contact=%s: %s",
+                        recipient_jid,
+                        sender_jid,
+                        exc,
+                    )
+            else:
+                try:
+                    await self.send_received_carbon_copy(
+                        user_jid=recipient_jid,
+                        contact_jid=sender_jid,
+                        body_text=str(row.get("body_text") or ""),
+                        attachment_url=str(row.get("url") or ""),
+                        attachment_filename=str(row.get("filename") or ""),
+                        attachment_content_type=str(row.get("content_type") or ""),
+                        reply_xmpp_id=(reply_xmpp_id if att_idx == 0 else None),
+                        message_id=str(row.get("xmpp_message_id") or "") or None,
+                    )
+                except Exception as exc:
+                    self.log.warning(
+                        "Attachment received carbon copy failed user=%s contact=%s: %s",
                         recipient_jid,
                         sender_jid,
                         exc,
@@ -3081,6 +3614,12 @@ class XMPPComponent(ComponentXMPP):
                 ),
                 upstream_author=str((source_ref or {}).get("upstream_author") or ""),
                 upstream_ts=int((source_ref or {}).get("upstream_ts") or 0),
+            )
+        if normalized_rows and not is_outgoing_message:
+            self.log.info(
+                "Relayed %d attachment(s) from external service to XMPP recipient=%s",
+                len(normalized_rows),
+                recipient_jid,
             )
         return [
             str(row.get("url") or "").strip()

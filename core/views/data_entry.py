@@ -20,8 +20,24 @@ from core.gateway import data_entry as data_entry_gateway
 from core.models import DataEntryDefinition, DataEntryEntry, DataEntryRun
 
 
+def _format_adherence(seconds) -> str | None:
+    if seconds is None:
+        return None
+    s = int(seconds)
+    abs_s = abs(s)
+    if abs_s < 60:
+        return "on time"
+    if abs_s < 3600:
+        label = f"{abs_s // 60}m"
+    else:
+        h, m = divmod(abs_s, 3600)
+        m //= 60
+        label = f"{h}h {m}m" if m else f"{h}h"
+    return f"{label} early" if s < 0 else f"{label} late"
+
+
 GATHER_GRAPH_WS_TOKEN_SALT = "gather-graphs-ws-v1"
-GATHER_ASSET_VERSION = "20260321b"
+GATHER_ASSET_VERSION = "20260321c"
 
 
 def _versioned_gather_asset(path: str) -> str:
@@ -148,6 +164,7 @@ def _numeric_definitions_for_user(user):
             entry_type__in=(
                 DataEntryDefinition.EntryType.INTEGER,
                 DataEntryDefinition.EntryType.FLOAT,
+                DataEntryDefinition.EntryType.SESSION_LOG,
             ),
         ).order_by("name")
     )
@@ -198,6 +215,15 @@ def _numeric_points_for_definition(definition, *, range_key: str, from_iso: str 
     points = []
     for row in queryset:
         payload = dict(row.structured_payload or {})
+        # Session log: emit one point per reading (all readings within the session)
+        if definition.entry_type == DataEntryDefinition.EntryType.SESSION_LOG:
+            for group in (payload.get("groups") or []):
+                for reading in (group.get("readings") or []):
+                    try:
+                        points.append({"ts": row.created_at, "value": float(reading), "entry_id": str(row.id)})
+                    except (TypeError, ValueError):
+                        continue
+            continue
         value = payload.get("value")
         values = payload.get("values") or []
         if value is not None:
@@ -570,7 +596,9 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
     @classmethod
     def build_context_for_user(cls, user):
         definitions = list(
-            DataEntryDefinition.objects.filter(user=user).order_by("name")
+            DataEntryDefinition.objects.filter(user=user).order_by(
+                "schedule_expression", "sort_order", "name"
+            )
         )
         for row in definitions:
             row.schedule_display = data_entry_gateway.describe_schedule_expression(
@@ -591,11 +619,35 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
             ) = cls._split_schedule(row.schedule_expression)
             row.persist_enabled = data_entry_gateway.definition_persist_enabled(row)
             row.persist_amount = data_entry_gateway.definition_persist_amount(row)
+        # Mark which definitions share a schedule so the template can show reorder buttons.
+        from collections import Counter
+        schedule_counts = Counter(
+            d.schedule_expression for d in definitions if d.schedule_expression
+        )
+        for row in definitions:
+            row.has_schedule_siblings = bool(
+                row.schedule_expression and schedule_counts[row.schedule_expression] > 1
+            )
         recent_runs = list(
             DataEntryRun.objects.filter(user=user)
-            .select_related("definition")
+            .select_related("definition", "entry")
             .order_by("-updated_at")[:20]
         )
+        for run in recent_runs:
+            run.schedule_differs = (
+                run.scheduled_for is not None
+                and abs((run.started_at - run.scheduled_for).total_seconds()) > 60
+            )
+            adherence_seconds = None
+            try:
+                adherence_seconds = run.entry.stats.get("adherence_seconds")
+            except Exception:
+                pass
+            if adherence_seconds is None and run.scheduled_for and run.completed_at:
+                adherence_seconds = round(
+                    (run.completed_at - run.scheduled_for).total_seconds()
+                )
+            run.adherence_display = _format_adherence(adherence_seconds)
         active_run = (
             DataEntryRun.objects.filter(
                 user=user,
@@ -609,6 +661,8 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
             active_run.definition.queued_count = active_run.definition.runs.filter(
                 status=DataEntryRun.Status.SCHEDULED,
             ).count()
+        from core.models import UserGatewayProfile
+        gateway_profile, _ = UserGatewayProfile.objects.get_or_create(user=user)
         return {
             "definitions": definitions,
             "recent_runs": recent_runs,
@@ -619,6 +673,7 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
             "entry_type_choices": DataEntryDefinition.EntryType.choices,
             "prompt_help_text": data_entry_gateway.PROMPT_HELP_TEXT,
             "entry_type_help": cls.ENTRY_TYPE_HELP,
+            "gateway_profile": gateway_profile,
             "now": timezone.now(),
         }
 
@@ -895,6 +950,80 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
             result = async_to_sync(data_entry_gateway.cancel_run)(request.user)
             return self._emit_result(request, result, notify_xmpp=True)
 
+        if action == "definition_reorder":
+            definition = get_object_or_404(
+                DataEntryDefinition,
+                id=request.POST.get("definition_id"),
+                user=request.user,
+            )
+            direction = str(request.POST.get("direction") or "").strip()
+            siblings = list(
+                DataEntryDefinition.objects.filter(
+                    user=request.user,
+                    schedule_expression=definition.schedule_expression,
+                ).exclude(schedule_expression="").order_by("sort_order", "name")
+            )
+            idx = next((i for i, d in enumerate(siblings) if d.id == definition.id), None)
+            if idx is not None and direction == "up" and idx > 0:
+                swap = siblings[idx - 1]
+                definition.sort_order, swap.sort_order = swap.sort_order, definition.sort_order
+                # Ensure distinct values if they're equal
+                if definition.sort_order == swap.sort_order:
+                    definition.sort_order = idx - 1
+                    swap.sort_order = idx
+                definition.save(update_fields=["sort_order", "updated_at"])
+                swap.save(update_fields=["sort_order", "updated_at"])
+            elif idx is not None and direction == "down" and idx < len(siblings) - 1:
+                swap = siblings[idx + 1]
+                definition.sort_order, swap.sort_order = swap.sort_order, definition.sort_order
+                if definition.sort_order == swap.sort_order:
+                    definition.sort_order = idx + 1
+                    swap.sort_order = idx
+                definition.save(update_fields=["sort_order", "updated_at"])
+                swap.save(update_fields=["sort_order", "updated_at"])
+            return self._emit_result(
+                request,
+                data_entry_gateway.DataEntryActionResult(
+                    handled=True,
+                    responses=[f"Reordered '{definition.name}'."],
+                ),
+            )
+
+        if action == "gateway_preferences":
+            from core.models import UserGatewayProfile
+            profile, _ = UserGatewayProfile.objects.get_or_create(user=request.user)
+            profile.elitist_mode = request.POST.get("elitist_mode") == "1"
+            profile.show_expert_tips = request.POST.get("show_expert_tips") == "1"
+            profile.save(update_fields=["elitist_mode", "show_expert_tips", "updated_at"])
+            return self._emit_result(
+                request,
+                data_entry_gateway.DataEntryActionResult(
+                    handled=True,
+                    responses=["Gateway preferences saved."],
+                ),
+            )
+
+        if action == "definition_convert":
+            definition = get_object_or_404(
+                DataEntryDefinition,
+                id=request.POST.get("definition_id"),
+                user=request.user,
+            )
+            new_type = str(request.POST.get("new_type") or "").strip()
+            try:
+                default_level = float(request.POST.get("default_level") or 0)
+            except (TypeError, ValueError):
+                default_level = 0.0
+            single_mode = request.POST.get("single_mode") == "1"
+            result = async_to_sync(data_entry_gateway.convert_definition_type)(
+                request.user,
+                name=definition.name,
+                new_type=new_type,
+                default_level=default_level,
+                single_mode=single_mode,
+            )
+            return self._emit_result(request, result)
+
         if getattr(request, "htmx", False):
             return self._notify_response(
                 request,
@@ -1005,28 +1134,23 @@ class GatherGraphsCreateWidget(LoginRequiredMixin, View):
 class GatherGraphsManageWidget(LoginRequiredMixin, View):
     def get(self, request):
         context = DataEntrySettingsPage.build_context_for_user(request.user)
-        if getattr(request, "htmx", False):
-            return render(
-                request,
-                "partials/gather-graphs-manage-widget.html",
-                {
-                    "definitions": context["definitions"],
-                    "active_run": context["active_run"],
-                    "gather_page_url": reverse("data_entry_settings"),
-                },
-            )
+        ctx = {
+            "definitions": context["definitions"],
+            "active_run": context["active_run"],
+            "gather_page_url": reverse("data_entry_settings"),
+        }
+        if request.GET.get("fragment"):
+            return render(request, "partials/gather-graphs-manage-widget.html", ctx)
         return render(
             request,
             "mixins/wm/widget.html",
             {
+                **ctx,
                 "title": "Manage gatherers",
                 "unique": f"gather-manage-{request.user.id}-{uuid.uuid4().hex[:8]}",
                 "window_content": "partials/gather-graphs-manage-widget.html",
                 "widget_icon": "fa-solid fa-list-check",
                 "widget_options": 'gs-w="6" gs-h="8" gs-x="6" gs-y="10"',
-                "definitions": context["definitions"],
-                "active_run": context["active_run"],
-                "gather_page_url": reverse("data_entry_settings"),
             },
         )
 
@@ -1057,6 +1181,8 @@ class GatherGraphsViewerWidget(LoginRequiredMixin, View):
                     display_value = values[-1].get("value")
             if display_value is None:
                 display_value = row.transformed_text or row.original_text
+            if isinstance(display_value, float):
+                display_value = f"{display_value:g}"
             viewer_rows.append(
                 {
                     "definition_name": row.definition.name,

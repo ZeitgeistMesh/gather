@@ -105,26 +105,22 @@ async def gather_graphs_ws_application(scope, receive, send):
     poll_interval = 5.0
 
     while True:
-        try:
-            done, _ = await asyncio.wait({disconnect_task}, timeout=poll_interval)
-            if disconnect_task in done:
-                event = disconnect_task.result()
-                if event and event.get("type") == "websocket.disconnect":
-                    break
-                disconnect_task = asyncio.create_task(receive())
+        done, _ = await asyncio.wait({disconnect_task}, timeout=poll_interval)
+        if disconnect_task in done:
+            event = disconnect_task.result()
+            if event and event.get("type") == "websocket.disconnect":
+                break
+            disconnect_task = asyncio.create_task(receive())
 
-            entries, last_seen = await sync_to_async(_serialize_entries)(
-                user_id, since=last_seen
+        entries, last_seen = await sync_to_async(_serialize_entries)(
+            user_id, since=last_seen
+        )
+        if entries:
+            await send(
+                {
+                    "type": "websocket.send",
+                    "text": json.dumps({"entries": entries}),
+                }
             )
-            if entries:
-                await send(
-                    {
-                        "type": "websocket.send",
-                        "text": json.dumps({"entries": entries}),
-                    }
-                )
-        finally:
-            if disconnect_task.done():
-                continue
     if not disconnect_task.done():
         disconnect_task.cancel()

@@ -1770,6 +1770,36 @@ html.gia-has-workspace-root {
   overflow-wrap: anywhere;
 }
 
+.gia-time-with-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  cursor: help;
+}
+
+.gia-time-hint-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--gia-link, #3273dc);
+  flex-shrink: 0;
+  vertical-align: middle;
+  cursor: help;
+}
+
+.gia-adherence {
+  font-variant-numeric: tabular-nums;
+}
+
+.gia-adherence--late {
+  color: #b45309;
+}
+
+.gia-adherence--early {
+  color: #15803d;
+}
+
 .gia-gather-graphs-launcher,
 .gia-gather-setup-widget,
 .gia-gather-create-widget,
@@ -2159,4 +2189,42 @@ html.gia-has-workspace-root {
   animation-iteration-count: 1 !important;
   transition-duration: 0.01ms !important;
   scroll-behavior: auto !important;
+}
+
+/* ── Gateway preferences ─────────────────────────────────────────────────── */
+.gia-gateway-prefs-section {
+  margin-top: 1.5rem;
+}
+
+.gia-elitist-label {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  font-size: 0.7rem !important;
+  color: var(--gia-text);
+}
+
+.gia-elitist-icon {
+  font-size: 1.1rem;
+  color: #6c3aef;
+  line-height: 1;
+}
+
+.gia-elitist-toggle {
+  border: 1px solid rgba(108, 58, 239, 0.3);
+  background: rgba(108, 58, 239, 0.04);
+  border-radius: 6px;
+  padding: 0.4rem 0.6rem;
+}
+
+.gia-elitist-toggle:has(input:checked) {
+  border-color: rgba(108, 58, 239, 0.7);
+  background: rgba(108, 58, 239, 0.1);
+}
+
+.gia-elitist-toggle input:checked ~ .gia-gather-toggle-copy {
+  font-style: italic;
 }

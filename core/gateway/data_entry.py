@@ -51,6 +51,8 @@ ENTRY_TYPE_ALIASES = {
     "image": DataEntryDefinition.EntryType.IMAGE,
     "video": DataEntryDefinition.EntryType.VIDEO,
     "audio": DataEntryDefinition.EntryType.AUDIO,
+    "session": DataEntryDefinition.EntryType.SESSION_LOG,
+    "session_log": DataEntryDefinition.EntryType.SESSION_LOG,
 }
 
 
@@ -59,6 +61,7 @@ NON_AI_ENTRY_TYPES = {
     DataEntryDefinition.EntryType.INTEGER,
     DataEntryDefinition.EntryType.FLOAT,
     DataEntryDefinition.EntryType.BOOLEAN,
+    DataEntryDefinition.EntryType.SESSION_LOG,
 }
 
 AUTO_SUBMIT_ENTRY_TYPES = {
@@ -90,15 +93,28 @@ NO_EFFECT_COMMAND_FEEDBACK = (
 
 DEFINITION_PERSIST_ENABLED_KEY = "persist_enabled"
 DEFINITION_PERSIST_AMOUNT_KEY = "persist_amount"
+DEFINITION_SESSION_LOG_SINGLE_KEY = "session_log_single"
+DEFINITION_SESSION_LOG_DEFAULT_LEVEL_KEY = "session_log_default_level"
 RUN_PERSIST_ENABLED_KEY = "persist_enabled"
 RUN_PERSIST_REMAINING_KEY = "persist_remaining"
 RUN_PERSIST_UNLIMITED_KEY = "persist_unlimited"
+RUN_SESSION_LOG_KEY = "session_log"
+RUN_SESSION_LOG_SINGLE_KEY = "session_log_single"
 
 
 @dataclass(slots=True)
 class DataEntryActionResult:
     handled: bool
     responses: list[str]
+    # Optional per-response kind tags for elitism-tier filtering.
+    # Each element is one of: "value", "error", "persist", "info".
+    # If shorter than responses, remaining entries default to "info".
+    response_kinds: list[str] | None = None
+
+    def _kind(self, index: int) -> str:
+        if self.response_kinds and index < len(self.response_kinds):
+            return str(self.response_kinds[index] or "info")
+        return "info"
 
 
 @dataclass(frozen=True, slots=True)
@@ -221,16 +237,34 @@ def definition_settings_with_persist(
     return settings
 
 
+def _definition_session_log_single(definition: DataEntryDefinition) -> bool:
+    return bool((getattr(definition, "settings", {}) or {}).get(DEFINITION_SESSION_LOG_SINGLE_KEY))
+
+
+def _definition_session_log_default_level(definition: DataEntryDefinition) -> float:
+    try:
+        return float((getattr(definition, "settings", {}) or {}).get(DEFINITION_SESSION_LOG_DEFAULT_LEVEL_KEY) or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _is_session_log_single_mode(run: DataEntryRun) -> bool:
+    return bool((getattr(run, "settings", {}) or {}).get(RUN_SESSION_LOG_SINGLE_KEY))
+
+
 def _initial_run_settings_for_definition(definition: DataEntryDefinition):
-    if not definition_persist_enabled(definition):
-        return {}
-    persist_amount = definition_persist_amount(definition)
-    settings = {
-        RUN_PERSIST_ENABLED_KEY: True,
-        RUN_PERSIST_UNLIMITED_KEY: persist_amount == 0,
-    }
-    if persist_amount > 0:
-        settings[RUN_PERSIST_REMAINING_KEY] = persist_amount
+    settings: dict = {}
+    if definition_persist_enabled(definition):
+        persist_amount = definition_persist_amount(definition)
+        settings[RUN_PERSIST_ENABLED_KEY] = True
+        settings[RUN_PERSIST_UNLIMITED_KEY] = persist_amount == 0
+        if persist_amount > 0:
+            settings[RUN_PERSIST_REMAINING_KEY] = persist_amount
+    if (
+        definition.entry_type == DataEntryDefinition.EntryType.SESSION_LOG
+        and _definition_session_log_single(definition)
+    ):
+        settings[RUN_SESSION_LOG_SINGLE_KEY] = True
     return settings
 
 
@@ -549,6 +583,7 @@ def _current_active_run(user):
 def _next_scheduled_run(user):
     return _scheduled_run_queryset(user).order_by(
         "scheduled_for",
+        "definition__sort_order",
         "created_at",
         "updated_at",
     ).first()
@@ -604,6 +639,25 @@ def _definition_any_by_name(user, name: str):
     ).first()
 
 
+def _definitions_by_prefix(user, name: str, *, active_only: bool = True) -> list:
+    """Resolve a gatherer name with prefix matching. Exact match wins; falls back to prefix."""
+    normalized = _normalize_name(name)
+    if not normalized:
+        return []
+    qs = DataEntryDefinition.objects.filter(user=user)
+    if active_only:
+        qs = qs.filter(active=True)
+    exact = list(qs.filter(normalized_name=normalized))
+    if exact:
+        return exact
+    return list(qs.filter(normalized_name__startswith=normalized).order_by("name"))
+
+
+def _definitions_any_by_prefix(user, name: str) -> list:
+    """Like _definitions_by_prefix but includes inactive definitions."""
+    return _definitions_by_prefix(user, name, active_only=False)
+
+
 def _fragments_for_run(run: DataEntryRun):
     return list(
         run.fragments.filter(deleted_at__isnull=True).order_by("ordinal", "created_at")
@@ -636,6 +690,26 @@ def _validate_numeric(entry_type: str, value: str) -> tuple[bool, str]:
     except Exception:
         return False, ""
     return True, text
+
+
+def _session_log_state(run: DataEntryRun) -> dict:
+    settings = dict(getattr(run, "settings", {}) or {})
+    sl = dict(settings.get(RUN_SESSION_LOG_KEY) or {})
+    return {
+        "current_level": sl.get("current_level"),
+        "groups": list(sl.get("groups") or []),
+    }
+
+
+def _session_log_total_readings(state: dict) -> int:
+    return sum(len(g.get("readings") or []) for g in state.get("groups") or [])
+
+
+def _save_session_log_state(run: DataEntryRun, state: dict):
+    settings = dict(getattr(run, "settings", {}) or {})
+    settings[RUN_SESSION_LOG_KEY] = state
+    run.settings = settings
+    run.save(update_fields=["settings", "updated_at"])
 
 
 def _build_structured_payload(run: DataEntryRun, original_text: str, transformed_text: str):
@@ -672,6 +746,13 @@ def _build_structured_payload(run: DataEntryRun, original_text: str, transformed
             "text": original_text,
             "transformed_text": transformed_text,
         }
+    if entry_type == DataEntryDefinition.EntryType.SESSION_LOG:
+        state = _session_log_state(run)
+        groups = state.get("groups") or []
+        return {
+            "groups": groups,
+            "total_readings": _session_log_total_readings(state),
+        }
     return {"text": original_text, "transformed_text": transformed_text}
 
 
@@ -703,7 +784,7 @@ async def create_definition(
         return DataEntryActionResult(
             handled=True,
             responses=[
-                "Unknown type. Try text, text_ai, string, bullets, bullets_ai, int, float, image, video, or audio."
+                "Unknown type. Try text, text_ai, string, bullets, bullets_ai, int, float, session, image, video, or audio."
             ],
         )
 
@@ -784,13 +865,21 @@ async def start_run(
     service: str,
     channel_identifier: str,
     sender_identifier: str,
+    help_level: str = "full",
 ):
-    definition = await sync_to_async(_definition_by_name)(user, name)
-    if definition is None:
+    matches = await sync_to_async(_definitions_by_prefix)(user, name)
+    if not matches:
         return DataEntryActionResult(
             handled=True,
             responses=[f"Gatherer '{name}' was not found."],
         )
+    if len(matches) > 1:
+        options = ", ".join(d.name for d in matches)
+        return DataEntryActionResult(
+            handled=True,
+            responses=[f"Ambiguous: {options}. Be more specific."],
+        )
+    definition = matches[0]
 
     def _start():
         current = _current_active_run(user)
@@ -849,7 +938,7 @@ async def start_run(
     verb = "Resumed" if code == "promoted" else "Started"
     return DataEntryActionResult(
         handled=True,
-        responses=_start_messages_for_run(run, verb=verb),
+        responses=_start_messages_for_run(run, verb=verb, help_level=help_level),
     )
 
 
@@ -873,6 +962,7 @@ async def append_fragment(
             responses=[
                 "No active gather. Use .create <name> <type> [schedule] or .start <name>.",
             ],
+            response_kinds=["error"],
         )
 
     is_numeric, _value = _validate_numeric(run.definition.entry_type, body)
@@ -885,7 +975,89 @@ async def append_fragment(
             responses=[
                 f"Expected a {_format_type_label(run.definition.entry_type).lower()} value. Use .undo to remove the previous fragment if needed.",
             ],
+            response_kinds=["error"],
         )
+
+    if run.definition.entry_type == DataEntryDefinition.EntryType.SESSION_LOG:
+        text_stripped = body.strip()
+        try:
+            value = float(text_stripped)
+        except ValueError:
+            return DataEntryActionResult(
+                handled=True,
+                responses=["Expected a number. Use .set <value> to change the level or .done to finish."],
+                response_kinds=["error"],
+            )
+
+        def _append_session_log():
+            state = _session_log_state(run)
+            single_mode = _is_session_log_single_mode(run)
+            current_level = state.get("current_level")
+            groups = list(state.get("groups") or [])
+
+            is_reading = False
+            if single_mode:
+                # In single mode the value is always a reading — no level-setting step.
+                if current_level is None:
+                    current_level = _definition_session_log_default_level(run.definition)
+                    state["current_level"] = current_level
+                if not groups or groups[-1].get("level") != current_level:
+                    groups.append({"level": current_level, "readings": []})
+                groups[-1]["readings"].append(value)
+                state["groups"] = groups
+                feedback = f"Logged {value:g}."
+                is_reading = True
+            elif current_level is None:
+                state["current_level"] = value
+                state["groups"] = groups
+                feedback = f"Level set to {value:g}. Send numbers to log readings. Use .set <value> to change level. Use .done to save."
+            else:
+                if not groups or groups[-1].get("level") != current_level:
+                    groups.append({"level": current_level, "readings": []})
+                groups[-1]["readings"].append(value)
+                state["groups"] = groups
+                count = len(groups[-1]["readings"])
+                feedback = f"Reading {count} logged at level {current_level:g}. Keep going or .done to save."
+                is_reading = True
+
+            fragments = list(run.fragments.order_by("-ordinal")[:1])
+            ordinal = int(fragments[0].ordinal if fragments else 0) + 1
+            DataEntryFragment.objects.create(
+                user=user,
+                run=run,
+                ordinal=ordinal,
+                text=text_stripped,
+                source_service=str(service or "xmpp"),
+                source_message=source_message,
+                source_transport_message_id=str(getattr(source_message, "id", "") or ""),
+                source_chat_id=str(channel_identifier or ""),
+                sender_identifier=str(sender_identifier or ""),
+            )
+            run.status = DataEntryRun.Status.COLLECTING
+            run.service = str(service or run.service or "xmpp")
+            run.channel_identifier = str(channel_identifier or run.channel_identifier or "")
+            run.sender_identifier = str(sender_identifier or run.sender_identifier or "")
+            run.last_fragment_at = timezone.now()
+            _save_session_log_state(run, state)
+            run.save(
+                update_fields=[
+                    "status",
+                    "service",
+                    "channel_identifier",
+                    "sender_identifier",
+                    "last_fragment_at",
+                    "updated_at",
+                ]
+            )
+            return feedback, single_mode, is_reading
+
+        feedback, auto_submit, is_reading = await sync_to_async(_append_session_log)()
+        if auto_submit:
+            # Single mode: one reading = one entry, finalize immediately (handles persist too)
+            return await finalize_run(user)
+        # Level-set feedback is informational; reading feedback is a value echo.
+        feedback_kind = "value" if is_reading else "info"
+        return DataEntryActionResult(handled=True, responses=[feedback], response_kinds=[feedback_kind])
 
     def _append():
         fragments = list(run.fragments.order_by("-ordinal")[:1])
@@ -1008,25 +1180,68 @@ def _start_messages_for_run(
     *,
     verb: str = "Started",
     include_help_line: bool = True,
+    help_level: str = "full",
 ) -> list[str]:
-    persist_active, _persist_unlimited, _persist_remaining = _persist_state_for_run(run)
-    lines = [
-        f"{verb} '{run.definition.name}' ({_format_type_label(run.definition.entry_type)}).",
-    ]
-    if include_help_line:
-        if persist_active and _run_supports_persistent_done(run):
-            lines.append(
-                "Use .done to save and continue, .pd to save and stop the persistent run, .cancel to stop without saving, .undo to remove the previous fragment, and .help for context-aware help."
-            )
-        elif run.definition.entry_type in AUTO_SUBMIT_ENTRY_TYPES:
-            lines.append(
-                "Each message saves immediately. Use .cancel to stop, .undo to remove the previous fragment, and .help for context-aware help."
-            )
-        else:
-            lines.append(
-                "Use .done to finish, .cancel to stop, .undo to remove the previous fragment, and .help for context-aware help."
-            )
     description = str(getattr(run.definition, "description", "") or "").strip()
+
+    # Elitist mode: _flush_elitist() in builtin.py handles all output.
+    if help_level == "elitist":
+        return []
+
+    persist_active, _persist_unlimited, _persist_remaining = _persist_state_for_run(run)
+    single_mode = _is_session_log_single_mode(run)
+    type_label = _format_type_label(run.definition.entry_type)
+    if run.definition.entry_type == DataEntryDefinition.EntryType.SESSION_LOG and single_mode:
+        type_label = f"{type_label} · single"
+    lines = [f"{verb} '{run.definition.name}' ({type_label})."]
+
+    if include_help_line and help_level != "minimal":
+        if help_level == "compact":
+            if persist_active and _run_supports_persistent_done(run):
+                lines.append(".done to save and continue, .pd to stop persist, .cancel to quit.")
+            elif run.definition.entry_type == DataEntryDefinition.EntryType.SESSION_LOG:
+                if single_mode:
+                    lines.append("Send a number — saves immediately. .set <level> to change level. .cancel to exit.")
+                else:
+                    lines.append("Send level first, then readings. .done to save, .cancel to exit.")
+            elif run.definition.entry_type in AUTO_SUBMIT_ENTRY_TYPES:
+                lines.append("Saves on each message. .cancel to stop.")
+            else:
+                lines.append(".done to finish, .cancel to stop.")
+        else:
+            # full
+            if persist_active and _run_supports_persistent_done(run):
+                lines.append(
+                    "Use .done to save and continue, .pd to save and stop the persistent run, "
+                    ".cancel to stop without saving, .undo to remove the previous fragment, "
+                    "and .help for context-aware help."
+                )
+            elif run.definition.entry_type == DataEntryDefinition.EntryType.SESSION_LOG:
+                if single_mode:
+                    lines.append(
+                        "Single mode: each number logs and saves immediately. "
+                        "Use .set <level> to change the level. "
+                        "Use .single off to switch to standard mode. "
+                        "Use .cancel to exit without saving."
+                    )
+                else:
+                    lines.append(
+                        "Send a number to set the level, then send readings. "
+                        "Use .set <value> to change the level. "
+                        "Use .done to save, .cancel to exit, and .help for more."
+                    )
+            elif run.definition.entry_type in AUTO_SUBMIT_ENTRY_TYPES:
+                lines.append(
+                    "Each message saves immediately. "
+                    "Use .cancel to stop, .undo to remove the previous fragment, "
+                    "and .help for context-aware help."
+                )
+            else:
+                lines.append(
+                    "Use .done to finish, .cancel to stop, .undo to remove the previous fragment, "
+                    "and .help for context-aware help."
+                )
+
     if description:
         lines.append(description)
     persist_line = _persist_status_line(run)
@@ -1054,6 +1269,205 @@ async def activate_next_scheduled_run(
         handled=True,
         responses=_start_messages_for_run(run),
     )
+
+
+async def set_session_level(user, level_str: str):
+    run = await get_active_run(user)
+    if run is None:
+        return DataEntryActionResult(
+            handled=True,
+            responses=[inactive_feedback(attempted_command=True)],
+            response_kinds=["error"],
+        )
+    if run.definition.entry_type != DataEntryDefinition.EntryType.SESSION_LOG:
+        return DataEntryActionResult(
+            handled=True,
+            responses=[".set is only available in a session log gather."],
+            response_kinds=["error"],
+        )
+    text = str(level_str or "").strip()
+    try:
+        value = float(text)
+    except ValueError:
+        return DataEntryActionResult(
+            handled=True,
+            responses=["Expected a numeric value. Usage: .set <value>"],
+            response_kinds=["error"],
+        )
+
+    def _do_set():
+        state = _session_log_state(run)
+        state["current_level"] = value
+        _save_session_log_state(run, state)
+
+    await sync_to_async(_do_set)()
+    return DataEntryActionResult(
+        handled=True,
+        responses=[f"Level changed to {value:g}. Send numbers to log readings."],
+        response_kinds=["value"],
+    )
+
+
+async def set_session_single_mode(user, enabled: bool):
+    """Toggle single-entry mode on the active session log run."""
+    run = await get_active_run(user)
+    if run is None:
+        return DataEntryActionResult(
+            handled=True,
+            responses=[inactive_feedback(attempted_command=True)],
+            response_kinds=["error"],
+        )
+    if run.definition.entry_type != DataEntryDefinition.EntryType.SESSION_LOG:
+        return DataEntryActionResult(
+            handled=True,
+            responses=[".single is only available inside a session log gather."],
+            response_kinds=["error"],
+        )
+
+    def _toggle():
+        s = dict(getattr(run, "settings", {}) or {})
+        s[RUN_SESSION_LOG_SINGLE_KEY] = bool(enabled)
+        run.settings = s
+        run.save(update_fields=["settings", "updated_at"])
+
+    await sync_to_async(_toggle)()
+    if enabled:
+        return DataEntryActionResult(
+            handled=True,
+            responses=[
+                "Single mode on. Each number logs and saves immediately.",
+                "Use .set <level> to change the level (default 0). Use .cancel to exit.",
+            ],
+            response_kinds=["value", "info"],
+        )
+    return DataEntryActionResult(
+        handled=True,
+        responses=[
+            "Single mode off. Send a level first, then readings. Use .done to save.",
+        ],
+        response_kinds=["value"],
+    )
+
+
+async def convert_definition_type(
+    user,
+    *,
+    name: str,
+    new_type: str,
+    default_level: float = 0.0,
+    single_mode: bool = False,
+):
+    """Convert a gatherer to a different type, migrating existing entries."""
+    matches = await sync_to_async(_definitions_any_by_prefix)(user, name)
+    if not matches:
+        return DataEntryActionResult(
+            handled=True,
+            responses=[f"Gatherer '{name}' was not found."],
+        )
+    if len(matches) > 1:
+        options = ", ".join(d.name for d in matches)
+        return DataEntryActionResult(
+            handled=True,
+            responses=[f"Ambiguous: {options}. Be more specific."],
+        )
+    definition = matches[0]
+
+    resolved_type = _resolve_entry_type(new_type)
+    if not resolved_type:
+        return DataEntryActionResult(
+            handled=True,
+            responses=[
+                f"Unknown type '{new_type}'.",
+                "Valid types: text, string, bullet, int, float, boolean, session_log.",
+            ],
+        )
+
+    old_type = definition.entry_type
+    if old_type == resolved_type:
+        return DataEntryActionResult(
+            handled=True,
+            responses=[f"'{definition.name}' is already {definition.get_entry_type_display().lower()}."],
+        )
+
+    ET = DataEntryDefinition.EntryType
+
+    def _do_convert():
+        entries = list(DataEntryEntry.objects.filter(definition=definition))
+        migrated = 0
+        errors: list[str] = []
+
+        for entry in entries:
+            old_payload = dict(entry.structured_payload or {})
+            new_payload = None
+
+            # integer/float → session_log
+            if old_type in (ET.INTEGER, ET.FLOAT) and resolved_type == ET.SESSION_LOG:
+                raw = old_payload.get("value")
+                try:
+                    fval = float(raw)
+                    new_payload = {
+                        "groups": [{"level": float(default_level), "readings": [fval]}],
+                        "total_readings": 1,
+                    }
+                except (TypeError, ValueError):
+                    errors.append(f"Skipped entry {entry.id}: non-numeric.")
+                    continue
+
+            # session_log → integer or float (average of all readings)
+            elif old_type == ET.SESSION_LOG and resolved_type in (ET.INTEGER, ET.FLOAT):
+                groups = old_payload.get("groups") or []
+                readings = [r for g in groups for r in (g.get("readings") or [])]
+                if readings:
+                    avg = sum(readings) / len(readings)
+                    new_payload = {"value": avg}
+
+            # boolean → integer/float/session_log
+            elif old_type == ET.BOOLEAN:
+                bool_val = old_payload.get("value")
+                if bool_val is not None:
+                    numeric = 1.0 if bool_val else 0.0
+                    if resolved_type == ET.SESSION_LOG:
+                        new_payload = {
+                            "groups": [{"level": float(default_level), "readings": [numeric]}],
+                            "total_readings": 1,
+                        }
+                    else:
+                        new_payload = {"value": numeric}
+
+            else:
+                # Best effort — keep existing payload
+                new_payload = old_payload
+
+            if new_payload is not None:
+                entry.structured_payload = new_payload
+                entry.save(update_fields=["structured_payload", "updated_at"])
+                migrated += 1
+
+        def_settings = dict(getattr(definition, "settings", {}) or {})
+        if resolved_type == ET.SESSION_LOG:
+            if single_mode:
+                def_settings[DEFINITION_SESSION_LOG_SINGLE_KEY] = True
+            if default_level:
+                def_settings[DEFINITION_SESSION_LOG_DEFAULT_LEVEL_KEY] = float(default_level)
+        elif DEFINITION_SESSION_LOG_SINGLE_KEY in def_settings:
+            del def_settings[DEFINITION_SESSION_LOG_SINGLE_KEY]
+
+        definition.entry_type = resolved_type
+        definition.settings = def_settings
+        definition.save(update_fields=["entry_type", "settings", "updated_at"])
+        return migrated, errors, len(entries)
+
+    migrated, errors, total = await sync_to_async(_do_convert)()
+    old_label = DataEntryDefinition.EntryType(old_type).label.lower()
+    new_label = DataEntryDefinition.EntryType(resolved_type).label.lower()
+    responses = [
+        f"Converted '{definition.name}' from {old_label} to {new_label}. {migrated}/{total} entries migrated.",
+    ]
+    if errors:
+        responses.extend(errors[:3])
+    if single_mode and resolved_type == DataEntryDefinition.EntryType.SESSION_LOG:
+        responses.append("Single mode set as default — new runs will start in single mode.")
+    return DataEntryActionResult(handled=True, responses=responses)
 
 
 async def cancel_run(user, *, promote_next: bool = True):
@@ -1127,7 +1541,14 @@ async def stop_all_runs(user, *, name: str = ""):
     if run is not None:
         definition = run.definition
     if definition is None and str(name or "").strip():
-        definition = await sync_to_async(_definition_by_name)(user, name)
+        matches = await sync_to_async(_definitions_by_prefix)(user, name)
+        if len(matches) > 1:
+            options = ", ".join(d.name for d in matches)
+            return DataEntryActionResult(
+                handled=True,
+                responses=[f"Ambiguous: {options}. Be more specific."],
+            )
+        definition = matches[0] if matches else None
 
     responses: list[str] = []
     if run is not None:
@@ -1150,12 +1571,19 @@ async def stop_all_runs(user, *, name: str = ""):
 
 
 async def delete_definition(user, *, name: str):
-    definition = await sync_to_async(_definition_any_by_name)(user, name)
-    if definition is None:
+    matches = await sync_to_async(_definitions_any_by_prefix)(user, name)
+    if not matches:
         return DataEntryActionResult(
             handled=True,
             responses=[f"Gatherer '{name}' was not found."],
         )
+    if len(matches) > 1:
+        options = ", ".join(d.name for d in matches)
+        return DataEntryActionResult(
+            handled=True,
+            responses=[f"Ambiguous: {options}. Be more specific."],
+        )
+    definition = matches[0]
 
     def _delete():
         active_run = _current_active_run(user)
@@ -1407,6 +1835,33 @@ async def improve_prompt_with_ai(user):
     return await set_prompt_text(user, improved)
 
 
+async def list_definitions(user):
+    run = await get_active_run(user)
+    definitions = await sync_to_async(list)(
+        DataEntryDefinition.objects.filter(user=user).order_by("name")
+    )
+    if not definitions:
+        return DataEntryActionResult(
+            handled=True,
+            responses=["No gatherers yet. Use .create <name> <type> to add one."],
+        )
+    lines = []
+    for defn in definitions:
+        type_label = _format_type_label(defn.entry_type)
+        status = ""
+        if run is not None and run.definition_id == defn.id:
+            status = " [active]"
+        elif not defn.active:
+            status = " [paused]"
+        schedule = str(defn.schedule_expression or "").strip()
+        schedule_part = f" · {schedule}" if schedule else ""
+        lines.append(f"  {defn.name} ({type_label}){schedule_part}{status}")
+    return DataEntryActionResult(
+        handled=True,
+        responses=["\n".join(["Gatherers:", *lines])],
+    )
+
+
 async def show_help(user):
     run = await get_active_run(user)
     if run is None:
@@ -1419,6 +1874,7 @@ async def show_help(user):
                         "Use .help at any time to see what is available right now.",
                         "",
                         "When no gather is active:",
+                        ".list",
                         ".create <name> <type> [schedule]",
                         ".start <name>",
                         ".undo",
@@ -1454,6 +1910,8 @@ async def show_help(user):
     )
     if can_persist_done:
         lines.append(".pd")
+    if run.definition.entry_type == DataEntryDefinition.EntryType.SESSION_LOG:
+        lines.append(".set <value>")
     lines.extend(
         [
             ".cancel",
@@ -1491,6 +1949,15 @@ async def show_help(user):
         DataEntryDefinition.EntryType.BULLET_POINTS_AI,
     }:
         lines.extend(["", "Enter one bullet point per message, then use .done when finished."])
+    elif run.definition.entry_type == DataEntryDefinition.EntryType.SESSION_LOG:
+        lines.extend([
+            "",
+            "Session log — records readings against an adjustable level.",
+            "Send a number to set the initial level.",
+            "Each number after that is a reading at the current level.",
+            "Use .set <value> to change the level.",
+            "Use .done to save the session.",
+        ])
     else:
         lines.extend(["", "Enter one or more text lines, then use .done when finished."])
     return DataEntryActionResult(handled=True, responses=["\n".join(lines)])
@@ -1502,13 +1969,24 @@ async def finalize_run(user, *, stop_persist: bool = False):
         return DataEntryActionResult(
             handled=True,
             responses=[inactive_feedback(attempted_command=True)],
+            response_kinds=["error"],
         )
     original_text = await sync_to_async(_render_fragment_text)(run)
     if not original_text:
         return DataEntryActionResult(
             handled=True,
             responses=["Nothing has been entered yet."],
+            response_kinds=["error"],
         )
+
+    if run.definition.entry_type == DataEntryDefinition.EntryType.SESSION_LOG:
+        state = await sync_to_async(_session_log_state)(run)
+        if not _session_log_total_readings(state):
+            return DataEntryActionResult(
+                handled=True,
+                responses=["No readings recorded yet. Send a number after setting a level, or use .cancel to exit."],
+                response_kinds=["error"],
+            )
 
     transformed_text = original_text
     if run.ai_enabled:
@@ -1525,6 +2003,12 @@ async def finalize_run(user, *, stop_persist: bool = False):
     structured_payload = _build_structured_payload(run, original_text, transformed_text)
 
     def _finalize():
+        completed_at = timezone.now()
+        stats = {"fragment_count": len(_fragments_for_run(run))}
+        if run.scheduled_for is not None:
+            stats["adherence_seconds"] = round(
+                (completed_at - run.scheduled_for).total_seconds()
+            )
         DataEntryEntry.objects.update_or_create(
             run=run,
             defaults={
@@ -1533,12 +2017,12 @@ async def finalize_run(user, *, stop_persist: bool = False):
                 "original_text": original_text,
                 "transformed_text": transformed_text,
                 "structured_payload": structured_payload,
-                "stats": {"fragment_count": len(_fragments_for_run(run))},
+                "stats": stats,
             },
         )
         run.ai_enabled = bool(run.ai_enabled and entry_type_supports_ai(run.definition.entry_type))
         run.status = DataEntryRun.Status.SUBMITTED
-        run.completed_at = timezone.now()
+        run.completed_at = completed_at
         run.save(update_fields=["ai_enabled", "status", "completed_at", "updated_at"])
         next_run = None
         if not stop_persist:
@@ -1562,8 +2046,10 @@ async def finalize_run(user, *, stop_persist: bool = False):
     _saved_run, next_persist_run = await sync_to_async(_finalize)()
     if next_persist_run is not None:
         responses = [_continuation_response_line(run, next_persist_run)]
+        response_kinds = ["persist"]
     else:
         responses = [f"Saved '{run.definition.name}'."]
+        response_kinds = ["value"]
         next_result = await activate_next_scheduled_run(
             user,
             service="xmpp",
@@ -1571,9 +2057,11 @@ async def finalize_run(user, *, stop_persist: bool = False):
             sender_identifier=xmpp_jid_for_user(user),
         )
         responses.extend(next_result.responses)
+        response_kinds.extend(["info"] * len(next_result.responses))
     return DataEntryActionResult(
         handled=True,
         responses=responses,
+        response_kinds=response_kinds,
     )
 
 
@@ -1600,7 +2088,7 @@ def enqueue_due_runs(*, now=None, service: str = "xmpp") -> dict:
         DataEntryDefinition.objects.filter(active=True)
         .exclude(schedule_expression="")
         .select_related("user")
-        .order_by("user_id", "name")
+        .order_by("user_id", "sort_order", "name")
     )
     for definition in definitions:
         checked += 1
@@ -1733,3 +2221,142 @@ async def process_scheduler_tick(*, now=None, service: str = "xmpp") -> dict:
         "promoted": len(promoted_runs),
         "runs": promoted_runs,
     }
+
+
+# ── Stats queries ─────────────────────────────────────────────────────────────
+
+_STAT_ENTRY_TYPES = {
+    DataEntryDefinition.EntryType.INTEGER,
+    DataEntryDefinition.EntryType.FLOAT,
+    DataEntryDefinition.EntryType.SESSION_LOG,
+}
+
+_STAT_PERIODS = {"hour", "day", "week"}
+
+
+def _stat_values_from_entries(entry_type: str, entries) -> list[float]:
+    """Extract individual numeric readings from a list of DataEntryEntry objects."""
+    values: list[float] = []
+    if entry_type in {DataEntryDefinition.EntryType.INTEGER, DataEntryDefinition.EntryType.FLOAT}:
+        for e in entries:
+            v = (e.structured_payload or {}).get("value")
+            if v is not None:
+                try:
+                    values.append(float(v))
+                except (TypeError, ValueError):
+                    pass
+    elif entry_type == DataEntryDefinition.EntryType.SESSION_LOG:
+        for e in entries:
+            groups = (e.structured_payload or {}).get("groups") or []
+            for g in groups:
+                for r in (g.get("readings") or []):
+                    try:
+                        values.append(float(r))
+                    except (TypeError, ValueError):
+                        pass
+    return values
+
+
+async def query_stats(
+    user,
+    name: str,
+    stat: str,
+    period: str = "",
+) -> DataEntryActionResult:
+    """Compute sum/min/max/avg over saved entries for a gatherer.
+
+    ``stat`` must be one of: sum, min, max, avg.
+    ``period`` optionally restricts to the last hour/day/week.
+    ``name`` supports prefix matching with disambiguation.
+    """
+    matches = await sync_to_async(_definitions_any_by_prefix)(user, name)
+    if not matches:
+        return DataEntryActionResult(
+            handled=True,
+            responses=[f"Gatherer '{name}' not found."],
+            response_kinds=["error"],
+        )
+    if len(matches) > 1:
+        options = ", ".join(d.name for d in matches)
+        return DataEntryActionResult(
+            handled=True,
+            responses=[f"Ambiguous: {options}. Be more specific."],
+            response_kinds=["error"],
+        )
+    definition = matches[0]
+
+    if definition.entry_type not in _STAT_ENTRY_TYPES:
+        type_label = _format_type_label(definition.entry_type)
+        return DataEntryActionResult(
+            handled=True,
+            responses=[f"Stats not available for {type_label} gatherers. Use int, float, or session log."],
+            response_kinds=["error"],
+        )
+
+    period_norm = str(period or "").strip().lower()
+
+    def _period_start(period_key: str):
+        """Return the start of the current calendar hour/day/week in local time."""
+        now_local = timezone.now().astimezone(timezone.get_current_timezone())
+        if period_key == "hour":
+            return now_local.replace(minute=0, second=0, microsecond=0)
+        if period_key == "day":
+            return now_local.replace(hour=0, minute=0, second=0, microsecond=0)
+        if period_key == "week":
+            # ISO week: Monday = 0
+            return (now_local - timedelta(days=now_local.weekday())).replace(
+                hour=0, minute=0, second=0, microsecond=0
+            )
+        return None
+
+    def _fetch_entries():
+        qs = DataEntryEntry.objects.filter(definition=definition)
+        if period_norm in _STAT_PERIODS:
+            since = _period_start(period_norm)
+            if since is not None:
+                qs = qs.filter(created_at__gte=since)
+        return list(qs.order_by("created_at"))
+
+    entries = await sync_to_async(_fetch_entries)()
+    values = _stat_values_from_entries(definition.entry_type, entries)
+
+    if not values:
+        period_note = f" this {period_norm}" if period_norm else ""
+        return DataEntryActionResult(
+            handled=True,
+            responses=[f"No data{period_note} for '{definition.name}'."],
+            response_kinds=["info"],
+        )
+
+    if stat == "sum":
+        result_val = sum(values)
+    elif stat == "min":
+        result_val = min(values)
+    elif stat == "max":
+        result_val = max(values)
+    elif stat == "avg":
+        result_val = sum(values) / len(values)
+    else:
+        return DataEntryActionResult(
+            handled=True,
+            responses=[f"Unknown stat: {stat}."],
+            response_kinds=["error"],
+        )
+
+    # Format: integer if the result is whole, otherwise up to 6 significant figures.
+    if result_val == int(result_val) and abs(result_val) < 1e15:
+        formatted = str(int(result_val))
+    else:
+        formatted = f"{result_val:.6g}"
+
+    n = len(values)
+    is_session = definition.entry_type == DataEntryDefinition.EntryType.SESSION_LOG
+    unit = "reading" if is_session else "value"
+    count_str = f"{n} {unit}{'s' if n != 1 else ''}"
+    period_note = f", this {period_norm}" if period_norm else ""
+
+    return DataEntryActionResult(
+        handled=True,
+        responses=[f"{definition.name} {stat}: {formatted}  ({count_str}{period_note})"],
+        response_kinds=["value"],
+    )

@@ -1,5 +1,5 @@
-local st = require "prosody.util.stanza";
-local jid_bare = require "prosody.util.jid".bare;
+local st = require "util.stanza";
+local jid_bare = require "util.jid".bare;
 
 local xmlns_privilege = "urn:xmpp:privilege:2";
 local xmlns_forward = "urn:xmpp:forward:0";
@@ -34,63 +34,65 @@ local function unwrap_forwarded_message(stanza)
 	return nil;
 end
 
-local function is_carbon_delivery(inner)
-	if not inner then
-		return false;
+local xmlns_reply = "urn:xmpp:reply:0";
+local xmlns_oob = "jabber:x:oob";
+local xmlns_attachments = "urn:xmpp:attachments";
+
+local function clone_inner_message(inner, override_from, override_to)
+	local msg_type = (inner.attr and inner.attr.type) or "chat";
+	local inner_from = override_from or (inner.attr and inner.attr.from) or "";
+	local inner_to = override_to or (inner.attr and inner.attr.to) or "";
+	local inner_id = (inner.attr and inner.attr.id) or "";
+	local body_text = "";
+	local body_el = inner:get_child("body");
+	if body_el then body_text = body_el:get_text() or ""; end
+	local inner_msg = st.stanza("message", { from = inner_from, to = inner_to, id = inner_id, type = msg_type, xmlns = "jabber:client" })
+		:tag("body"):text(body_text):up();
+	local reply_el = inner:get_child("reply", xmlns_reply);
+	if reply_el then
+		local reply_id = (reply_el.attr and reply_el.attr.id) or "";
+		local reply_to = (reply_el.attr and reply_el.attr.to) or "";
+		inner_msg:tag("reply", { xmlns = xmlns_reply, id = reply_id, to = reply_to }):up();
 	end
-	return inner:get_child("sent", xmlns_carbons) ~= nil
-		or inner:get_child("received", xmlns_carbons) ~= nil;
+	-- Preserve OOB attachment URL so image/file messages appear correctly.
+	local oob_el = inner:get_child("x", xmlns_oob);
+	if oob_el then
+		inner_msg:add_child(st.clone(oob_el));
+	end
+	local att_el = inner:get_child("attachment", xmlns_attachments);
+	if att_el then
+		inner_msg:add_child(st.clone(att_el));
+	end
+	return inner_msg, msg_type;
 end
 
 local function build_sent_carbon(inner, user_bare)
-	local function rebuild_stanza(node)
-		if type(node) ~= "table" or not node.name then
-			return node;
-		end
-		local attr = {};
-		for k, v in pairs(node.attr or {}) do
-			attr[k] = v;
-		end
-		local rebuilt = st.stanza(node.name, attr);
-		for _, child in ipairs(node) do
-			if type(child) == "table" and child.name then
-				rebuilt:add_direct_child(rebuild_stanza(child));
-			elseif type(child) == "string" then
-				rebuilt:add_direct_child(child);
-			end
-		end
-		return rebuilt;
-	end
-	local copy = rebuild_stanza(inner);
-	local function normalize_client_ns(node)
-		if not node then
-			return;
-		end
-		if node.attr then
-			if node.attr.xmlns == nil or node.attr.xmlns == "jabber:component:accept" then
-				node.attr.xmlns = "jabber:client";
-			end
-		end
-		if node.tags then
-			for _, child in ipairs(node.tags) do
-				normalize_client_ns(child);
-			end
-		end
-	end
-	normalize_client_ns(copy);
-	return st.message({ from = user_bare, type = inner.attr.type or "chat", xmlns = "jabber:client" })
+	local inner_msg, msg_type = clone_inner_message(inner, user_bare, nil);
+	return st.message({ from = user_bare, type = msg_type, xmlns = "jabber:client" })
 		:tag("sent", { xmlns = xmlns_carbons })
 			:tag("forwarded", { xmlns = xmlns_forward })
-				:add_child(copy):reset();
+				:add_child(inner_msg)
+			:up()
+		:up();
 end
 
-local function deliver_carbon_to_user_sessions(bare_jid, inner)
+local function build_received_carbon(inner, user_bare)
+	local inner_msg, msg_type = clone_inner_message(inner, nil, user_bare);
+	return st.message({ from = user_bare, type = msg_type, xmlns = "jabber:client" })
+		:tag("received", { xmlns = xmlns_carbons })
+			:tag("forwarded", { xmlns = xmlns_forward })
+				:add_child(inner_msg)
+			:up()
+		:up();
+end
+
+local function deliver_carbon_to_user_sessions(bare_jid, carbon_builder, inner)
 	local user_sessions = bare_sessions[bare_jid];
 	if not user_sessions then
 		module:log("debug", "Privileged carbon skipped for offline user %s", bare_jid);
 		return true;
 	end
-	local carbon = build_sent_carbon(inner, bare_jid);
+	local carbon = carbon_builder(inner, bare_jid);
 	local delivered = false;
 	for _, session in iter_sessions(user_sessions) do
 		if session.full_jid and session.send then
@@ -101,7 +103,7 @@ local function deliver_carbon_to_user_sessions(bare_jid, inner)
 			delivered = true;
 		end
 	end
-	module:log("info", "Privileged carbon delivered user=%s delivered=%s", bare_jid, tostring(delivered));
+	module:log("debug", "Privileged carbon delivered user=%s delivered=%s", bare_jid, tostring(delivered));
 	return true;
 end
 
@@ -121,18 +123,21 @@ local function handle_privileged_carbon(event)
 		return nil;
 	end
 
-	local bare_from = jid_bare(inner.attr.from);
-	if not bare_from or bare_from == "" then
-		module:log("warn", "Rejected malformed privileged carbon from %s", origin.host or "?");
-		return true;
-	end
-	if bare_from:match("@(.+)$") ~= module.host then
-		module:log("debug", "Ignoring privileged carbon for remote host %s", bare_from);
-		return nil;
+	local bare_from = jid_bare((inner.attr and inner.attr.from) or "");
+	local bare_to = jid_bare((inner.attr and inner.attr.to) or "");
+
+	-- Outgoing (sent) carbon: inner message is FROM a local user TO a contact.
+	if bare_from and bare_from ~= "" and bare_from:match("@(.+)$") == module.host then
+		return deliver_carbon_to_user_sessions(bare_from, build_sent_carbon, inner);
 	end
 
-	return deliver_carbon_to_user_sessions(bare_from, inner);
+	-- Incoming (received) carbon: inner message is FROM an external contact TO a local user.
+	if bare_to and bare_to ~= "" and bare_to:match("@(.+)$") == module.host then
+		return deliver_carbon_to_user_sessions(bare_to, build_received_carbon, inner);
+	end
+
+	module:log("debug", "Ignoring privileged carbon: neither from nor to is local (from=%s to=%s)", bare_from or "?", bare_to or "?");
+	return nil;
 end
 
-module:hook("pre-message/host", handle_privileged_carbon, 10);
 module:hook("message/host", handle_privileged_carbon, 10);

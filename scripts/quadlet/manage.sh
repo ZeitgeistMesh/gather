@@ -127,6 +127,7 @@ run_worker_container() {
     --env-file "$STACK_ENV"
     --env "SIGNAL_HTTP_URL=http://127.0.0.1:8080"
     --env "APP_DATABASE_PATH=$APP_DATABASE_PATH"
+    --add-host "share.zm.is:10.88.0.1"
     -v "$REPO_DIR:/code"
     -v "$SQLITE_DATA_DIR:/conf"
     -v "$VRUN_DIR:/var/run"
@@ -247,7 +248,7 @@ start_stack() {
     --name "$SIGNAL_CONTAINER" \
     --pod "$POD_NAME" \
     --cpus "0.2" \
-    -e MODE=native \
+    -e MODE=json-rpc \
     -v "$ROOT_DIR/signal-cli-config:/home/.local/share/signal-cli" \
     docker.io/bbernhard/signal-cli-rest-api:latest >/dev/null
 

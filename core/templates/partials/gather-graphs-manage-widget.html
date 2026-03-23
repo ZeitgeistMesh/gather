@@ -1,6 +1,6 @@
 <div
   class="gia-gather-manage-widget"
-  hx-get="{% url 'gather_graphs_manage_widget' %}"
+  hx-get="{% url 'gather_graphs_manage_widget' %}?fragment=1"
   hx-trigger="gatherersChanged from:body"
   hx-swap="outerHTML show:none">
   {% if definitions %}

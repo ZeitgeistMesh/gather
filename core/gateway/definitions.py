@@ -6,6 +6,9 @@ import difflib
 
 COMMAND_PREFIXES = (".", "!")
 
+# Commands that are never blocked by ambiguity detection.
+DISAMBIGUATION_EXEMPT = frozenset({"helpall"})
+
 
 @dataclass(frozen=True, slots=True)
 class CommandArgument:
@@ -47,9 +50,14 @@ BUILTIN_COMMAND_DEFINITIONS: tuple[CommandDefinition, ...] = (
     ),
     CommandDefinition(
         name="help",
+        min_args=0,
+        max_args=None,
         summary="Show help",
-        usage=".help",
+        usage=".help [command]",
         scope_key="gateway.help",
+        arguments=(
+            CommandArgument("command", required=False, variadic=True, help_text="Command name for detailed help"),
+        ),
     ),
     CommandDefinition(
         name="whoami",
@@ -170,6 +178,103 @@ BUILTIN_COMMAND_DEFINITIONS: tuple[CommandDefinition, ...] = (
         scope_key="gateway.data_entry.prompt",
         arguments=(CommandArgument("text", required=False, variadic=True, help_text="Prompt text or ai"),),
     ),
+    CommandDefinition(
+        name="set",
+        min_args=1,
+        max_args=1,
+        summary="Set the level for the active session log",
+        usage=".set <value>",
+        category="data_entry",
+        scope_key="gateway.data_entry.set",
+        arguments=(CommandArgument("value", required=True, help_text="Numeric level value"),),
+    ),
+    CommandDefinition(
+        name="list",
+        aliases=("ls", "gatherers"),
+        summary="List gatherers",
+        usage=".list",
+        category="data_entry",
+        scope_key="gateway.data_entry.list",
+    ),
+    CommandDefinition(
+        name="single",
+        min_args=0,
+        max_args=1,
+        summary="Toggle single-entry mode for the active session log",
+        usage=".single [on|off]",
+        category="data_entry",
+        scope_key="gateway.data_entry.single",
+        arguments=(CommandArgument("mode", required=False, help_text="on or off"),),
+    ),
+    CommandDefinition(
+        name="helpall",
+        aliases=("ha",),
+        summary="Show the complete command manual",
+        usage=".helpall",
+        scope_key="gateway.helpall",
+    ),
+    CommandDefinition(
+        name="convert",
+        min_args=2,
+        max_args=None,
+        summary="Convert a gatherer to a different type and migrate its data",
+        usage=".convert <name> <new_type> [--level <n>] [--single]",
+        category="data_entry",
+        scope_key="gateway.data_entry.convert",
+        arguments=(
+            CommandArgument("name", required=True, help_text="Gatherer name (prefix OK)"),
+            CommandArgument("new_type", required=True, help_text="Target type"),
+            CommandArgument("options", required=False, variadic=True, help_text="--level <n> --single"),
+        ),
+    ),
+    CommandDefinition(
+        name="sum",
+        min_args=0,
+        max_args=None,
+        summary="Sum of all values in a gatherer",
+        usage=".sum <gatherer> [hour|day|week]",
+        category="data_entry",
+        scope_key="gateway.data_entry.sum",
+        arguments=(
+            CommandArgument("gatherer", required=True, variadic=True, help_text="Gatherer name (prefix OK), optional period"),
+        ),
+    ),
+    CommandDefinition(
+        name="avg",
+        min_args=0,
+        max_args=None,
+        summary="Average of all values in a gatherer",
+        usage=".avg <gatherer> [hour|day|week]",
+        category="data_entry",
+        scope_key="gateway.data_entry.avg",
+        arguments=(
+            CommandArgument("gatherer", required=True, variadic=True, help_text="Gatherer name (prefix OK), optional period"),
+        ),
+    ),
+    CommandDefinition(
+        name="min",
+        min_args=0,
+        max_args=None,
+        summary="Minimum value in a gatherer",
+        usage=".min <gatherer> [hour|day|week]",
+        category="data_entry",
+        scope_key="gateway.data_entry.min",
+        arguments=(
+            CommandArgument("gatherer", required=True, variadic=True, help_text="Gatherer name (prefix OK), optional period"),
+        ),
+    ),
+    CommandDefinition(
+        name="max",
+        min_args=0,
+        max_args=None,
+        summary="Maximum value in a gatherer",
+        usage=".max <gatherer> [hour|day|week]",
+        category="data_entry",
+        scope_key="gateway.data_entry.max",
+        arguments=(
+            CommandArgument("gatherer", required=True, variadic=True, help_text="Gatherer name (prefix OK), optional period"),
+        ),
+    ),
 )
 
 
@@ -253,6 +358,19 @@ def resolve_command(
             tuple(args),
             via_alias="" if alias == spec.name else alias,
         )
+    # If all candidates except one are disambiguation-exempt, resolve to the non-exempt one.
+    if len(deduped) > 1:
+        non_exempt_names = {name for name in deduped if name not in DISAMBIGUATION_EXEMPT}
+        if len(non_exempt_names) == 1:
+            spec_name = next(iter(non_exempt_names))
+            spec, alias = deduped[spec_name]
+            return CommandResolution(
+                spec,
+                prefix,
+                token,
+                tuple(args),
+                via_alias="" if alias == spec.name else alias,
+            )
     return None
 
 
@@ -289,7 +407,12 @@ def ambiguous_command_candidates(
             if alias.startswith(token):
                 deduped[spec.name] = None
     if len(deduped) > 1:
-        return sorted(deduped.keys())
+        candidates_list = sorted(deduped.keys())
+        # Remove exempt commands from the ambiguity set — they always resolve on their own.
+        non_exempt = [n for n in candidates_list if n not in DISAMBIGUATION_EXEMPT]
+        if len(non_exempt) <= 1:
+            return None
+        return non_exempt
     return None
 
 
@@ -347,29 +470,419 @@ def serialize_command_definitions(*, category: str | None = None) -> list[dict]:
     return rows
 
 
-def help_lines_from_definitions() -> list[str]:
-    lines = [
-        "Gateway commands:",
-        "  .contacts — list contacts",
-        "  .whoami — show current user",
-        "  .help — show this help",
-        "Gatherer commands:",
+COMMAND_HELP_PAGES: dict[str, list[str]] = {
+    "help": [
+        "Usage: .help [command|section]",
+        "",
+        ".help              — context-aware help (or gateway overview if no gather is active)",
+        ".help <command>    — detailed guide for a specific command",
+        ".help <section>    — list commands in a section (gather, stats, tasks)",
+        ".helpall (.ha)     — the complete manual",
+        "",
+        "Commands can be shortened as long as they are unambiguous.",
+        "  .sta → .start    .ca → .cancel    .cr → .create",
+        "  .s → ambiguous (start/stopall/set/single/sum) — type more",
+        "  .m → ambiguous (min/max) — type more",
+        "",
+        "Name completion works too: .start pus → finds 'pushups' if unique.",
+        "Ambiguous names: .start run → Ambiguous: morning run, evening run.",
+    ],
+    "helpall": [
+        "Usage: .helpall",
+        "Alias: .ha",
+        "",
+        "Prints the complete manual for every command.",
+        "Exempt from disambiguation — .ha always resolves to .helpall.",
+    ],
+    "create": [
+        "Usage: .create <name> <type> [schedule]",
+        "",
+        "Creates a new gatherer. Name can be multiple words.",
+        "",
+        "Types:",
+        "  text, text_ai       — free text, open until .done",
+        "  string              — one message = one capture, saves immediately",
+        "  bullet, bullets     — one bullet per message, .done to save",
+        "  int, integer        — one whole number, saves immediately",
+        "  float               — one decimal number, saves immediately",
+        "  boolean, bool       — yes/no, saves immediately",
+        "  session_log         — multi-reading log with adjustable levels",
+        "",
+        "Schedule (optional):",
+        "  every <n> <unit>    — e.g. every 1 day, every 4 hours",
+        "  daily@HH:MM         — fires at a fixed time each day",
+        "",
+        "Examples:",
+        "  .create pushups int",
+        "  .create heart rate session every 1 day",
+        "  .create walk boolean daily@09:00",
+        "  .create mood int every 4 hours",
+    ],
+    "start": [
+        "Usage: .start <name>",
+        "Alias: .resume",
+        "",
+        "Starts or resumes a gatherer. Prefix matching: .start pus finds 'pushups'.",
+        "If multiple gatherers match, you are asked to be more specific.",
+        "",
+        "Both the command and the name can be shortened:",
+        "  .sta pus → .start pushups",
+        "",
+        "If the gatherer has scheduled runs queued, the next one is activated.",
+        "Otherwise a new ad-hoc run is started.",
+    ],
+    "done": [
+        "Usage: .done",
+        "Aliases: .finish, .end, .submit",
+        "",
+        "Saves the active gather and closes it.",
+        "For session logs: saves all levels and readings entered so far.",
+        "For text gathers: saves everything typed since .start.",
+        "",
+        "If AI is enabled (.ai on), text is processed before saving.",
+        "If persist mode is active, the gather restarts automatically.",
+    ],
+    "pd": [
+        "Usage: .pd",
+        "Aliases: .persistdone, .persistentdone",
+        "",
+        "Save the current entry and stop the persist chain.",
+        "Only available in text gather types with persist mode enabled.",
+        "",
+        "Persist mode: each .done saves and immediately reopens the gather.",
+        "Use .pd when you want to save one last time and stop.",
+    ],
+    "cancel": [
+        "Usage: .cancel",
+        "Aliases: .abort, .stop, .exit, .close",
+        "",
+        "Cancels the active gather without saving anything.",
+        "Persist chains end. Scheduled future runs are unaffected.",
+        "",
+        "Use .undo to remove only the last fragment (not the whole gather).",
+        "Use .stopall to also dismiss all queued scheduled runs.",
+    ],
+    "stopall": [
+        "Usage: .stopall [name]",
+        "Aliases: .dismiss, .skip, .clear",
+        "",
+        "Cancels the current gather, dismisses all scheduled future prompts,",
+        "and pauses the gatherer (new prompts will not queue).",
+        "",
+        "With a name: targets that specific gatherer even if it is not active.",
+        "Re-enable from the web settings page.",
+        "",
+        "Use this to silence a gatherer for a while without deleting it.",
+    ],
+    "undo": [
+        "Usage: .undo",
+        "Aliases: .erase, .remove",
+        "",
+        "Inside an active gather: removes the most recent fragment.",
+        "No active gather: removes the most recently completed entry entirely.",
+        "",
+        "For session logs: removes the last number entered (reading or level).",
+        "For single-mode session logs: since each entry auto-saves, .undo",
+        "removes the last saved entry.",
+    ],
+    "single": [
+        "Usage: .single on | .single off",
+        "",
+        "Switches a session log gather between two input modes.",
+        "",
+        "Standard mode (default):",
+        "  1. Send a number → sets the level",
+        "  2. Send more numbers → readings at that level",
+        "  3. .set <value> to change level mid-session",
+        "  4. .done to save everything",
+        "",
+        "Single mode (.single on):",
+        "  Each number → one reading, saved immediately",
+        "  No level-setting step — defaults to level 0",
+        "  .set <value> changes the level for future readings",
+        "  Works naturally with persist: each entry = one number",
+        "",
+        "Set as default on a definition with .convert <name> session_log --single",
+        "or from the web gatherer settings.",
+    ],
+    "set": [
+        "Usage: .set <value>",
+        "",
+        "Only available inside a session log gather.",
+        "Sets the current level. Subsequent readings attach to this level.",
+        "",
+        "In standard mode: changes level mid-session.",
+        "In single mode: sets the level for all future single readings.",
+        "",
+        "Level can be any number:",
+        "  .set 170    .set 80    .set 2.5",
+    ],
+    "convert": [
+        "Usage: .convert <name> <new_type> [options]",
+        "",
+        "Converts a gatherer's type and migrates existing entries.",
+        "",
+        "Supported migrations:",
+        "  integer/float → session_log",
+        "    Each saved value becomes a reading at the default level.",
+        "    Options: --level <n>  (default level, default 0)",
+        "             --single     (enable single mode on definition)",
+        "",
+        "  session_log → integer/float",
+        "    Each session's readings are averaged into one value.",
+        "",
+        "  boolean → integer/float/session_log",
+        "    True → 1, False → 0",
+        "",
+        "Two ways to migrate integer → session_log:",
+        "",
+        "Way 1 — Single mode (simple daily counters):",
+        "  .convert pushups session_log --single",
+        "  Each historical count → reading at level 0.",
+        "  New entries: send one number, saves immediately.",
+        "  Best for: step counts, rep counts, simple daily numbers.",
+        "",
+        "Way 2 — Grouped mode (multi-set workouts):",
+        "  .convert pushups session_log --level 0",
+        "  Each historical count → reading at level 0.",
+        "  New entries: send level first, then multiple readings.",
+        "  Best for: sets at different weights, multi-level logging.",
+        "",
+        "Examples:",
+        "  .convert pushups session_log --single",
+        "  .convert heart session_log --level 0",
+        "  .convert heart integer",
+    ],
+    "delete": [
+        "Usage: .delete <name>",
+        "Aliases: .destroy, .purge",
+        "",
+        "Deletes a gatherer and ALL its captured history. Cannot be undone.",
+        "Name supports prefix matching.",
+        "",
+        "To pause (keep data): use .stopall instead.",
+    ],
+    "ai": [
+        "Usage: .ai | .ai on | .ai off",
+        "",
+        ".ai      — preview AI output for the current gather (without saving)",
+        ".ai on   — enable AI processing on .done",
+        ".ai off  — disable AI processing",
+        "",
+        "AI is not available for: integer, float, boolean, session_log.",
+    ],
+    "prompt": [
+        "Usage: .prompt | .prompt <text> | .prompt ai",
+        "",
+        ".prompt         — show the current prompt",
+        ".prompt <text>  — set a custom prompt to guide AI",
+        ".prompt ai      — let AI suggest an improved prompt",
+        "",
+        "Leave blank for natural AI behaviour.",
+    ],
+    "list": [
+        "Usage: .list",
+        "Aliases: .ls, .gatherers",
+        "",
+        "Lists all active gatherers with their type and schedule.",
+    ],
+    "sum": [
+        "Usage: .sum <gatherer> [hour|day|week]",
+        "",
+        "Shows the sum of all recorded values.",
+        "With a period, restricts to the current calendar hour, day, or week.",
+        "",
+        "  .sum pushups          — total reps ever",
+        "  .sum pushups week     — total reps since Monday",
+        "  .sum weight day       — total weight since midnight",
+        "",
+        "Works for: int, float, session log.",
+        "For session logs: sums all readings across all groups and sessions.",
+        "Gatherer name supports prefix matching.",
+    ],
+    "avg": [
+        "Usage: .avg <gatherer> [hour|day|week]",
+        "",
+        "Shows the average (mean) of all recorded values.",
+        "With a period, restricts to the current calendar hour, day, or week.",
+        "",
+        "  .avg pushups          — average reps per reading",
+        "  .avg weight week      — average weight since Monday",
+        "",
+        "Works for: int, float, session log.",
+        "For session logs: averages all readings across all groups and sessions.",
+        "Gatherer name supports prefix matching.",
+    ],
+    "min": [
+        "Usage: .min <gatherer> [hour|day|week]",
+        "",
+        "Shows the minimum recorded value.",
+        "With a period, restricts to the current calendar hour, day, or week.",
+        "",
+        "  .min weight           — lowest weight ever recorded",
+        "  .min pushups day      — lowest reps since midnight",
+        "",
+        "Works for: int, float, session log.",
+        "For session logs: considers all individual readings.",
+    ],
+    "max": [
+        "Usage: .max <gatherer> [hour|day|week]",
+        "",
+        "Shows the maximum recorded value.",
+        "With a period, restricts to the current calendar hour, day, or week.",
+        "",
+        "  .max weight           — highest weight ever recorded",
+        "  .max pushups week     — highest reps since Monday",
+        "",
+        "Works for: int, float, session log.",
+        "For session logs: considers all individual readings.",
+    ],
+    "contacts": [
+        "Usage: .contacts",
+        "",
+        "Lists all contacts in your address book.",
+    ],
+    "whoami": [
+        "Usage: .whoami",
+        "",
+        "Shows the currently logged-in account details.",
+        "Useful for confirming which account you are connected to.",
+    ],
+    "tasks": [
+        "Usage: .tasks [subcommand]",
+        "Alias: .l (lists open tasks)",
+        "",
+        "Subcommands:",
+        "  .tasks list [status] [limit]      list tasks (default: open, limit 10)",
+        "  .tasks add <project> :: <title>   create task in project",
+        "  .tasks show #<ref>                show task details",
+        "  .tasks complete #<ref>            mark task complete",
+        "  .tasks undo #<ref>                remove task",
+        "",
+        "Statuses: open, done, cancelled",
+        "",
+        "Examples:",
+        "  .l",
+        "  .tasks list done 5",
+        "  .tasks add work :: finish report",
+        "  .tasks complete #42",
+    ],
+    "session_log": [
+        "Session log — a multi-reading gatherer with adjustable levels.",
+        "",
+        "Standard mode:",
+        "  1. .start <name>",
+        "  2. Send a number → sets the level",
+        "  3. Send more numbers → readings at that level",
+        "  4. .set <value> to change levels",
+        "  5. .done to save",
+        "",
+        "Single mode (one number per entry):",
+        "  1. .start <name>",
+        "  2. .single on  (or set as default with .convert --single)",
+        "  3. Send a number → saved immediately at level 0",
+        "",
+        "Graphing:",
+        "  All readings appear as individual data points in the graphs page.",
+        "  Use Daily average, Line, Rolling average for trends.",
+        "",
+        "Converting from integer:",
+        "  .convert <name> session_log --single   (simple counters)",
+        "  .convert <name> session_log --level 0  (multi-set sessions)",
+        "",
+        "See also: .help convert, .help single, .help set",
+    ],
+}
+
+
+def help_lines_for_command(command_name: str) -> list[str] | None:
+    """Return detailed help lines for a specific command, or None if not found."""
+    key = str(command_name or "").strip().lower()
+    return COMMAND_HELP_PAGES.get(key)
+
+
+# ── Help sections ─────────────────────────────────────────────────────────────
+# Searchable by prefix: .h g / .h ga / .h gath → "gather" section.
+
+HELP_SECTIONS: dict[str, list[str]] = {
+    "gather": [
+        "Gather:",
         "  .create <name> <type> [schedule] — create a gatherer",
         "  .start <name> — start or resume a gather",
         "  .done — finish the active gather",
         "  .cancel — cancel the active gather",
-        "  .stopall [name] — exit current capture, dismiss queued future prompts, and pause the gatherer",
-        "  .delete <name> — delete a gatherer and its captured history",
-        "  .undo — remove the previous fragment from the active gather, or the latest saved capture",
-        "  .ai [on|off] — preview or configure AI for the active gather",
-        "  .prompt [text|ai] — view or update the active prompt",
-        "Task commands:",
+        "  .stopall [name] — cancel, dismiss queue, and pause",
+        "  .delete <name> — delete a gatherer and its history",
+        "  .undo — remove the last fragment or latest saved entry",
+        "  .ai [on|off] — preview or toggle AI for the active gather",
+        "  .prompt [text|ai] — view or set the active prompt",
+        "  .single [on|off] — toggle single-entry mode (session log only)",
+        "  .set <value> — set level (session log only)",
+        "  .convert <name> <type> [options] — convert gatherer type",
+    ],
+    "stats": [
+        "Stats:",
+        "  .sum <gatherer> [hour|day|week] — sum of all values",
+        "  .avg <gatherer> [hour|day|week] — average of all values",
+        "  .min <gatherer> [hour|day|week] — minimum value",
+        "  .max <gatherer> [hour|day|week] — maximum value",
+        "Period restricts to current calendar hour/day/week (not rolling window).",
+        "Works for int, float, and session log gatherers.",
+        "Gatherer names support prefix matching.",
+    ],
+    "tasks": [
+        "Tasks:",
         "  .l — shortcut for open task list",
         "  .tasks list [status] [limit] — list tasks",
         "  .tasks add <project> :: <title> — create task in project",
         "  .tasks show #<ref> — show task details",
         "  .tasks complete #<ref> — mark task complete",
         "  .tasks undo #<ref> — remove task",
-        "Commands can be shortened when unambiguous.",
+    ],
+}
+
+
+def find_help_section(prefix: str) -> tuple[str, list[str]] | list[str] | None:
+    """Find a help section by name prefix.
+
+    Returns:
+        (name, lines) — exactly one section matched
+        list[str]     — multiple sections matched (ambiguous)
+        None          — no match
+    """
+    key = str(prefix or "").strip().lower()
+    if not key:
+        return None
+    matches = [(name, lines) for name, lines in HELP_SECTIONS.items() if name.startswith(key)]
+    if len(matches) == 1:
+        return matches[0]
+    if len(matches) > 1:
+        return [name for name, _ in matches]
+    return None
+
+
+def help_lines_from_definitions() -> list[str]:
+    lines = [
+        "Commands:",
+        "  .contacts — list contacts",
+        "  .whoami — show current user",
+        "  .help [command|section] — help (section: gather, stats, tasks)",
+        "  .helpall (.ha) — complete manual",
     ]
+    for section_lines in HELP_SECTIONS.values():
+        lines.extend(section_lines)
+    lines.append("Commands and names can both be shortened when unambiguous.")
+    return lines
+
+
+def all_help_lines() -> list[str]:
+    """Return the complete manual — every command's detailed help."""
+    lines = ["=== GIA Gateway Manual ===", ""]
+    for cmd_name, cmd_lines in COMMAND_HELP_PAGES.items():
+        if cmd_name == "session_log":
+            continue  # included as a topic, not a command
+        lines.extend(cmd_lines)
+        lines.append("")
+    lines.append("--- Session log guide ---")
+    lines.extend(COMMAND_HELP_PAGES.get("session_log", []))
     return lines

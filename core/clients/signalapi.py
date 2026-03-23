@@ -287,53 +287,91 @@ async def send_reaction(
     return False
 
 
-async def fetch_signal_attachment(attachment_id):
+async def fetch_signal_attachment(attachment_id, *, max_attempts=5, base_delay=1.5):
     """
-    Asynchronously fetches an attachment from Signal.
+    Asynchronously fetches an attachment from Signal, with retry/backoff.
+
+    signal-cli may not have finished pulling the file from Signal CDN by the
+    time the message event fires.  We retry up to max_attempts times so that
+    transient 404/500 responses don't silently drop image-only messages.
 
     Args:
         attachment_id (str): The Signal attachment ID.
+        max_attempts (int): Maximum fetch attempts (default 5).
+        base_delay (float): Initial retry delay in seconds; doubles each attempt.
 
     Returns:
         dict | None:
             {
                 "content": <binary file data>,
                 "content_type": <MIME type>,
-                "filename": <original filename (if available)>
+                "filename": <original filename (if available)>,
+                "size": int,
             }
-            or None if the request fails.
+            or None if all attempts fail.
     """
     base = getattr(settings, "SIGNAL_HTTP_URL", "http://signal:8080").rstrip("/")
     url = f"{base}/v1/attachments/{attachment_id}"
+    delay = base_delay
 
-    try:
-        async with aiohttp.ClientSession() as session:
-            async with session.get(url, timeout=10) as response:
-                if response.status != 200:
-                    return None  # Failed request
+    for attempt in range(1, max_attempts + 1):
+        try:
+            async with aiohttp.ClientSession() as session:
+                async with session.get(url, timeout=aiohttp.ClientTimeout(total=30)) as response:
+                    if response.status == 200:
+                        content_type = response.headers.get(
+                            "Content-Type", "application/octet-stream"
+                        )
+                        content = await response.read()
+                        size = int(response.headers.get("Content-Length", len(content)))
 
-                content_type = response.headers.get(
-                    "Content-Type", "application/octet-stream"
+                        filename = attachment_id  # Default fallback filename
+                        content_disposition = response.headers.get("Content-Disposition")
+                        if content_disposition:
+                            parts = content_disposition.split(";")
+                            for part in parts:
+                                if "filename=" in part:
+                                    filename = part.split("=", 1)[1].strip().strip('"')
+
+                        return {
+                            "content": content,
+                            "content_type": content_type,
+                            "filename": filename,
+                            "size": size,
+                        }
+
+                    # Non-200: attachment not ready yet on attempts < max
+                    if attempt < max_attempts:
+                        log.debug(
+                            "signal attachment not ready yet (HTTP %s) id=%s attempt=%d, retrying in %.1fs",
+                            response.status, attachment_id, attempt, delay,
+                        )
+                        await asyncio.sleep(delay)
+                        delay *= 2
+                        continue
+
+                    log.warning(
+                        "signal attachment fetch failed after %d attempts id=%s last_status=%s",
+                        attempt, attachment_id, response.status,
+                    )
+                    return None
+
+        except aiohttp.ClientError as exc:
+            if attempt < max_attempts:
+                log.debug(
+                    "signal attachment network error id=%s attempt=%d, retrying in %.1fs: %s",
+                    attachment_id, attempt, delay, exc,
                 )
-                content = await response.read()
-                size = int(response.headers.get("Content-Length", len(content)))
+                await asyncio.sleep(delay)
+                delay *= 2
+            else:
+                log.warning(
+                    "signal attachment fetch failed after %d attempts id=%s: %s",
+                    attempt, attachment_id, exc,
+                )
+                return None
 
-                filename = attachment_id  # Default fallback filename
-                content_disposition = response.headers.get("Content-Disposition")
-                if content_disposition:
-                    parts = content_disposition.split(";")
-                    for part in parts:
-                        if "filename=" in part:
-                            filename = part.split("=", 1)[1].strip().strip('"')
-
-                return {
-                    "content": content,
-                    "content_type": content_type,
-                    "filename": filename,
-                    "size": size,
-                }
-    except aiohttp.ClientError:
-        return None  # Network error
+    return None
 
 
 def download_and_encode_base64_sync(file_url, filename, content_type):

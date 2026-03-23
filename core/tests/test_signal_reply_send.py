@@ -9,7 +9,7 @@ from django.test import TestCase, TransactionTestCase
 
 from core.clients import transport
 from core.clients.signal import SignalClient
-from core.models import ChatSession, Message, Person, PersonIdentifier, User
+from core.models import Chat, ChatSession, Message, Person, PersonIdentifier, User
 from core.views.compose import _build_signal_reply_metadata
 
 
@@ -148,6 +148,9 @@ class SignalInboundReplyLinkTests(TransactionTestCase):
     def test_process_raw_inbound_event_links_signal_reply(self):
         fake_ur = Mock()
         fake_ur.message_received = AsyncMock(return_value=None)
+        fake_ur.xmpp = Mock()
+        fake_ur.xmpp.client = Mock()
+        fake_ur.xmpp.client.send_from_external = AsyncMock(return_value=[])
         client = SignalClient.__new__(SignalClient)
         client.service = "signal"
         client.ur = fake_ur
@@ -271,6 +274,223 @@ class SignalInboundReplyLinkTests(TransactionTestCase):
             any(str(row.get("emoji") or "") == "🔥" for row in reactions),
             "Expected sync reaction to be applied via destination-number fallback resolution.",
         )
+
+    def test_process_raw_inbound_event_relays_sync_sent_message_via_destination_service_id(
+        self,
+    ):
+        fake_ur = Mock()
+        fake_ur.message_received = AsyncMock(return_value=None)
+        fake_ur.xmpp = Mock()
+        fake_ur.xmpp.client = Mock()
+        fake_ur.xmpp.client.send_from_external = AsyncMock(return_value=[])
+        client = SignalClient.__new__(SignalClient)
+        client.service = "signal"
+        client.ur = fake_ur
+        client.log = Mock()
+        client.client = Mock()
+        client.client.bot_uuid = "f5f53a90-8b8c-4f0c-9520-8f13aab0b219"
+        client.client.phone_number = "+15550009999"
+        client._auto_link_single_user_signal_identifier = AsyncMock(return_value=[])
+
+        Chat.objects.create(
+            source_uuid="756078fd-d447-426d-a620-581a86d64f51",
+            source_number="+15550002000",
+        )
+
+        payload = {
+            "envelope": {
+                "sourceNumber": "+15550009999",
+                "sourceUuid": "f5f53a90-8b8c-4f0c-9520-8f13aab0b219",
+                "timestamp": 1772545464000,
+                "syncMessage": {
+                    "sentMessage": {
+                        "destinationServiceId": "756078fd-d447-426d-a620-581a86d64f51",
+                        "message": "gg",
+                    }
+                },
+            }
+        }
+
+        async_to_sync(client._process_raw_inbound_event)(json.dumps(payload))
+
+        created = (
+            Message.objects.filter(
+                user=self.user,
+                session=self.session,
+                text="gg",
+            )
+            .order_by("-ts")
+            .first()
+        )
+        self.assertIsNotNone(created)
+        fake_ur.xmpp.client.send_from_external.assert_awaited_once()
+        kwargs = fake_ur.xmpp.client.send_from_external.await_args.kwargs
+        self.assertEqual([], kwargs.get("attachments"))
+        self.assertIsNone(kwargs.get("reply_target"))
+        self.assertEqual(
+            {
+                "upstream_message_id": "1772545464000",
+                "upstream_author": "f5f53a90-8b8c-4f0c-9520-8f13aab0b219",
+                "upstream_ts": 1772545464000,
+                "legacy_message_id": str(created.id),
+                "xmpp_source_ts": int(created.ts),
+            },
+            kwargs.get("source_ref"),
+        )
+
+    def test_process_raw_inbound_event_stores_signal_attachment_refs_for_compose(self):
+        fake_ur = Mock()
+        fake_ur.message_received = AsyncMock(return_value=None)
+        fake_ur.xmpp = Mock()
+        fake_ur.xmpp.client = Mock()
+        fake_ur.xmpp.client.send_from_external = AsyncMock(return_value=[])
+        client = SignalClient.__new__(SignalClient)
+        client.service = "signal"
+        client.ur = fake_ur
+        client.log = Mock()
+        client.client = Mock()
+        client.client.bot_uuid = ""
+        client.client.phone_number = ""
+        client._resolve_signal_identifiers = AsyncMock(return_value=[self.identifier])
+        client._auto_link_single_user_signal_identifier = AsyncMock(return_value=[])
+
+        payload = {
+            "envelope": {
+                "sourceNumber": "+15550002000",
+                "sourceUuid": "756078fd-d447-426d-a620-581a86d64f51",
+                "timestamp": 1772545464500,
+                "dataMessage": {
+                    "message": "caption",
+                    "attachments": [
+                        {
+                            "id": "att-1",
+                            "contentType": "image/jpeg",
+                            "filename": "photo.jpg",
+                            "size": 4,
+                        }
+                    ],
+                },
+            }
+        }
+
+        with patch(
+            "core.clients.signal.signalapi.fetch_signal_attachment",
+            new=AsyncMock(
+                return_value={
+                    "content": b"jpeg",
+                    "content_type": "image/jpeg",
+                    "filename": "photo.jpg",
+                    "size": 4,
+                }
+            ),
+        ):
+            async_to_sync(client._process_raw_inbound_event)(json.dumps(payload))
+
+        created = (
+            Message.objects.filter(
+                user=self.user,
+                session=self.session,
+                text="caption",
+            )
+            .order_by("-ts")
+            .first()
+        )
+        self.assertIsNotNone(created)
+        attachments = list((created.message_meta or {}).get("attachments") or [])
+        self.assertEqual(1, len(attachments))
+        self.assertEqual("photo.jpg", attachments[0].get("filename"))
+        self.assertEqual("image/jpeg", attachments[0].get("content_type"))
+        self.assertTrue(str(attachments[0].get("blob_key") or "").strip())
+
+    def test_process_raw_inbound_event_persists_runtime_bridge_ref_for_attachment_message(
+        self,
+    ):
+        fake_ur = Mock()
+        fake_ur.message_received = AsyncMock(return_value=None)
+        fake_ur.xmpp = Mock()
+        fake_ur.xmpp.client = Mock()
+
+        async def _fake_send_from_external(user, identifier, text, is_outgoing_message, **kwargs):
+            source_ref = dict(kwargs.get("source_ref") or {})
+            transport.record_bridge_mapping(
+                user_id=user.id,
+                person_id=identifier.person_id,
+                service="signal",
+                xmpp_message_id="xmpp-signal-attachment-1",
+                xmpp_ts=1772545464501,
+                upstream_message_id=str(source_ref.get("upstream_message_id") or ""),
+                upstream_author=str(source_ref.get("upstream_author") or ""),
+                upstream_ts=int(source_ref.get("upstream_ts") or 0),
+                text_preview=str(text or ""),
+            )
+            return []
+
+        fake_ur.xmpp.client.send_from_external = AsyncMock(side_effect=_fake_send_from_external)
+        client = SignalClient.__new__(SignalClient)
+        client.service = "signal"
+        client.ur = fake_ur
+        client.log = Mock()
+        client.client = Mock()
+        client.client.bot_uuid = ""
+        client.client.phone_number = ""
+        client._resolve_signal_identifiers = AsyncMock(return_value=[self.identifier])
+        client._auto_link_single_user_signal_identifier = AsyncMock(return_value=[])
+
+        payload = {
+            "envelope": {
+                "sourceNumber": "+15550002000",
+                "sourceUuid": "756078fd-d447-426d-a620-581a86d64f51",
+                "timestamp": 1772545464500,
+                "dataMessage": {
+                    "message": "caption bridge",
+                    "attachments": [
+                        {
+                            "id": "att-bridge-1",
+                            "contentType": "image/jpeg",
+                            "filename": "bridge-photo.jpg",
+                            "size": 4,
+                        }
+                    ],
+                },
+            }
+        }
+
+        with patch(
+            "core.clients.signal.signalapi.fetch_signal_attachment",
+            new=AsyncMock(
+                return_value={
+                    "content": b"jpeg",
+                    "content_type": "image/jpeg",
+                    "filename": "bridge-photo.jpg",
+                    "size": 4,
+                }
+            ),
+        ):
+            async_to_sync(client._process_raw_inbound_event)(json.dumps(payload))
+
+        created = (
+            Message.objects.filter(
+                user=self.user,
+                session=self.session,
+                text="caption bridge",
+            )
+            .order_by("-ts")
+            .first()
+        )
+        self.assertIsNotNone(created)
+        refs = list((created.receipt_payload or {}).get("bridge_refs", {}).get("signal") or [])
+        self.assertEqual(1, len(refs))
+        self.assertEqual("xmpp-signal-attachment-1", refs[0].get("xmpp_message_id"))
+        self.assertEqual("1772545464500", refs[0].get("upstream_message_id"))
+        cached = transport.resolve_bridge_from_upstream(
+            user_id=self.user.id,
+            person_id=self.identifier.person_id,
+            service="signal",
+            upstream_message_id="1772545464500",
+        )
+        self.assertIsNotNone(cached)
+        self.assertEqual("xmpp-signal-attachment-1", cached.get("xmpp_message_id"))
+        self.assertEqual(str(created.id), cached.get("local_message_id"))
 
     def test_process_raw_inbound_event_applies_edit(self):
         fake_ur = Mock()

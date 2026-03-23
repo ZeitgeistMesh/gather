@@ -255,6 +255,12 @@
                       <span class="gia-gather-metric-value">{{ row.queued_count }}</span>
                     </div>
                   {% endif %}
+                  {% if row.has_schedule_siblings %}
+                    <div class="gia-gather-metric">
+                      <span class="gia-gather-metric-label">Fire order</span>
+                      <span class="gia-gather-metric-value">{{ row.sort_order }}</span>
+                    </div>
+                  {% endif %}
                 </div>
                 <div class="gia-gather-actions gia-gather-actions--compact">
                   <form
@@ -308,6 +314,30 @@
                       <input type="hidden" name="action" value="dismiss_scheduled">
                       <input type="hidden" name="definition_id" value="{{ row.id }}">
                       <button class="button is-small is-light gia-action-button" type="submit">Dismiss {{ row.queued_count }}</button>
+                    </form>
+                  {% endif %}
+                  {% if row.has_schedule_siblings %}
+                    <form
+                      method="post"
+                      hx-post="{% url 'data_entry_settings' %}"
+                      hx-swap="none"
+                      title="Move earlier in same-time queue">
+                      {% csrf_token %}
+                      <input type="hidden" name="action" value="definition_reorder">
+                      <input type="hidden" name="definition_id" value="{{ row.id }}">
+                      <input type="hidden" name="direction" value="up">
+                      <button class="button is-small is-light gia-action-button" type="submit" aria-label="Move up">↑</button>
+                    </form>
+                    <form
+                      method="post"
+                      hx-post="{% url 'data_entry_settings' %}"
+                      hx-swap="none"
+                      title="Move later in same-time queue">
+                      {% csrf_token %}
+                      <input type="hidden" name="action" value="definition_reorder">
+                      <input type="hidden" name="definition_id" value="{{ row.id }}">
+                      <input type="hidden" name="direction" value="down">
+                      <button class="button is-small is-light gia-action-button" type="submit" aria-label="Move down">↓</button>
                     </form>
                   {% endif %}
                   <form
@@ -483,7 +513,7 @@
                     <div class="field">
                       <label class="label is-size-7" for="default-ai-enabled-{{ row.id }}">Finish with AI</label>
                       <div class="control">
-                        {% if row.entry_type == "integer" or row.entry_type == "float" %}
+                        {% if row.entry_type == "integer" or row.entry_type == "float" or row.entry_type == "boolean" or row.entry_type == "session_log" %}
                           <div class="gia-gather-toggle gia-gather-toggle-disabled is-size-7">
                             <span class="gia-gather-toggle-copy">AI is not available for {{ row.get_entry_type_display|lower }} gathers</span>
                           </div>
@@ -558,9 +588,9 @@
                 <th>Gatherer</th>
                 <th>Status</th>
                 <th>Service</th>
-                <th>Scheduled</th>
                 <th>Started</th>
                 <th>Completed</th>
+                <th>Adherence</th>
               </tr>
             </thead>
             <tbody>
@@ -569,12 +599,18 @@
                   <td>{{ run.definition.name }}</td>
                   <td>{{ run.get_status_display }}</td>
                   <td>{{ run.get_service_display|default:run.service }}</td>
-                  <td>{% if run.scheduled_for %}{{ run.scheduled_for }}{% else %}<span class="has-text-grey">-</span>{% endif %}</td>
-                  <td>{{ run.started_at }}</td>
+                  <td>
+                    {% if run.schedule_differs %}
+                      <span title="Scheduled: {{ run.scheduled_for }}" class="gia-time-with-hint">{{ run.started_at }}<span class="gia-time-hint-dot" aria-hidden="true"></span></span>
+                    {% else %}
+                      {{ run.started_at }}
+                    {% endif %}
+                  </td>
                   <td>{% if run.completed_at %}{{ run.completed_at }}{% else %}<span class="has-text-grey">-</span>{% endif %}</td>
+                  <td>{% if run.adherence_display %}<span class="gia-adherence {% if 'late' in run.adherence_display %}gia-adherence--late{% elif 'early' in run.adherence_display %}gia-adherence--early{% endif %}">{{ run.adherence_display }}</span>{% else %}<span class="has-text-grey">-</span>{% endif %}</td>
                 </tr>
               {% empty %}
-                <tr><td colspan="6">No captures yet.</td></tr>
+                <tr><td colspan="6">No captures yet.</td></tr>  {# 6 cols: Gatherer Status Service Started Completed Adherence #}
               {% endfor %}
             </tbody>
           </table>
@@ -592,16 +628,16 @@
                   <dd>{{ run.get_service_display|default:run.service }}</dd>
                 </div>
                 <div>
-                  <dt>Scheduled</dt>
-                  <dd>{% if run.scheduled_for %}{{ run.scheduled_for }}{% else %}-{% endif %}</dd>
-                </div>
-                <div>
-                  <dt>Started</dt>
-                  <dd>{{ run.started_at }}</dd>
+                  <dt>Started{% if run.schedule_differs %} <span title="Scheduled: {{ run.scheduled_for }}" class="gia-time-hint-dot" aria-label="Scheduled at a different time"></span>{% endif %}</dt>
+                  <dd>{{ run.started_at }}{% if run.schedule_differs %}<br><small class="has-text-grey">Sched: {{ run.scheduled_for }}</small>{% endif %}</dd>
                 </div>
                 <div>
                   <dt>Completed</dt>
                   <dd>{% if run.completed_at %}{{ run.completed_at }}{% else %}-{% endif %}</dd>
+                </div>
+                <div>
+                  <dt>Adherence</dt>
+                  <dd>{% if run.adherence_display %}<span class="gia-adherence {% if 'late' in run.adherence_display %}gia-adherence--late{% elif 'early' in run.adherence_display %}gia-adherence--early{% endif %}">{{ run.adherence_display }}</span>{% else %}-{% endif %}</dd>
                 </div>
               </dl>
             </article>
@@ -611,6 +647,49 @@
             </article>
           {% endfor %}
         </div>
+      </section>
+
+      <section class="box gia-gateway-prefs-section">
+        <div class="gia-section-header">
+          <div class="gia-section-header-copy">
+            <h2 class="title is-5 mb-1">Gateway preferences</h2>
+            <p class="is-size-7 has-text-grey">Controls how the gateway responds to you over XMPP and other channels.</p>
+          </div>
+        </div>
+        <form method="post" hx-post="{% url 'data_entry_settings' %}" hx-target="this" hx-swap="none">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="gateway_preferences">
+          <div class="gia-gather-form-grid">
+            <div class="field">
+              <label class="label is-size-7">Help verbosity</label>
+              <div class="control">
+                <label class="checkbox is-size-7 gia-gather-toggle" for="show-expert-tips">
+                  <span class="gia-gather-toggle-copy">Show extended tips until you build up experience</span>
+                  <input id="show-expert-tips" type="checkbox" name="show_expert_tips" value="1" {% if gateway_profile.show_expert_tips %}checked{% endif %}>
+                </label>
+              </div>
+              <p class="help is-size-7 has-text-grey mt-1">Tips fade automatically as you use the gateway more. Invoke .help at any time to reset.</p>
+            </div>
+          </div>
+          <div class="gia-gather-form-grid mt-4">
+            <div class="field">
+              <label class="label is-size-7 gia-elitist-label">
+                <span class="gia-elitist-icon" aria-hidden="true">◈</span>
+                Elitist mode
+              </label>
+              <div class="control">
+                <label class="checkbox is-size-7 gia-gather-toggle gia-elitist-toggle" for="elitist-mode">
+                  <span class="gia-gather-toggle-copy">I know what I am doing</span>
+                  <input id="elitist-mode" type="checkbox" name="elitist_mode" value="1" {% if gateway_profile.elitist_mode %}checked{% endif %}>
+                </label>
+              </div>
+              <p class="help is-size-7 has-text-grey mt-1">All feedback becomes a single <strong>.</strong> — except your gatherer descriptions, which still appear. Commands work exactly the same. You just get confirmation, nothing else.</p>
+            </div>
+          </div>
+          <div class="field mt-4">
+            <button class="button is-small is-link" type="submit">Save preferences</button>
+          </div>
+        </form>
       </section>
     </div>
   </section>

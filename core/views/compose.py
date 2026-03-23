@@ -7,7 +7,7 @@ import time
 from datetime import datetime
 from datetime import timezone as dt_timezone
 from difflib import SequenceMatcher
-from urllib.parse import urlencode, urlparse
+from urllib.parse import quote_plus, urlencode, urlparse
 
 from asgiref.sync import async_to_sync
 from django.conf import settings
@@ -90,6 +90,15 @@ IMAGE_EXTENSIONS = (
     ".bmp",
     ".avif",
     ".svg",
+)
+AUDIO_EXTENSIONS = (
+    ".m4a",
+    ".mp3",
+    ".ogg",
+    ".opus",
+    ".aac",
+    ".wav",
+    ".flac",
 )
 EMPTY_TEXT_VALUES = {
     "",
@@ -465,6 +474,13 @@ def _looks_like_image_url(url_value: str) -> bool:
     return path.endswith(IMAGE_EXTENSIONS)
 
 
+def _looks_like_audio_url(url_value: str) -> bool:
+    if not url_value:
+        return False
+    path = str(urlparse(url_value).path or "").lower()
+    return path.endswith(AUDIO_EXTENSIONS)
+
+
 def _image_url_from_text(text_value: str) -> str:
     urls = _image_urls_from_text(text_value)
     return urls[0] if urls else ""
@@ -477,6 +493,11 @@ def _image_urls_from_text(text_value: str) -> list[str]:
 
     confident = [url for url in urls if _looks_like_image_url(url)]
     return confident
+
+
+def _audio_urls_from_text(text_value: str) -> list[str]:
+    urls = _uniq_ordered(_extract_urls(text_value))
+    return [url for url in urls if _looks_like_audio_url(url)]
 
 
 def _looks_like_image_name(name_value: str) -> bool:
@@ -547,6 +568,12 @@ def _attachment_image_urls_by_message(messages):
         text_value = str(msg.text or "")
         stripped_text = text_value.strip()
         if _image_urls_from_text(text_value):
+            continue
+        meta_urls = _uniq_ordered(
+            _extract_attachment_image_urls(getattr(msg, "message_meta", {}) or {})
+        )
+        if meta_urls:
+            by_message[str(msg.id)] = meta_urls
             continue
         if (
             stripped_text
@@ -647,10 +674,14 @@ def _serialize_message(msg: Message) -> dict:
     text_value = str(msg.text or "")
     image_urls = _image_urls_from_text(text_value)
     image_url = image_urls[0] if image_urls else ""
+    audio_urls = _audio_urls_from_text(text_value)
     hide_text = bool(
-        image_urls
+        (image_urls or audio_urls)
         and _is_url_only_text(text_value)
-        and all(_looks_like_image_url(url) for url in image_urls)
+        and all(
+            _looks_like_image_url(url) or _looks_like_audio_url(url)
+            for url in _uniq_ordered(_extract_urls(text_value))
+        )
     )
     display_text = (
         text_value if text_value.strip() else ("(no text)" if not image_url else "")
@@ -775,6 +806,7 @@ def _serialize_message(msg: Message) -> dict:
         display_text = "(message deleted)"
         image_urls = []
         image_url = ""
+        audio_urls = []
         hide_text = False
 
     read_source_service = str(msg.read_source_service or "").strip()
@@ -823,6 +855,7 @@ def _serialize_message(msg: Message) -> dict:
         "display_text": display_text,
         "image_url": image_url,
         "image_urls": image_urls,
+        "audio_urls": audio_urls,
         "hide_text": hide_text,
         "author": author,
         "sender_uuid": sender_uuid_value,
@@ -1277,6 +1310,21 @@ def _latest_signal_bridge_ref(message: Message | None) -> dict:
             best = dict(row)
             best_updated = updated_at
     return best
+
+
+def _compose_reply_ref_fields(reply_to: Message | None) -> tuple[str | None, str | None]:
+    if reply_to is None:
+        return None, None
+
+    source_service = str(getattr(reply_to, "source_service", "") or "").strip().lower()
+    source_message_id = str(getattr(reply_to, "source_message_id", "") or "").strip()
+    if source_service and source_service != "web" and source_message_id:
+        return source_service, source_message_id
+
+    local_message_id = str(getattr(reply_to, "id", "") or "").strip()
+    if local_message_id:
+        return "web", local_message_id
+    return None, None
 
 
 def _build_whatsapp_reply_metadata(
@@ -4668,6 +4716,8 @@ class ComposeSend(LoginRequiredMixin, View):
         created_message = None
         session = None
         reply_to = None
+        reply_source_service = None
+        reply_source_message_id = None
         if base["person_identifier"] is not None:
             session, _ = ChatSession.objects.get_or_create(
                 user=request.user,
@@ -4679,6 +4729,9 @@ class ComposeSend(LoginRequiredMixin, View):
                     session=session,
                     id=reply_to_message_id,
                 ).first()
+                reply_source_service, reply_source_message_id = (
+                    _compose_reply_ref_fields(reply_to)
+                )
         if runtime_client is None:
             outbound_reply_metadata = {}
             if base["service"] == "whatsapp":
@@ -4730,10 +4783,8 @@ class ComposeSend(LoginRequiredMixin, View):
                     source_message_id=str(ts),
                     source_chat_id=str(base["identifier"] or ""),
                     reply_to=reply_to,
-                    reply_source_service="web" if reply_to is not None else None,
-                    reply_source_message_id=(
-                        str(reply_to.id) if reply_to is not None else None
-                    ),
+                    reply_source_service=reply_source_service,
+                    reply_source_message_id=reply_source_message_id,
                     message_meta={},
                 )
                 try:
@@ -4821,10 +4872,8 @@ class ComposeSend(LoginRequiredMixin, View):
                 source_message_id=str(msg_ts),
                 source_chat_id=str(base["identifier"] or ""),
                 reply_to=reply_to,
-                reply_source_service="web" if reply_to is not None else None,
-                reply_source_message_id=(
-                    str(reply_to.id) if reply_to is not None else None
-                ),
+                reply_source_service=reply_source_service,
+                reply_source_message_id=reply_source_message_id,
                 message_meta={},
             )
             try:

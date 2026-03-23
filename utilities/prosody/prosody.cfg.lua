@@ -22,6 +22,7 @@ modules_enabled = {
   "tls";
   "blocklist";
   "privileged_carbons";
+  "mam_stanzaid_lookup";
   "carbons";
   "dialback";
   "limits";

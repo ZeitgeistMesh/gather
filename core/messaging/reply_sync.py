@@ -445,7 +445,31 @@ async def resolve_reply_target(
         .order_by("-ts")
         .first()
     )()
-    return fallback
+    if fallback is not None:
+        return fallback
+
+    # Timestamp-based fallback: Signal's targetSentTimestamp equals the
+    # original message's ts, so we can find cross-protocol messages (e.g. an
+    # XMPP-originated message that was replied to from Signal) by matching ts.
+    try:
+        ts_val = int(reply_source_message_id)
+        if ts_val > 0:
+            ts_fallback = await sync_to_async(
+                lambda: Message.objects.filter(
+                    user=user,
+                    session=session,
+                    ts__gte=ts_val - 2000,
+                    ts__lte=ts_val + 2000,
+                )
+                .order_by("ts")
+                .first()
+            )()
+            if ts_fallback is not None:
+                return ts_fallback
+    except (ValueError, TypeError):
+        pass
+
+    return None
 
 
 def apply_sync_origin(message_meta: dict | None, origin_tag: str) -> dict:
