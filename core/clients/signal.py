@@ -1427,10 +1427,21 @@ class SignalClient(ClientBase):
                 if result is False or result is None:
                     raise RuntimeError("signal_send_failed")
                 legacy_message_id = str(metadata.get("legacy_message_id") or "").strip()
+                if (not legacy_message_id) and metadata:
+                    self.log.warning(
+                        "signal runtime command missing legacy id recipient=%s metadata_keys=%s",
+                        recipient,
+                        sorted(metadata.keys()),
+                    )
                 if legacy_message_id and isinstance(result, int):
-                    message_row = await sync_to_async(
-                        lambda: Message.objects.filter(id=legacy_message_id).first()
-                    )()
+                    message_row = None
+                    for _ in range(5):
+                        message_row = await sync_to_async(
+                            lambda: Message.objects.filter(id=legacy_message_id).first()
+                        )()
+                        if message_row is not None:
+                            break
+                        await asyncio.sleep(0.2)
                     if message_row is not None:
                         update_fields = []
                         if int(message_row.delivered_ts or 0) <= 0:
@@ -1445,6 +1456,36 @@ class SignalClient(ClientBase):
                             await sync_to_async(message_row.save)(
                                 update_fields=update_fields
                             )
+                        identifier_row = await sync_to_async(
+                            lambda: PersonIdentifier.objects.filter(
+                                user=message_row.user,
+                                service=self.service,
+                                identifier=recipient,
+                            )
+                            .select_related("user", "person")
+                            .first()
+                        )()
+                        if identifier_row is not None:
+                            await history.save_bridge_ref(
+                                user=message_row.user,
+                                identifier=identifier_row,
+                                source_service=self.service,
+                                local_message_id=str(message_row.id),
+                                local_ts=int(message_row.ts or 0),
+                                xmpp_message_id="",
+                                upstream_message_id=str(result),
+                                upstream_author=str(
+                                    metadata.get("upstream_author") or ""
+                                ),
+                                upstream_ts=int(result),
+                            )
+                    else:
+                        self.log.warning(
+                            "signal runtime writeback missed legacy row id=%s recipient=%s result=%s",
+                            legacy_message_id,
+                            recipient,
+                            result,
+                        )
                 transport.set_runtime_command_result(
                     self.service,
                     command_id,

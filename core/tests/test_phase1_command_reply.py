@@ -102,6 +102,29 @@ class Phase1ReplyResolutionTests(TestCase):
         )
         self.assertIsNone(resolved)
 
+    def test_resolve_signal_reply_target_by_nearby_web_timestamp(self):
+        anchor = Message.objects.create(
+            user=self.user,
+            session=self.session,
+            sender_uuid="",
+            custom_author="USER",
+            text="queued web signal anchor",
+            ts=1774275060279,
+            delivered_ts=None,
+            source_service="web",
+            source_message_id="1774275060279",
+            source_chat_id="+15550000001",
+        )
+        resolved = async_to_sync(resolve_reply_target)(
+            self.user,
+            self.session,
+            {
+                "reply_source_service": "signal",
+                "reply_source_message_id": "1774275062361",
+            },
+        )
+        self.assertEqual(anchor.id, resolved.id if resolved else None)
+
     def test_extract_reply_ref_xmpp(self):
         result = extract_reply_ref(
             "xmpp",

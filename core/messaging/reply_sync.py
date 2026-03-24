@@ -4,6 +4,7 @@ import re
 from typing import Any
 
 from asgiref.sync import sync_to_async
+from django.db.models import Q
 
 from core.messaging import history
 from core.models import Message
@@ -404,6 +405,86 @@ async def resolve_reply_target(
     )()
     if by_source is not None:
         return by_source
+
+    # Signal replies quote the upstream sent timestamp. Queued web-originated
+    # Signal sends may only have a nearby local timestamp until runtime
+    # writeback lands, so recover the nearest plausible local row before
+    # falling back to later reply rows that merely reference the same id.
+    if source_service == "signal":
+        try:
+            ts_val = int(reply_source_message_id)
+        except (ValueError, TypeError):
+            ts_val = 0
+        if ts_val > 0:
+            window_ms = 15000
+
+            def _resolve_signal_timestamp_candidate():
+                rows = list(
+                    Message.objects.filter(
+                        user=user,
+                        session=session,
+                    )
+                    .filter(
+                        Q(ts__gte=ts_val - window_ms, ts__lte=ts_val + window_ms)
+                        | Q(
+                            delivered_ts__gte=ts_val - window_ms,
+                            delivered_ts__lte=ts_val + window_ms,
+                        )
+                    )
+                    .order_by("-ts")[:80]
+                )
+                scored = []
+                for row in rows:
+                    distances = []
+                    for candidate in (
+                        getattr(row, "ts", 0),
+                        getattr(row, "delivered_ts", 0),
+                    ):
+                        try:
+                            candidate_val = int(candidate or 0)
+                        except Exception:
+                            candidate_val = 0
+                        if candidate_val > 0:
+                            distances.append(abs(candidate_val - ts_val))
+
+                    source_message_id = _clean(getattr(row, "source_message_id", ""))
+                    try:
+                        source_message_ts = int(source_message_id)
+                    except (ValueError, TypeError):
+                        source_message_ts = 0
+                    if source_message_ts > 0:
+                        distances.append(abs(source_message_ts - ts_val))
+
+                    for ref in (
+                        (((getattr(row, "receipt_payload", {}) or {}).get("bridge_refs") or {}).get("signal"))
+                        or []
+                    ):
+                        try:
+                            upstream_ts = int((ref or {}).get("upstream_ts") or 0)
+                        except Exception:
+                            upstream_ts = 0
+                        if upstream_ts > 0:
+                            distances.append(abs(upstream_ts - ts_val))
+
+                    if not distances:
+                        continue
+
+                    scored.append(
+                        (
+                            min(distances),
+                            0 if _clean(getattr(row, "custom_author", "")) == "USER" else 1,
+                            abs(int(getattr(row, "ts", 0) or 0) - ts_val),
+                            row,
+                        )
+                    )
+                if not scored:
+                    return None
+                scored.sort(key=lambda item: item[:3])
+                return scored[0][3]
+
+            ts_candidate = await sync_to_async(_resolve_signal_timestamp_candidate)()
+            if ts_candidate is not None:
+                return ts_candidate
 
     # Bridge ref fallback: resolve replies against bridge mappings persisted in
     # message receipt payloads.

@@ -437,13 +437,21 @@ def enqueue_runtime_command(
     service: str, action: str, payload: dict | None = None
 ) -> str:
     service_key = _service_key(service)
+    payload_dict = dict(payload or {})
     command_id = secrets.token_hex(12)
     command = {
         "id": command_id,
         "action": str(action or "").strip(),
-        "payload": dict(payload or {}),
+        "payload": payload_dict,
         "created_at": int(time.time()),
     }
+    if service_key == "signal" and str(action or "").strip() == "send_message_raw":
+        meta = dict(payload_dict.get("metadata") or {})
+        log.warning(
+            "signal runtime enqueue command_id=%s metadata_keys=%s",
+            command_id,
+            sorted(meta.keys()),
+        )
     key = _runtime_commands_key(service_key)
     queued = list(cache.get(key) or [])
     queued.append(command)
@@ -469,6 +477,16 @@ def pop_runtime_command(service: str) -> dict[str, Any] | None:
     if not queued:
         return None
     command = dict(queued.pop(0) or {})
+    if (
+        service_key == "signal"
+        and str(command.get("action") or "").strip() == "send_message_raw"
+    ):
+        meta = dict((command.get("payload") or {}).get("metadata") or {})
+        log.warning(
+            "signal runtime pop command_id=%s metadata_keys=%s",
+            str(command.get("id") or "").strip(),
+            sorted(meta.keys()),
+        )
     cache.set(key, queued, timeout=_RUNTIME_COMMANDS_TTL)
     return command
 

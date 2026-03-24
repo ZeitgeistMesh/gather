@@ -9,6 +9,7 @@ from django.test import TestCase, TransactionTestCase
 
 from core.clients import transport
 from core.clients.signal import SignalClient
+from core.messaging import history
 from core.models import Chat, ChatSession, Message, Person, PersonIdentifier, User
 from core.views.compose import _build_signal_reply_metadata
 
@@ -616,3 +617,46 @@ class SignalRuntimeCommandWritebackTests(TestCase):
         self.message.refresh_from_db()
         self.assertEqual(1772545467999, int(self.message.delivered_ts or 0))
         self.assertEqual("1772545467999", str(self.message.source_message_id or ""))
+        bridge = async_to_sync(history.resolve_bridge_ref)(
+            user=self.user,
+            identifier=self.identifier,
+            source_service="signal",
+            upstream_message_id="1772545467999",
+        )
+        self.assertEqual(str(self.message.id), str((bridge or {}).get("local_message_id") or ""))
+        self.assertEqual(1772545467999, int((bridge or {}).get("upstream_ts") or 0))
+
+    def test_execute_runtime_send_retries_legacy_row_lookup(self):
+        client = SignalClient.__new__(SignalClient)
+        client.service = "signal"
+        client.log = Mock()
+        command = {
+            "id": "cmd-2",
+            "action": "send_message_raw",
+            "payload": {
+                "recipient": "+15550003000",
+                "text": "queued signal send",
+                "attachments": [],
+                "metadata": {"legacy_message_id": str(self.message.id)},
+            },
+        }
+        delayed_lookup = Mock()
+        delayed_lookup.first = Mock(side_effect=[None, self.message])
+        with (
+            patch(
+                "core.clients.signal.signalapi.send_message_raw",
+                new=AsyncMock(return_value=1772545468999),
+            ),
+            patch(
+                "core.clients.signal.Message.objects.filter",
+                return_value=delayed_lookup,
+            ),
+            patch("core.clients.signal.asyncio.sleep", new=AsyncMock()) as mocked_sleep,
+        ):
+            async_to_sync(client._execute_runtime_command)(command)
+
+        self.message.refresh_from_db()
+        self.assertEqual(1772545468999, int(self.message.delivered_ts or 0))
+        self.assertEqual("1772545468999", str(self.message.source_message_id or ""))
+        self.assertEqual(2, delayed_lookup.first.call_count)
+        mocked_sleep.assert_awaited_once_with(0.2)

@@ -2309,12 +2309,13 @@ async def query_stats(
             )
         return None
 
+    # Compute since once — used for both filtering and display.
+    since = _period_start(period_norm) if period_norm in _STAT_PERIODS else None
+
     def _fetch_entries():
         qs = DataEntryEntry.objects.filter(definition=definition)
-        if period_norm in _STAT_PERIODS:
-            since = _period_start(period_norm)
-            if since is not None:
-                qs = qs.filter(created_at__gte=since)
+        if since is not None:
+            qs = qs.filter(created_at__gte=since)
         return list(qs.order_by("created_at"))
 
     entries = await sync_to_async(_fetch_entries)()
@@ -2352,11 +2353,17 @@ async def query_stats(
     n = len(values)
     is_session = definition.entry_type == DataEntryDefinition.EntryType.SESSION_LOG
     unit = "reading" if is_session else "value"
-    count_str = f"{n} {unit}{'s' if n != 1 else ''}"
-    period_note = f", this {period_norm}" if period_norm else ""
+    units = f"{n} {unit}{'s' if n != 1 else ''}"
+    stat_label = {"sum": "total of", "avg": "mean of", "min": "lowest of", "max": "highest of"}[stat]
+
+    if since is not None:
+        since_fmt = since.strftime(f"%a %-d %b %H:%M {since.strftime('%Z')}")
+        period_note = f", this {period_norm} · since {since_fmt}"
+    else:
+        period_note = ""
 
     return DataEntryActionResult(
         handled=True,
-        responses=[f"{definition.name} {stat}: {formatted}  ({count_str}{period_note})"],
+        responses=[f"{definition.name} {stat}: {formatted}  ({stat_label} {units}{period_note})"],
         response_kinds=["value"],
     )
