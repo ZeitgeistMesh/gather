@@ -18,7 +18,7 @@ log = logs.get_logger("whatsapp_view")
 
 
 class WhatsApp(SuperUserRequiredMixin, View):
-    template_name = "pages/signal.html"
+    template_name = "pages/admin-service-settings.html"
     service = "whatsapp"
     page_title = "WhatsApp"
     accounts_url_name = "whatsapp_accounts"

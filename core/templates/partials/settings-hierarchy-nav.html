@@ -4,11 +4,11 @@
       {% if settings_nav.groups %}
         <div class="tabs is-boxed is-small gia-workspace-tabs gia-settings-tabbar gia-settings-nav-tier gia-settings-nav-groups">
           <ul>
-            {% for tab in settings_nav.groups %}
-              <li class="{% if tab.active %}is-active{% endif %}">
-                <a href="{{ tab.href }}">{{ tab.label }}</a>
-              </li>
-            {% endfor %}
+              {% for tab in settings_nav.groups %}
+                <li class="{% if tab.active %}is-active{% endif %}">
+                  <a href="{{ tab.href }}">{% if tab.icon %}<span class="icon is-small"><i class="{{ tab.icon }}"></i></span>{% endif %}<span>{{ tab.label }}</span></a>
+                </li>
+              {% endfor %}
           </ul>
         </div>
       {% endif %}
@@ -18,7 +18,7 @@
             <ul>
               {% for tab in row.tabs %}
                 <li class="{% if tab.active %}is-active{% endif %}">
-                  <a href="{{ tab.href }}">{{ tab.label }}</a>
+                  <a href="{{ tab.href }}">{% if tab.icon %}<span class="icon is-small"><i class="{{ tab.icon }}"></i></span>{% endif %}<span>{{ tab.label }}</span></a>
                 </li>
               {% endfor %}
             </ul>

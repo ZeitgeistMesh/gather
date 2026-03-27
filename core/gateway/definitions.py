@@ -56,7 +56,12 @@ BUILTIN_COMMAND_DEFINITIONS: tuple[CommandDefinition, ...] = (
         usage=".help [command]",
         scope_key="gateway.help",
         arguments=(
-            CommandArgument("command", required=False, variadic=True, help_text="Command name for detailed help"),
+            CommandArgument(
+                "command",
+                required=False,
+                variadic=True,
+                help_text="Command name for detailed help",
+            ),
         ),
     ),
     CommandDefinition(
@@ -67,7 +72,7 @@ BUILTIN_COMMAND_DEFINITIONS: tuple[CommandDefinition, ...] = (
     ),
     CommandDefinition(
         name="tasks",
-        aliases=("l", "list"),
+        aliases=("lt",),
         min_args=0,
         max_args=None,
         summary="List or manage tasks",
@@ -76,7 +81,9 @@ BUILTIN_COMMAND_DEFINITIONS: tuple[CommandDefinition, ...] = (
         scope_key="gateway.tasks",
         arguments=(
             CommandArgument("subcommand", required=False, help_text="Task action"),
-            CommandArgument("args", required=False, variadic=True, help_text="Task arguments"),
+            CommandArgument(
+                "args", required=False, variadic=True, help_text="Task arguments"
+            ),
         ),
     ),
     CommandDefinition(
@@ -90,7 +97,12 @@ BUILTIN_COMMAND_DEFINITIONS: tuple[CommandDefinition, ...] = (
         arguments=(
             CommandArgument("name", required=True, help_text="Gatherer name"),
             CommandArgument("type", required=True, help_text="Entry type"),
-            CommandArgument("schedule", required=False, variadic=True, help_text="Schedule expression"),
+            CommandArgument(
+                "schedule",
+                required=False,
+                variadic=True,
+                help_text="Schedule expression",
+            ),
         ),
     ),
     CommandDefinition(
@@ -102,28 +114,66 @@ BUILTIN_COMMAND_DEFINITIONS: tuple[CommandDefinition, ...] = (
         usage=".start <name>",
         category="data_entry",
         scope_key="gateway.data_entry.start",
-        arguments=(CommandArgument("name", required=True, variadic=True, help_text="Gatherer name"),),
+        arguments=(
+            CommandArgument(
+                "name", required=True, variadic=True, help_text="Gatherer name"
+            ),
+        ),
+    ),
+    CommandDefinition(
+        name="run",
+        aliases=("go",),
+        summary="Run the active adaptor-backed gather now",
+        usage=".run",
+        category="data_entry",
+        scope_key="gateway.data_entry.run",
+    ),
+    CommandDefinition(
+        name="pending",
+        aliases=("next", "inbox"),
+        summary="Show and clear queued outputs from other gathers",
+        usage=".pending",
+        category="data_entry",
+        scope_key="gateway.data_entry.pending",
+    ),
+    CommandDefinition(
+        name="approve",
+        aliases=("allow",),
+        min_args=0,
+        max_args=1,
+        summary="Approve the active OpenCode permission request",
+        usage=".approve [once|always]",
+        category="data_entry",
+        scope_key="gateway.data_entry.approve",
+    ),
+    CommandDefinition(
+        name="reject",
+        aliases=("deny",),
+        summary="Reject the active OpenCode permission request",
+        usage=".reject",
+        category="data_entry",
+        scope_key="gateway.data_entry.reject",
+    ),
+    CommandDefinition(
+        name="feedback",
+        aliases=("f", "fb", "report"),
+        summary="Enter context-aware feedback mode",
+        usage=".f",
+        category="data_entry",
+        scope_key="gateway.data_entry.feedback",
     ),
     CommandDefinition(
         name="done",
-        aliases=("finish", "end", "submit"),
-        summary="Finish the active gather",
-        usage=".done",
+        aliases=("save", "finish", "end", "submit"),
+        summary="Save the active feedback draft or finish the current gather",
+        usage=".save",
         category="data_entry",
         scope_key="gateway.data_entry.done",
     ),
     CommandDefinition(
-        name="pd",
-        aliases=("persistdone", "persistentdone"),
-        summary="Save the current entry and end the persistent run",
-        usage=".pd",
-        category="data_entry",
-        scope_key="gateway.data_entry.pd",
-    ),
-    CommandDefinition(
         name="cancel",
         aliases=("abort", "stop", "exit", "close"),
-        summary="Cancel the active gather",
+        summary="Discard active feedback mode or cancel the active gather",
         usage=".cancel",
         category="data_entry",
         scope_key="gateway.data_entry.cancel",
@@ -137,7 +187,14 @@ BUILTIN_COMMAND_DEFINITIONS: tuple[CommandDefinition, ...] = (
         usage=".stopall [name]",
         category="data_entry",
         scope_key="gateway.data_entry.stopall",
-        arguments=(CommandArgument("name", required=False, variadic=True, help_text="Optional gatherer name"),),
+        arguments=(
+            CommandArgument(
+                "name",
+                required=False,
+                variadic=True,
+                help_text="Optional gatherer name",
+            ),
+        ),
     ),
     CommandDefinition(
         name="delete",
@@ -148,7 +205,11 @@ BUILTIN_COMMAND_DEFINITIONS: tuple[CommandDefinition, ...] = (
         usage=".delete <name>",
         category="data_entry",
         scope_key="gateway.data_entry.delete",
-        arguments=(CommandArgument("name", required=True, variadic=True, help_text="Gatherer name"),),
+        arguments=(
+            CommandArgument(
+                "name", required=True, variadic=True, help_text="Gatherer name"
+            ),
+        ),
     ),
     CommandDefinition(
         name="undo",
@@ -166,7 +227,9 @@ BUILTIN_COMMAND_DEFINITIONS: tuple[CommandDefinition, ...] = (
         usage=".ai [on|off]",
         category="data_entry",
         scope_key="gateway.data_entry.ai",
-        arguments=(CommandArgument("mode", required=False, help_text="Optional on/off"),),
+        arguments=(
+            CommandArgument("mode", required=False, help_text="Optional on/off"),
+        ),
     ),
     CommandDefinition(
         name="prompt",
@@ -176,7 +239,47 @@ BUILTIN_COMMAND_DEFINITIONS: tuple[CommandDefinition, ...] = (
         usage=".prompt [text|ai]",
         category="data_entry",
         scope_key="gateway.data_entry.prompt",
-        arguments=(CommandArgument("text", required=False, variadic=True, help_text="Prompt text or ai"),),
+        arguments=(
+            CommandArgument(
+                "text", required=False, variadic=True, help_text="Prompt text or ai"
+            ),
+        ),
+    ),
+    CommandDefinition(
+        name="show",
+        aliases=("draft", "sofar", "written"),
+        summary="Show what has been captured so far in the active gather",
+        usage=".show",
+        category="data_entry",
+        scope_key="gateway.data_entry.show",
+    ),
+    CommandDefinition(
+        name="tag",
+        aliases=(),
+        min_args=1,
+        max_args=None,
+        summary="Submit a previously tagged data record to the active live OpenCode gather",
+        usage=".tag <name>",
+        category="data_entry",
+        scope_key="gateway.data_entry.tag",
+        arguments=(
+            CommandArgument(
+                "name",
+                required=True,
+                variadic=True,
+                help_text="tagged data name",
+            ),
+        ),
+    ),
+    CommandDefinition(
+        name="tags",
+        aliases=(),
+        min_args=0,
+        max_args=0,
+        summary="List saved tagged data records",
+        usage=".tags",
+        category="data_entry",
+        scope_key="gateway.data_entry.tags",
     ),
     CommandDefinition(
         name="set",
@@ -186,15 +289,44 @@ BUILTIN_COMMAND_DEFINITIONS: tuple[CommandDefinition, ...] = (
         usage=".set <value>",
         category="data_entry",
         scope_key="gateway.data_entry.set",
-        arguments=(CommandArgument("value", required=True, help_text="Numeric level value"),),
+        arguments=(
+            CommandArgument("value", required=True, help_text="Numeric level value"),
+        ),
     ),
     CommandDefinition(
         name="list",
-        aliases=("ls", "gatherers"),
+        aliases=("l", "ls", "gatherers", "lg", "gather", "gathers"),
+        max_args=None,
         summary="List gatherers",
         usage=".list",
         category="data_entry",
         scope_key="gateway.data_entry.list",
+        arguments=(
+            CommandArgument(
+                "target",
+                required=False,
+                variadic=True,
+                help_text="objects, gather, tasks, or models",
+            ),
+        ),
+    ),
+    CommandDefinition(
+        name="model",
+        aliases=("models",),
+        min_args=0,
+        max_args=None,
+        summary="List or set the AI model for the active gather",
+        usage=".model [id|name]",
+        category="data_entry",
+        scope_key="gateway.data_entry.model",
+        arguments=(
+            CommandArgument(
+                "selector",
+                required=False,
+                variadic=True,
+                help_text="model id or name",
+            ),
+        ),
     ),
     CommandDefinition(
         name="single",
@@ -222,9 +354,16 @@ BUILTIN_COMMAND_DEFINITIONS: tuple[CommandDefinition, ...] = (
         category="data_entry",
         scope_key="gateway.data_entry.convert",
         arguments=(
-            CommandArgument("name", required=True, help_text="Gatherer name (prefix OK)"),
+            CommandArgument(
+                "name", required=True, help_text="Gatherer name (prefix OK)"
+            ),
             CommandArgument("new_type", required=True, help_text="Target type"),
-            CommandArgument("options", required=False, variadic=True, help_text="--level <n> --single"),
+            CommandArgument(
+                "options",
+                required=False,
+                variadic=True,
+                help_text="--level <n> --single",
+            ),
         ),
     ),
     CommandDefinition(
@@ -236,7 +375,12 @@ BUILTIN_COMMAND_DEFINITIONS: tuple[CommandDefinition, ...] = (
         category="data_entry",
         scope_key="gateway.data_entry.sum",
         arguments=(
-            CommandArgument("gatherer", required=True, variadic=True, help_text="Gatherer name (prefix OK), optional period"),
+            CommandArgument(
+                "gatherer",
+                required=True,
+                variadic=True,
+                help_text="Gatherer name (prefix OK), optional period",
+            ),
         ),
     ),
     CommandDefinition(
@@ -248,7 +392,12 @@ BUILTIN_COMMAND_DEFINITIONS: tuple[CommandDefinition, ...] = (
         category="data_entry",
         scope_key="gateway.data_entry.avg",
         arguments=(
-            CommandArgument("gatherer", required=True, variadic=True, help_text="Gatherer name (prefix OK), optional period"),
+            CommandArgument(
+                "gatherer",
+                required=True,
+                variadic=True,
+                help_text="Gatherer name (prefix OK), optional period",
+            ),
         ),
     ),
     CommandDefinition(
@@ -260,7 +409,12 @@ BUILTIN_COMMAND_DEFINITIONS: tuple[CommandDefinition, ...] = (
         category="data_entry",
         scope_key="gateway.data_entry.min",
         arguments=(
-            CommandArgument("gatherer", required=True, variadic=True, help_text="Gatherer name (prefix OK), optional period"),
+            CommandArgument(
+                "gatherer",
+                required=True,
+                variadic=True,
+                help_text="Gatherer name (prefix OK), optional period",
+            ),
         ),
     ),
     CommandDefinition(
@@ -272,13 +426,20 @@ BUILTIN_COMMAND_DEFINITIONS: tuple[CommandDefinition, ...] = (
         category="data_entry",
         scope_key="gateway.data_entry.max",
         arguments=(
-            CommandArgument("gatherer", required=True, variadic=True, help_text="Gatherer name (prefix OK), optional period"),
+            CommandArgument(
+                "gatherer",
+                required=True,
+                variadic=True,
+                help_text="Gatherer name (prefix OK), optional period",
+            ),
         ),
     ),
 )
 
 
-def command_definitions(*, category: str | None = None) -> tuple[CommandDefinition, ...]:
+def command_definitions(
+    *, category: str | None = None
+) -> tuple[CommandDefinition, ...]:
     rows = BUILTIN_COMMAND_DEFINITIONS
     if not category:
         return rows
@@ -360,7 +521,9 @@ def resolve_command(
         )
     # If all candidates except one are disambiguation-exempt, resolve to the non-exempt one.
     if len(deduped) > 1:
-        non_exempt_names = {name for name in deduped if name not in DISAMBIGUATION_EXEMPT}
+        non_exempt_names = {
+            name for name in deduped if name not in DISAMBIGUATION_EXEMPT
+        }
         if len(non_exempt_names) == 1:
             spec_name = next(iter(non_exempt_names))
             spec, alias = deduped[spec_name]
@@ -763,7 +926,7 @@ COMMAND_HELP_PAGES: dict[str, list[str]] = {
     ],
     "tasks": [
         "Usage: .tasks [subcommand]",
-        "Alias: .l (lists open tasks)",
+        "Alias: .lt (lists open tasks)",
         "",
         "Subcommands:",
         "  .tasks list [status] [limit]      list tasks (default: open, limit 10)",
@@ -775,7 +938,7 @@ COMMAND_HELP_PAGES: dict[str, list[str]] = {
         "Statuses: open, done, cancelled",
         "",
         "Examples:",
-        "  .l",
+        "  .lt",
         "  .tasks list done 5",
         "  .tasks add work :: finish report",
         "  .tasks complete #42",
@@ -826,9 +989,15 @@ HELP_SECTIONS: dict[str, list[str]] = {
         "  .cancel — cancel the active gather",
         "  .stopall [name] — cancel, dismiss queue, and pause",
         "  .delete <name> — delete a gatherer and its history",
+        "  .list / .lg / .gather — list gatherers",
+        "  .l — list captured objects in the active gather",
+        "  .show — show the current composed text in the active gather",
+        "  .tag <name> — send a tagged data record into the active OpenCode live gather",
+        "  .tags — list saved tagged data records",
         "  .undo — remove the last fragment or latest saved entry",
         "  .ai [on|off] — preview or toggle AI for the active gather",
         "  .prompt [text|ai] — view or set the active prompt",
+        "  .model [id|name] — list or set the AI model for this gather",
         "  .single [on|off] — toggle single-entry mode (session log only)",
         "  .set <value> — set level (session log only)",
         "  .convert <name> <type> [options] — convert gatherer type",
@@ -845,7 +1014,7 @@ HELP_SECTIONS: dict[str, list[str]] = {
     ],
     "tasks": [
         "Tasks:",
-        "  .l — shortcut for open task list",
+        "  .lt — shortcut for open task list",
         "  .tasks list [status] [limit] — list tasks",
         "  .tasks add <project> :: <title> — create task in project",
         "  .tasks show #<ref> — show task details",
@@ -866,7 +1035,9 @@ def find_help_section(prefix: str) -> tuple[str, list[str]] | list[str] | None:
     key = str(prefix or "").strip().lower()
     if not key:
         return None
-    matches = [(name, lines) for name, lines in HELP_SECTIONS.items() if name.startswith(key)]
+    matches = [
+        (name, lines) for name, lines in HELP_SECTIONS.items() if name.startswith(key)
+    ]
     if len(matches) == 1:
         return matches[0]
     if len(matches) > 1:

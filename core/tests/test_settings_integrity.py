@@ -5,6 +5,7 @@ from django.urls import resolve, reverse
 
 from core.context_processors import settings_hierarchy_nav
 from core.security.capabilities import all_scope_keys
+from core.settings_navigation import build_settings_menu, visible_settings_tree
 from core.models import CommandProfile, TaskProject, User
 
 
@@ -36,7 +37,9 @@ class SettingsIntegrityTests(TestCase):
         settings_nav = response.context.get("settings_nav")
         self.assertIsNotNone(settings_nav)
         self.assertEqual("Modules", settings_nav["title"])
-        active_tabs = [str(item["label"]) for item in settings_nav["tabs"] if item["active"]]
+        active_tabs = [
+            str(item["label"]) for item in settings_nav["tabs"] if item["active"]
+        ]
         self.assertEqual(["Business Plans"], active_tabs)
 
     def test_behavioral_settings_receives_modules_settings_nav(self):
@@ -51,7 +54,7 @@ class SettingsIntegrityTests(TestCase):
         self.assertNotIn("Data Entry", labels)
 
     def test_data_entry_settings_receives_data_settings_nav(self):
-        response = self.client.get(reverse("data_entry_settings"))
+        response = self.client.get(reverse("data_entry_settings"), follow=True)
         self.assertEqual(200, response.status_code)
         settings_nav = response.context.get("settings_nav")
         self.assertIsNotNone(settings_nav)
@@ -59,6 +62,156 @@ class SettingsIntegrityTests(TestCase):
         labels = [str(item["label"]) for item in settings_nav["tabs"]]
         self.assertIn("Gatherers", labels)
         self.assertIn("Graphs", labels)
+        self.assertNotIn("OpenCode", labels)
+
+    def test_help_settings_receives_help_nav_with_icon(self):
+        response = self.client.get(reverse("help_settings"))
+        self.assertEqual(200, response.status_code)
+        settings_nav = response.context.get("settings_nav")
+        self.assertIsNotNone(settings_nav)
+        self.assertEqual("Help", settings_nav["title"])
+        active_groups = [item for item in settings_nav["groups"] if item["active"]]
+        self.assertEqual("Help", active_groups[0]["label"])
+        self.assertIn("circle-question", active_groups[0]["icon"])
+
+    def test_modules_agents_settings_receives_modules_nav(self):
+        response = self.client.get(reverse("modules_agents_settings"))
+        self.assertEqual(200, response.status_code)
+        settings_nav = response.context.get("settings_nav")
+        self.assertIsNotNone(settings_nav)
+        self.assertEqual("Modules", settings_nav["title"])
+        active_tabs = [
+            str(item["label"]) for item in settings_nav["tabs"] if item["active"]
+        ]
+        self.assertEqual(["Agents"], active_tabs)
+
+    def test_non_superuser_does_not_see_admin_settings_group(self):
+        response = self.client.get(reverse("help_settings"))
+        self.assertEqual(200, response.status_code)
+        settings_nav = response.context.get("settings_nav")
+        labels = [str(item["label"]) for item in settings_nav["groups"]]
+        self.assertNotIn("Admin", labels)
+        self.assertNotIn("Services", labels)
+
+    def test_superuser_sees_services_settings_group(self):
+        admin = User.objects.create_superuser(
+            username="admin-settings",
+            email="admin-settings@example.com",
+            password="x",
+        )
+        self.client.force_login(admin)
+
+        response = self.client.get(reverse("admin_services_signal"))
+
+        self.assertEqual(200, response.status_code)
+        settings_nav = response.context.get("settings_nav")
+        self.assertIsNotNone(settings_nav)
+        self.assertEqual("Services", settings_nav["title"])
+        labels = [str(item["label"]) for item in settings_nav["groups"]]
+        self.assertIn("Services", labels)
+        self.assertNotIn("Admin", labels)
+        tab_labels = [str(item["label"]) for item in settings_nav["tabs"]]
+        self.assertIn("Signal", tab_labels)
+        self.assertIn("WhatsApp", tab_labels)
+
+    def test_settings_menu_order_matches_canonical_tree_for_normal_user(self):
+        response = self.client.get(reverse("help_settings"))
+
+        self.assertEqual(200, response.status_code)
+        settings_menu = response.context.get("settings_menu")
+        self.assertIsNotNone(settings_menu)
+        expected_tree = visible_settings_tree(self.user)
+        self.assertEqual(
+            [str(node["label"]) for node in expected_tree],
+            [str(section["group"]["label"]) for section in settings_menu],
+        )
+        self.assertEqual(
+            [
+                [str(child["label"]) for child in tuple(node.get("children") or ())]
+                for node in expected_tree
+            ],
+            [
+                [str(item["label"]) for item in section["items"]]
+                for section in settings_menu
+            ],
+        )
+
+    def test_settings_menu_order_matches_canonical_tree_for_superuser(self):
+        admin = User.objects.create_superuser(
+            username="menu-admin",
+            email="menu-admin@example.com",
+            password="x",
+        )
+        self.client.force_login(admin)
+
+        response = self.client.get(reverse("admin_services_signal"))
+
+        self.assertEqual(200, response.status_code)
+        settings_menu = response.context.get("settings_menu")
+        self.assertIsNotNone(settings_menu)
+        expected_tree = visible_settings_tree(admin)
+        self.assertEqual(
+            [str(node["label"]) for node in expected_tree],
+            [str(section["group"]["label"]) for section in settings_menu],
+        )
+        self.assertEqual(
+            [
+                [str(child["label"]) for child in tuple(node.get("children") or ())]
+                for node in expected_tree
+            ],
+            [
+                [str(item["label"]) for item in section["items"]]
+                for section in settings_menu
+            ],
+        )
+
+    def test_settings_tabs_follow_same_order_as_generated_menu_for_active_section(self):
+        route_names = (
+            "help_settings",
+            "encryption_settings",
+            "modules_agents_settings",
+            "data_entry_settings",
+        )
+        for route_name in route_names:
+            with self.subTest(route_name=route_name):
+                response = self.client.get(reverse(route_name), follow=True)
+                self.assertEqual(200, response.status_code)
+                settings_nav = response.context.get("settings_nav")
+                settings_menu = response.context.get("settings_menu")
+                self.assertIsNotNone(settings_nav)
+                self.assertIsNotNone(settings_menu)
+                active_group = next(
+                    section
+                    for section in settings_menu
+                    if bool(section["group"]["active"])
+                )
+                self.assertEqual(
+                    [str(item["label"]) for item in active_group["items"]],
+                    [str(item["label"]) for item in settings_nav["tabs"]],
+                )
+
+    def test_superuser_services_tabs_follow_same_order_as_generated_menu(self):
+        admin = User.objects.create_superuser(
+            username="tabs-admin",
+            email="tabs-admin@example.com",
+            password="x",
+        )
+        self.client.force_login(admin)
+
+        response = self.client.get(reverse("admin_services_signal"))
+
+        self.assertEqual(200, response.status_code)
+        settings_nav = response.context.get("settings_nav")
+        settings_menu = response.context.get("settings_menu")
+        self.assertIsNotNone(settings_nav)
+        self.assertIsNotNone(settings_menu)
+        active_group = next(
+            section for section in settings_menu if bool(section["group"]["active"])
+        )
+        self.assertEqual(
+            [str(item["label"]) for item in active_group["items"]],
+            [str(item["label"]) for item in settings_nav["tabs"]],
+        )
 
     def test_security_settings_receives_group_and_child_tabs(self):
         response = self.client.get(reverse("encryption_settings"))
@@ -66,9 +219,13 @@ class SettingsIntegrityTests(TestCase):
         settings_nav = response.context.get("settings_nav")
         self.assertIsNotNone(settings_nav)
         self.assertEqual("Security", settings_nav["title"])
-        active_groups = [str(item["label"]) for item in settings_nav["groups"] if item["active"]]
+        active_groups = [
+            str(item["label"]) for item in settings_nav["groups"] if item["active"]
+        ]
         self.assertEqual(["Security"], active_groups)
-        active_tabs = [str(item["label"]) for item in settings_nav["tabs"] if item["active"]]
+        active_tabs = [
+            str(item["label"]) for item in settings_nav["tabs"] if item["active"]
+        ]
         self.assertEqual(["Encryption"], active_tabs)
 
     def test_legacy_tasks_settings_route_redirects_to_tasks_hub(self):
@@ -96,15 +253,17 @@ class SettingsIntegrityTests(TestCase):
         request.resolver_match = resolve(reverse("translation_preview"))
         settings_nav = settings_hierarchy_nav(request)["settings_nav"]
         self.assertEqual("Modules", settings_nav["title"])
-        active_tabs = [str(item["label"]) for item in settings_nav["tabs"] if item["active"]]
+        active_tabs = [
+            str(item["label"]) for item in settings_nav["tabs"] if item["active"]
+        ]
         self.assertEqual(["Translation"], active_tabs)
 
     def test_settings_pages_with_shared_shell_render_section_container(self):
         for route_name in (
             "notifications_settings",
-            "security_2fa",
             "ai_models",
             "ai_execution_log",
+            "help_settings",
         ):
             with self.subTest(route_name=route_name):
                 response = self.client.get(reverse(route_name))

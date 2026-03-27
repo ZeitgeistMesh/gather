@@ -2,7 +2,16 @@
   <div class="is-flex is-justify-content-space-between is-align-items-center is-flex-wrap-wrap mb-3">
     <div>
       <p class="is-size-7 has-text-weight-semibold has-text-grey mb-1">Behavioral Graphs</p>
-      <p class="mb-0">{{ coverage.message_count }} messages · {{ coverage.event_count }} events · {{ coverage.session_count }} sessions</p>
+      <p class="mb-1">{{ coverage.message_count }} messages · {{ coverage.event_count }} events · {{ coverage.session_count }} sessions</p>
+      <div class="tags are-small mb-0">
+        <span class="tag is-info is-light">Person: {{ person.name }}</span>
+        {% for row in person_identifiers %}
+          <span class="tag is-light">{{ row.service|title }} · {{ row.identifier }}</span>
+        {% endfor %}
+        {% for service in coverage.services %}
+          <span class="tag is-link is-light">Active: {{ service|title }}</span>
+        {% endfor %}
+      </div>
     </div>
     {% include "partials/behavioral-range-tabs.html" %}
   </div>

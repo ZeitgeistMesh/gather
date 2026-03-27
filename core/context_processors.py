@@ -1,4 +1,4 @@
-from core.settings_navigation import build_settings_navigation
+from core.settings_navigation import build_settings_menu, build_settings_navigation
 
 
 def settings_hierarchy_nav(request):
@@ -7,8 +7,22 @@ def settings_hierarchy_nav(request):
         return {}
 
     url_name = str(getattr(match, "url_name", "") or "")
-    settings_nav = build_settings_navigation(url_name)
+    route_kwargs = dict(getattr(match, "kwargs", {}) or {})
+    settings_nav = build_settings_navigation(
+        url_name,
+        getattr(request, "user", None),
+        route_kwargs=route_kwargs,
+    )
 
-    if not settings_nav:
+    settings_menu = build_settings_menu(
+        url_name,
+        getattr(request, "user", None),
+        route_kwargs=route_kwargs,
+    )
+
+    if not settings_nav and not settings_menu:
         return {}
-    return {"settings_nav": settings_nav}
+    return {
+        "settings_nav": settings_nav,
+        "settings_menu": settings_menu,
+    }

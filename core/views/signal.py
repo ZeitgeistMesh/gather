@@ -48,7 +48,7 @@ class CustomObjectRead(ObjectRead):
 
 
 class Signal(SuperUserRequiredMixin, View):
-    template_name = "pages/signal.html"
+    template_name = "pages/admin-service-settings.html"
     service = "signal"
     page_title = "Signal"
     accounts_url_name = "signal_accounts"
@@ -216,13 +216,15 @@ class SignalContactsList(SuperUserRequiredMixin, ObjectList):
         for row in raw:
             if not isinstance(row, dict):
                 continue
-            contacts.append({
-                "number": str(row.get("number") or ""),
-                "name": str(row.get("name") or ""),
-                "uuid": str(row.get("uuid") or ""),
-                "blocked": bool(row.get("blocked")),
-                "identity": {"status": str(row.get("status") or "")},
-            })
+            contacts.append(
+                {
+                    "number": str(row.get("number") or ""),
+                    "name": str(row.get("name") or ""),
+                    "uuid": str(row.get("uuid") or ""),
+                    "blocked": bool(row.get("blocked")),
+                    "identity": {"status": str(row.get("status") or "")},
+                }
+            )
 
         obj = {
             "contacts": contacts,
@@ -335,11 +337,23 @@ class SignalChatsList(SuperUserRequiredMixin, ObjectList):
             if link.person_identifier_id and link.person_identifier.person:
                 group_display_name = link.person_identifier.person.name
                 group_person_id = str(link.person_identifier.person_id)
-                query = urlencode({"service": "signal", "identifier": group_id, "person": group_person_id})
+                query = urlencode(
+                    {
+                        "service": "signal",
+                        "identifier": group_id,
+                        "person": group_person_id,
+                    }
+                )
             elif link.person_id and link.person:
                 group_display_name = link.person.name
                 group_person_id = str(link.person_id)
-                query = urlencode({"service": "signal", "identifier": group_id, "person": group_person_id})
+                query = urlencode(
+                    {
+                        "service": "signal",
+                        "identifier": group_id,
+                        "person": group_person_id,
+                    }
+                )
             else:
                 group_display_name = link.chat_name or group_id
                 group_person_id = ""
@@ -354,7 +368,9 @@ class SignalChatsList(SuperUserRequiredMixin, ObjectList):
                         group_id,
                         group_person_id or None,
                     ),
-                    "ai_url": f"{reverse('ai_workspace')}?person={group_person_id}" if group_person_id else reverse("ai_workspace"),
+                    "ai_url": f"{reverse('ai_workspace')}?person={group_person_id}"
+                    if group_person_id
+                    else reverse("ai_workspace"),
                     "person_name": group_display_name,
                     "person_id": group_person_id,
                     "manual_icon_class": "fa-solid fa-users",

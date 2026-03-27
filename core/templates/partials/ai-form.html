@@ -1,0 +1,122 @@
+{% include 'mixins/partials/notify.html' %}
+{% load crispy_forms_tags %}
+{% load crispy_forms_bulma_field %}
+
+<form
+  hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'
+  hx-post="{{ submit_url }}"
+  hx-target="#modals-here"
+  hx-swap="innerHTML"
+  id="ai-model-form">
+  {% csrf_token %}
+
+  {% crispy_field form.base_url %}
+  {% crispy_field form.api_key %}
+
+  <div class="field">
+    <div class="control">
+      <button
+        type="button"
+        class="button is-small is-info is-light"
+        id="ai-get-models-btn">
+        Get models
+      </button>
+      <span id="ai-models-status" style="margin-left: 0.5rem; font-size: 0.85em; color: gray;"></span>
+    </div>
+  </div>
+
+  <div class="field">
+    <label class="label">Model <span class="has-text-danger">*</span></label>
+    <div class="control">
+      <div class="select is-fullwidth">
+        <select name="model" id="ai-model-select" required>
+          {% if form.model.value %}
+            <option value="{{ form.model.value }}" selected>{{ form.model.value }}</option>
+          {% else %}
+            <option value="" disabled selected>-- press "Get models" --</option>
+          {% endif %}
+        </select>
+      </div>
+    </div>
+    <p class="help">Select the AI model to be used.</p>
+    {% if form.model.errors %}
+      {% for error in form.model.errors %}
+        <p class="help is-danger">{{ error }}</p>
+      {% endfor %}
+    {% endif %}
+  </div>
+
+  <div class="buttons" style="margin-top: 1rem;">
+    {% if hide_cancel is not True %}
+      <button type="button" class="button is-light modal-close-button">Cancel</button>
+    {% endif %}
+    <button type="submit" class="button is-primary modal-close-button">Submit</button>
+  </div>
+</form>
+
+<script>
+(function () {
+  var btn = document.getElementById('ai-get-models-btn');
+  if (!btn) return;
+
+  btn.addEventListener('click', function () {
+    var form = document.getElementById('ai-model-form');
+    var baseUrl = form.querySelector('[name="base_url"]').value.trim();
+    var apiKey = form.querySelector('[name="api_key"]').value.trim();
+    var status = document.getElementById('ai-models-status');
+    var select = document.getElementById('ai-model-select');
+
+    if (!baseUrl) {
+      status.textContent = 'Enter a base URL first.';
+      status.style.color = 'red';
+      return;
+    }
+
+    btn.disabled = true;
+    status.textContent = 'Fetching\u2026';
+    status.style.color = 'gray';
+
+    fetch('/ai/fetch-models/', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-CSRFToken': form.querySelector('[name="csrfmiddlewaretoken"]').value,
+      },
+      body: JSON.stringify({ base_url: baseUrl, api_key: apiKey }),
+    })
+    .then(function (resp) { return resp.json().then(function (data) { return { ok: resp.ok, data: data }; }); })
+    .then(function (res) {
+      if (!res.ok) {
+        status.textContent = res.data.error || 'Error fetching models.';
+        status.style.color = 'red';
+        return;
+      }
+      var models = res.data.models || [];
+      if (!models.length) {
+        status.textContent = 'No models returned.';
+        status.style.color = 'orange';
+        return;
+      }
+      var current = select.value;
+      select.innerHTML = '';
+      models.forEach(function (m) {
+        var opt = document.createElement('option');
+        opt.value = m;
+        opt.textContent = m;
+        if (m === current) opt.selected = true;
+        select.appendChild(opt);
+      });
+      if (!select.value) select.value = models[0];
+      status.textContent = models.length + ' model(s) loaded.';
+      status.style.color = 'green';
+    })
+    .catch(function (e) {
+      status.textContent = 'Network error: ' + e.message;
+      status.style.color = 'red';
+    })
+    .finally(function () {
+      btn.disabled = false;
+    });
+  });
+})();
+</script>

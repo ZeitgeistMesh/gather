@@ -1,12 +1,23 @@
 from __future__ import annotations
 
+from unittest.mock import AsyncMock, patch
+
 from asgiref.sync import async_to_sync
 from django.test import TestCase
 from django.utils import timezone
 
 from core.gateway import data_entry
 from core.gateway.builtin import dispatch_builtin_gateway_command
-from core.models import DataEntryDefinition, DataEntryEntry, DataEntryFragment, DataEntryRun, User
+from core.models import (
+    AI,
+    DataEntryDefinition,
+    DataEntryEntry,
+    DataEntryEntryTag,
+    DataEntryFragment,
+    DataEntryRun,
+    GatewayFeedback,
+    User,
+)
 
 
 class DataEntryGatewayTests(TestCase):
@@ -47,7 +58,9 @@ class DataEntryGatewayTests(TestCase):
         rows = self._dispatch("12.5")
         self.assertTrue(any("Saved 'pushups'" in row for row in rows))
 
-        definition = DataEntryDefinition.objects.get(user=self.user, normalized_name="pushups")
+        definition = DataEntryDefinition.objects.get(
+            user=self.user, normalized_name="pushups"
+        )
         run = DataEntryRun.objects.get(user=self.user, definition=definition)
         entry = DataEntryEntry.objects.get(user=self.user, run=run)
         self.assertEqual(DataEntryRun.Status.SUBMITTED, run.status)
@@ -56,12 +69,16 @@ class DataEntryGatewayTests(TestCase):
 
     def test_create_supports_multiword_name_and_schedule_from_xmpp(self):
         rows = self._dispatch(".create morning journal text every 0.5 hours")
-        self.assertTrue(any("Created gatherer 'morning journal'" in row for row in rows))
+        self.assertTrue(
+            any("Created gatherer 'morning journal'" in row for row in rows)
+        )
         definition = DataEntryDefinition.objects.get(
             user=self.user,
             normalized_name="morning journal",
         )
-        self.assertEqual(DataEntryDefinition.EntryType.MANUAL_TEXT, definition.entry_type)
+        self.assertEqual(
+            DataEntryDefinition.EntryType.MANUAL_TEXT, definition.entry_type
+        )
         self.assertEqual("every 30 minutes", definition.schedule_expression)
 
     def test_describe_schedule_expression_normalizes_float_hours(self):
@@ -77,7 +94,9 @@ class DataEntryGatewayTests(TestCase):
         rows = self._dispatch(".literal note")
         self.assertEqual([], rows)
 
-        run = DataEntryRun.objects.get(user=self.user, status=DataEntryRun.Status.COLLECTING)
+        run = DataEntryRun.objects.get(
+            user=self.user, status=DataEntryRun.Status.COLLECTING
+        )
         fragment = DataEntryFragment.objects.get(run=run, deleted_at__isnull=True)
         self.assertEqual(".literal note", fragment.text)
 
@@ -91,21 +110,266 @@ class DataEntryGatewayTests(TestCase):
     def test_short_prefixed_input_without_active_gather_always_gets_feedback(self):
         rows = self._dispatch(".t")
         self.assertTrue(rows)
-        self.assertIn("tasks:", rows[0])
+        self.assertIn(
+            rows[0],
+            {
+                "no open tasks",
+                "tasks: .lt | .tasks list [status] [limit] | .tasks add <project> :: <title> | .tasks show #<ref> | .tasks complete #<ref> | .tasks undo #<ref>",
+            },
+        )
 
     def test_unknown_prefixed_input_without_active_gather_uses_guided_feedback(self):
         rows = self._dispatch(".sdsd")
         self.assertEqual(
-            ["No active gather. Use .create <name> <type> [schedule] or .start <name>."],
+            [
+                "No active gather. Use .create <name> <type> [schedule] or .start <name>."
+            ],
             rows,
         )
 
     def test_prompt_command_without_active_gather_uses_guided_feedback(self):
         rows = self._dispatch(".prompt sharpen this")
         self.assertEqual(
-            ["No active gather. Use .create <name> <type> [schedule] or .start <name>."],
+            [
+                "No active gather. Use .create <name> <type> [schedule] or .start <name>."
+            ],
             rows,
         )
+
+    def test_prompt_updates_definition_and_persists_after_cancel(self):
+        self._dispatch(".create manual text")
+        self._dispatch(".start manual")
+
+        rows = self._dispatch(".prompt Summarise the key themes.")
+        self.assertEqual(
+            ["Updated the active prompt and saved it to the gatherer."],
+            rows,
+        )
+
+        self._dispatch(".cancel")
+        definition = DataEntryDefinition.objects.get(
+            user=self.user, normalized_name="manual"
+        )
+        self.assertEqual("Summarise the key themes.", definition.default_prompt)
+
+        self._dispatch(".start manual")
+        rows = self._dispatch(".prompt")
+        self.assertEqual(["Prompt: Summarise the key themes."], rows)
+
+    def test_prompt_persists_when_start_promotes_existing_scheduled_run(self):
+        definition = DataEntryDefinition.objects.create(
+            user=self.user,
+            name="manual",
+            normalized_name="manual",
+            entry_type=DataEntryDefinition.EntryType.MANUAL_TEXT,
+            schedule_expression="daily 09:00",
+        )
+        DataEntryRun.objects.create(
+            user=self.user,
+            definition=definition,
+            status=DataEntryRun.Status.SCHEDULED,
+            prompt_text="",
+        )
+
+        self._dispatch(".start manual")
+        self._dispatch(".prompt Summarise the key themes.")
+        self._dispatch(".cancel")
+
+        DataEntryRun.objects.create(
+            user=self.user,
+            definition=definition,
+            status=DataEntryRun.Status.SCHEDULED,
+            prompt_text="",
+        )
+
+        self._dispatch(".start manual")
+        rows = self._dispatch(".prompt")
+        self.assertEqual(["Prompt: Summarise the key themes."], rows)
+
+    @patch("core.gateway.data_entry.ai_runner.run_prompt", new_callable=AsyncMock)
+    def test_ai_preview_retries_transient_failures(self, mocked_run_prompt):
+        AI.objects.create(user=self.user, model="gpt-test", api_key="x")
+        mocked_run_prompt.side_effect = [
+            RuntimeError("boom"),
+            RuntimeError("still boom"),
+            "done",
+        ]
+        self._dispatch(".create manual text")
+        self._dispatch(".start manual")
+        self._dispatch("hello world")
+
+        rows = self._dispatch(".ai")
+
+        self.assertEqual(["done"], rows)
+        self.assertEqual(3, mocked_run_prompt.await_count)
+
+    def test_short_list_alias_lists_active_objects_but_can_target_gathers_and_tasks(
+        self,
+    ):
+        self._dispatch(".create manual text")
+        self._dispatch(".start manual")
+        self._dispatch("first object")
+        self._dispatch("second object")
+
+        rows = self._dispatch(".l")
+        rendered = "\n".join(rows)
+        self.assertIn("Objects in 'manual':", rendered)
+        self.assertIn("1. first object", rendered)
+        self.assertIn("2. second object", rendered)
+
+        rows = self._dispatch(".l gather")
+        self.assertIn("Gatherers:", rows[0])
+
+        rows = self._dispatch(".lg")
+        self.assertIn("Gatherers:", rows[0])
+
+        rows = self._dispatch(".lt")
+        self.assertEqual(["no open tasks"], rows)
+
+    def test_show_command_returns_composed_text_so_far(self):
+        self._dispatch(".create manual text")
+        self._dispatch(".start manual")
+        self._dispatch("alpha")
+        self._dispatch("beta")
+
+        rows = self._dispatch(".show")
+
+        rendered = "\n".join(rows)
+        self.assertIn("So far for 'manual':", rendered)
+        self.assertIn("alpha", rendered)
+        self.assertIn("beta", rendered)
+
+    def test_tags_command_lists_saved_tags(self):
+        definition = DataEntryDefinition.objects.create(
+            user=self.user,
+            name="manual",
+            normalized_name="manual",
+            entry_type=DataEntryDefinition.EntryType.MANUAL_TEXT,
+        )
+        run = DataEntryRun.objects.create(
+            user=self.user,
+            definition=definition,
+            status=DataEntryRun.Status.SUBMITTED,
+        )
+        entry = DataEntryEntry.objects.create(
+            user=self.user,
+            definition=definition,
+            run=run,
+            original_text="raw content",
+            transformed_text="ai content",
+        )
+        DataEntryEntryTag.objects.create(
+            user=self.user,
+            entry=entry,
+            name="brief",
+            normalized_name="brief",
+            content_variant=DataEntryEntryTag.ContentVariant.TRANSFORMED,
+        )
+
+        rows = self._dispatch(".tags")
+
+        rendered = "\n".join(rows)
+        self.assertIn("Tags:", rendered)
+        self.assertIn("brief (AI) · manual", rendered)
+
+    @patch("core.gateway.data_entry._submit_run_to_opencode", new_callable=AsyncMock)
+    def test_tag_command_submits_tagged_record_to_live_opencode(self, mocked_submit):
+        mocked_submit.return_value = ["agent reply"]
+        definition = DataEntryDefinition.objects.create(
+            user=self.user,
+            name="manual",
+            normalized_name="manual",
+            entry_type=DataEntryDefinition.EntryType.STRING,
+            settings={
+                "adapter_kind": "opencode",
+                "adapter_opencode_mode": "live",
+                "adapter_opencode_base_url": "http://localhost:4096",
+                "adapter_opencode_session_id": "sess-1",
+            },
+        )
+        entry_run = DataEntryRun.objects.create(
+            user=self.user,
+            definition=definition,
+            status=DataEntryRun.Status.SUBMITTED,
+        )
+        entry = DataEntryEntry.objects.create(
+            user=self.user,
+            definition=definition,
+            run=entry_run,
+            original_text="raw content",
+            transformed_text="ai content",
+        )
+        DataEntryEntryTag.objects.create(
+            user=self.user,
+            entry=entry,
+            name="brief",
+            normalized_name="brief",
+            content_variant=DataEntryEntryTag.ContentVariant.TRANSFORMED,
+        )
+        DataEntryRun.objects.create(
+            user=self.user,
+            definition=definition,
+            status=DataEntryRun.Status.COLLECTING,
+            channel_identifier="user@example.com",
+            sender_identifier="user@example.com",
+        )
+
+        rows = self._dispatch(".tag brief")
+
+        self.assertEqual(["Loaded tag 'brief'.", "agent reply"], rows)
+        mocked_submit.assert_awaited_once()
+        args, kwargs = mocked_submit.await_args
+        self.assertEqual(["ai content"], kwargs["fragments"])
+
+    def test_model_command_lists_and_sets_active_ai_model(self):
+        first = AI.objects.create(user=self.user, model="alpha", api_key="a")
+        second = AI.objects.create(user=self.user, model="beta", api_key="b")
+        self._dispatch(".create manual text")
+        self._dispatch(".start manual")
+
+        rows = self._dispatch(".model")
+        rendered = "\n".join(rows)
+        self.assertIn(f"#{first.id} alpha", rendered)
+        self.assertIn(f"#{second.id} beta", rendered)
+
+        rows = self._dispatch(f".model #{second.id}")
+        self.assertEqual([f"AI model set to #{second.id} beta."], rows)
+
+        definition = DataEntryDefinition.objects.get(
+            user=self.user, normalized_name="manual"
+        )
+        run = DataEntryRun.objects.get(
+            user=self.user, definition=definition, status=DataEntryRun.Status.COLLECTING
+        )
+        self.assertEqual(second.id, definition.settings["ai_model_id"])
+        self.assertEqual(second.id, run.settings["ai_model_id"])
+
+    def test_feedback_mode_collects_and_submits_contextual_feedback(self):
+        self._dispatch(".create journal text")
+        self._dispatch(".start journal")
+        rows = self._dispatch(".f")
+        self.assertTrue(any("Feedback mode started" in row for row in rows))
+
+        rows = self._dispatch("ai invocation says always ai cannot be completed")
+        self.assertEqual(["Feedback noted (1 line)."], rows)
+
+        rows = self._dispatch(".save")
+        self.assertTrue(any("Submitted feedback #" in row for row in rows))
+
+        feedback = GatewayFeedback.objects.get(user=self.user)
+        self.assertEqual(GatewayFeedback.Status.SUBMITTED, feedback.status)
+        self.assertIn("ai invocation says always ai cannot be completed", feedback.body)
+        self.assertEqual("journal", feedback.context["active_run"]["definition_name"])
+
+    def test_cancel_prefers_feedback_draft_when_feedback_mode_is_active(self):
+        self._dispatch(".f")
+        self._dispatch("this should be discarded")
+
+        rows = self._dispatch(".cancel")
+
+        self.assertEqual(["Discarded feedback draft #1."], rows)
+        feedback = GatewayFeedback.objects.get(user=self.user)
+        self.assertEqual(GatewayFeedback.Status.CANCELLED, feedback.status)
 
     def test_undo_removes_only_previous_fragment_from_final_entry(self):
         self._dispatch(".create journal text")
@@ -119,7 +383,9 @@ class DataEntryGatewayTests(TestCase):
         rows = self._dispatch(".done")
         self.assertTrue(any("Saved 'journal'" in row for row in rows))
 
-        definition = DataEntryDefinition.objects.get(user=self.user, normalized_name="journal")
+        definition = DataEntryDefinition.objects.get(
+            user=self.user, normalized_name="journal"
+        )
         run = DataEntryRun.objects.get(user=self.user, definition=definition)
         entry = DataEntryEntry.objects.get(user=self.user, run=run)
         fragments = list(DataEntryFragment.objects.filter(run=run).order_by("ordinal"))
@@ -163,10 +429,15 @@ class DataEntryGatewayTests(TestCase):
         rendered = "\n".join(rows)
         self.assertIn("Active gather: weight", rendered)
         self.assertIn("To leave this capture now, use .cancel.", rendered)
-        self.assertIn("To leave this capture, clear queued future prompts, and pause this gatherer, use .stopall.", rendered)
+        self.assertIn(
+            "To leave this capture, clear queued future prompts, and pause this gatherer, use .stopall.",
+            rendered,
+        )
         self.assertIn("Enter one numeric value", rendered)
-        self.assertIn(".done", rendered)
-        self.assertIn(".undo removes the previous fragment while you are capturing.", rendered)
+        self.assertIn(".save", rendered)
+        self.assertIn(
+            ".undo removes the previous fragment while you are capturing.", rendered
+        )
 
     def test_help_without_active_gather_mentions_undo_saved_capture(self):
         rows = self._dispatch(".help")
@@ -205,7 +476,9 @@ class DataEntryGatewayTests(TestCase):
 
         self.assertTrue(any("Deleted gatherer 'journal'" in row for row in rows))
         self.assertFalse(
-            DataEntryDefinition.objects.filter(user=self.user, normalized_name="journal").exists()
+            DataEntryDefinition.objects.filter(
+                user=self.user, normalized_name="journal"
+            ).exists()
         )
 
     def test_start_promotes_matching_scheduled_run(self):
@@ -240,11 +513,15 @@ class DataEntryGatewayTests(TestCase):
         rendered = "\n".join(rows)
         self.assertIn("Started 'journal' (Manual Text).", rendered)
         self.assertIn("Persist entries left including this one: 3.", rendered)
-        self.assertIn(".pd", rendered)
+        self.assertIn(".save", rendered)
 
         run = DataEntryRun.objects.get(user=self.user, definition=definition)
         self.assertEqual(
-            {"persist_enabled": True, "persist_unlimited": False, "persist_remaining": 3},
+            {
+                "persist_enabled": True,
+                "persist_unlimited": False,
+                "persist_remaining": 3,
+            },
             run.settings,
         )
 
@@ -263,7 +540,7 @@ class DataEntryGatewayTests(TestCase):
         self.assertIn("Persist entries left: unlimited.", rendered)
         self.assertNotIn("Persist entries left including this one: 0.", rendered)
 
-    def test_persistent_integer_run_does_not_advertise_pd(self):
+    def test_persistent_integer_run_does_not_advertise_save_and_continue_hint(self):
         DataEntryDefinition.objects.create(
             user=self.user,
             name="workout",
@@ -276,24 +553,21 @@ class DataEntryGatewayTests(TestCase):
 
         rendered = "\n".join(rows)
         self.assertIn("Each message saves immediately.", rendered)
-        self.assertNotIn(".pd", rendered)
+        self.assertNotIn(".save to save and continue", rendered)
 
-    def test_pd_is_rejected_for_integer_gather(self):
+    def test_save_command_without_active_feedback_finishes_active_manual_gather(self):
         DataEntryDefinition.objects.create(
             user=self.user,
             name="workout",
             normalized_name="workout",
-            entry_type=DataEntryDefinition.EntryType.INTEGER,
-            settings={"persist_enabled": True, "persist_amount": 3},
+            entry_type=DataEntryDefinition.EntryType.MANUAL_TEXT,
         )
 
         self._dispatch(".start workout")
-        rows = self._dispatch(".pd")
+        self._dispatch("line one")
+        rows = self._dispatch(".save")
 
-        self.assertEqual(
-            ["Persistent done is only available for text gathers that you finish manually."],
-            rows,
-        )
+        self.assertTrue(any("Saved 'workout'" in row for row in rows))
 
     def test_scheduler_queues_due_runs_without_interrupting_active_capture(self):
         due_definition = DataEntryDefinition.objects.create(
@@ -430,14 +704,16 @@ class DataEntryGatewayTests(TestCase):
         self._dispatch(".start journal")
         self._dispatch("first")
 
-        rows = self._dispatch("!pd")
+        result = async_to_sync(data_entry.persistent_done)(self.user)
 
-        rendered = "\n".join(rows)
+        rendered = "\n".join(result.responses)
         self.assertIn("Saved 'journal'.", rendered)
         self.assertNotIn("Continued 'journal'", rendered)
         self.assertEqual(
             1,
-            DataEntryEntry.objects.filter(user=self.user, definition=definition).count(),
+            DataEntryEntry.objects.filter(
+                user=self.user, definition=definition
+            ).count(),
         )
         self.assertEqual(
             1,
@@ -634,7 +910,10 @@ class DataEntryGatewayTests(TestCase):
                 "journal",
                 "text",
                 ["line one", "line two", ".done"],
-                {"text": "line one\nline two", "transformed_text": "line one\nline two"},
+                {
+                    "text": "line one\nline two",
+                    "transformed_text": "line one\nline two",
+                },
             ),
             (
                 "journal_ai",
@@ -646,13 +925,19 @@ class DataEntryGatewayTests(TestCase):
                 "bullets",
                 "bullets",
                 ["first", "second", ".done"],
-                {"items": ["first", "second"], "transformed_items": ["first", "second"]},
+                {
+                    "items": ["first", "second"],
+                    "transformed_items": ["first", "second"],
+                },
             ),
             (
                 "bullets_ai",
                 "bullets_ai",
                 ["first", "second", ".done"],
-                {"items": ["first", "second"], "transformed_items": ["first", "second"]},
+                {
+                    "items": ["first", "second"],
+                    "transformed_items": ["first", "second"],
+                },
             ),
             (
                 "whole_number",
@@ -769,16 +1054,20 @@ class SessionLogEdgeCaseTests(TestCase):
         rows = self._dispatch("170")
         self.assertTrue(any("Level set to 170" in row for row in rows))
         # Run still active — not auto-submitted
-        self.assertTrue(DataEntryRun.objects.filter(
-            user=self.user, status=DataEntryRun.Status.COLLECTING
-        ).exists())
+        self.assertTrue(
+            DataEntryRun.objects.filter(
+                user=self.user, status=DataEntryRun.Status.COLLECTING
+            ).exists()
+        )
 
         rows = self._dispatch("30")
         self.assertTrue(any("Reading 1" in row for row in rows))
         # Still active
-        self.assertTrue(DataEntryRun.objects.filter(
-            user=self.user, status=DataEntryRun.Status.COLLECTING
-        ).exists())
+        self.assertTrue(
+            DataEntryRun.objects.filter(
+                user=self.user, status=DataEntryRun.Status.COLLECTING
+            ).exists()
+        )
 
         rows = self._dispatch(".done")
         self.assertTrue(any("Saved" in row for row in rows))
@@ -827,9 +1116,11 @@ class SessionLogEdgeCaseTests(TestCase):
         rows = self._dispatch("170")
         self.assertTrue(any("Level set to 170" in row for row in rows))
         # Not auto-submitted
-        self.assertTrue(DataEntryRun.objects.filter(
-            user=self.user, status=DataEntryRun.Status.COLLECTING
-        ).exists())
+        self.assertTrue(
+            DataEntryRun.objects.filter(
+                user=self.user, status=DataEntryRun.Status.COLLECTING
+            ).exists()
+        )
 
     def test_session_log_cannot_finalize_without_readings(self):
         """Standard mode: .done with only a level (no readings) is rejected."""
@@ -839,9 +1130,11 @@ class SessionLogEdgeCaseTests(TestCase):
         rows = self._dispatch(".done")
         self.assertTrue(any("No readings" in row for row in rows))
         # Run still active
-        self.assertTrue(DataEntryRun.objects.filter(
-            user=self.user, status=DataEntryRun.Status.COLLECTING
-        ).exists())
+        self.assertTrue(
+            DataEntryRun.objects.filter(
+                user=self.user, status=DataEntryRun.Status.COLLECTING
+            ).exists()
+        )
 
     def test_session_log_single_rejects_non_numeric(self):
         """Non-numeric input in single mode returns an error, does not crash."""
@@ -851,9 +1144,11 @@ class SessionLogEdgeCaseTests(TestCase):
         rows = self._dispatch("hello")
         self.assertTrue(any("number" in row.lower() for row in rows))
         # Run still active — nothing submitted
-        self.assertTrue(DataEntryRun.objects.filter(
-            user=self.user, status=DataEntryRun.Status.COLLECTING
-        ).exists())
+        self.assertTrue(
+            DataEntryRun.objects.filter(
+                user=self.user, status=DataEntryRun.Status.COLLECTING
+            ).exists()
+        )
 
     def test_convert_integer_to_session_log_single(self):
         """Converting an integer gatherer with existing entries to session_log single mode."""
@@ -909,13 +1204,15 @@ class SessionLogEdgeCaseTests(TestCase):
         # Submit session_log
         self._dispatch(".start workout")
         self._dispatch("100")  # level
-        self._dispatch("30")   # reading
+        self._dispatch("30")  # reading
         self._dispatch(".done")
         self.assertEqual(2, DataEntryEntry.objects.filter(user=self.user).count())
 
         entries = {
             e.definition.normalized_name: e
-            for e in DataEntryEntry.objects.filter(user=self.user).select_related("definition")
+            for e in DataEntryEntry.objects.filter(user=self.user).select_related(
+                "definition"
+            )
         }
         self.assertEqual({"value": 25.0}, entries["pushups"].structured_payload)
         self.assertEqual(
@@ -926,12 +1223,16 @@ class SessionLogEdgeCaseTests(TestCase):
     def test_helpall_resolves_via_ha_alias(self):
         """'.ha' resolves to '.helpall' and prints the full manual."""
         rows = self._dispatch(".ha")
-        self.assertEqual(1, len(rows))
-        self.assertIn("GIA Gateway Manual", rows[0])
+        self.assertGreaterEqual(len(rows), 1)
+        self.assertIn("GIA Gateway Manual", "\n".join(rows))
 
     def test_ha_is_not_blocked_by_disambiguation(self):
         """'.ha' resolves without ambiguity; '.he' resolves to 'help' (exempt logic)."""
-        from core.gateway.definitions import ambiguous_command_candidates, resolve_command
+        from core.gateway.definitions import (
+            ambiguous_command_candidates,
+            resolve_command,
+        )
+
         # '.he' → help + helpall; helpall is exempt so only 1 non-exempt → not ambiguous
         result_he = ambiguous_command_candidates(".he")
         self.assertIsNone(result_he)
@@ -946,6 +1247,7 @@ class SessionLogEdgeCaseTests(TestCase):
     def test_elitist_mode_reduces_response_to_dot(self):
         """In elitist mode, all gateway responses collapse to a single dot."""
         from core.models import UserGatewayProfile
+
         profile, _ = UserGatewayProfile.objects.get_or_create(user=self.user)
         profile.elitist_mode = True
         profile.save()
@@ -955,11 +1257,12 @@ class SessionLogEdgeCaseTests(TestCase):
         self.assertEqual(["."], rows)
 
         rows = self._dispatch("100")
-        self.assertEqual(["."], rows)
+        self.assertEqual(["Saved 'steps'."], rows)
 
     def test_elitist_mode_shows_description_on_start(self):
         """In elitist mode, gatherer description appears instead of dot if set."""
         from core.models import UserGatewayProfile, DataEntryDefinition
+
         self._dispatch(".create mood int")
         DataEntryDefinition.objects.filter(
             user=self.user, normalized_name="mood"

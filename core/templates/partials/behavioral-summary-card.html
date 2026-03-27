@@ -8,7 +8,10 @@
         <span class="icon is-small mr-1"><i class="{{ card.icon }}"></i></span>
         <span>{{ card.title }}</span>
       </p>
-      <span class="tag is-light gia-badge">{{ card.current_value_label }}</span>
+      <div class="tags are-small is-justify-content-flex-end mb-0">
+        <span class="tag is-light gia-badge">{{ card.current_value_label }}</span>
+        <span class="tag is-white-ter">{{ card.raw_count }} sample{{ card.raw_count|pluralize }}</span>
+      </div>
     </div>
     <p class="is-size-7 mb-1">{{ card.calculation }}</p>
     {% if card.delta_label %}

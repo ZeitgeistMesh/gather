@@ -30,13 +30,16 @@ from core.views import (
     base,
     compose,
     data_entry,
+    feedback_admin,
     groups,
+    help as help_views,
     identifiers,
     instagram,
     live_state,
     manipulations,
     messages,
     notifications,
+    opencode,
     osint,
     people,
     personas,
@@ -137,6 +140,11 @@ urlpatterns = [
         name="ai_settings",
     ),
     path(
+        "settings/help/",
+        help_views.HelpSettingsPage.as_view(),
+        name="help_settings",
+    ),
+    path(
         "settings/modules/",
         system.ModulesSettingsPage.as_view(),
         name="modules_settings",
@@ -160,6 +168,11 @@ urlpatterns = [
         "settings/system/trace/",
         system.TraceDiagnosticsAPI.as_view(),
         name="system_trace_diagnostics",
+    ),
+    path(
+        "settings/system/feedback/",
+        RedirectView.as_view(pattern_name="admin_feedback_settings", permanent=False),
+        name="gateway_feedback_admin",
     ),
     path(
         "settings/system/projection-shadow/",
@@ -215,7 +228,26 @@ urlpatterns = [
         automation.TranslationSettings.as_view(),
         name="translation_settings",
     ),
-    path("gather/", data_entry.DataEntrySettingsPage.as_view(), name="data_entry_settings"),
+    path(
+        "gather/",
+        data_entry.DataEntrySettingsPage.as_view(),
+        name="data_entry_settings",
+    ),
+    path(
+        "gather/groups/",
+        RedirectView.as_view(pattern_name="data_entry_settings", permanent=False),
+        name="data_entry_group_index",
+    ),
+    path(
+        "gather/groups/<int:group_id>/",
+        data_entry.DataEntrySettingsPage.as_view(),
+        name="data_entry_group_settings",
+    ),
+    path(
+        "gather/groups/<int:group_id>/data/",
+        data_entry.DataEntryDataPage.as_view(),
+        name="data_entry_group_data",
+    ),
     path(
         "settings/gather/",
         RedirectView.as_view(pattern_name="data_entry_settings", permanent=False),
@@ -223,6 +255,20 @@ urlpatterns = [
     path(
         "settings/data-entry/",
         RedirectView.as_view(pattern_name="data_entry_settings", permanent=False),
+    ),
+    path(
+        "settings/modules/agents/",
+        opencode.OpenCodeSettingsPage.as_view(),
+        name="modules_agents_settings",
+    ),
+    path(
+        "gather/opencode/",
+        RedirectView.as_view(pattern_name="modules_agents_settings", permanent=False),
+        name="opencode_settings",
+    ),
+    path(
+        "settings/gather/opencode/",
+        RedirectView.as_view(pattern_name="modules_agents_settings", permanent=False),
     ),
     path("gather/graphs/", data_entry.GatherGraphsPage.as_view(), name="gather_graphs"),
     path(
@@ -327,18 +373,48 @@ urlpatterns = [
         name="translation_preview",
     ),
     path(
-        "services/signal/",
+        "settings/admin/feedback/",
+        feedback_admin.GatewayFeedbackAdminPage.as_view(),
+        name="admin_feedback_settings",
+    ),
+    path(
+        "settings/admin/agents/",
+        opencode.AdminAgentSettingsPage.as_view(),
+        name="admin_agent_settings",
+    ),
+    path(
+        "settings/admin/services/",
+        RedirectView.as_view(pattern_name="admin_services_signal", permanent=False),
+        name="admin_services",
+    ),
+    path(
+        "settings/admin/services/signal/",
         signal.Signal.as_view(),
+        name="admin_services_signal",
+    ),
+    path(
+        "settings/admin/services/whatsapp/",
+        whatsapp.WhatsApp.as_view(),
+        name="admin_services_whatsapp",
+    ),
+    path(
+        "settings/admin/services/instagram/",
+        instagram.Instagram.as_view(),
+        name="admin_services_instagram",
+    ),
+    path(
+        "services/signal/",
+        RedirectView.as_view(pattern_name="admin_services_signal", permanent=False),
         name="signal",
     ),
     path(
         "services/whatsapp/",
-        whatsapp.WhatsApp.as_view(),
+        RedirectView.as_view(pattern_name="admin_services_whatsapp", permanent=False),
         name="whatsapp",
     ),
     path(
         "services/instagram/",
-        instagram.Instagram.as_view(),
+        RedirectView.as_view(pattern_name="admin_services_instagram", permanent=False),
         name="instagram",
     ),
     path(
@@ -440,6 +516,11 @@ urlpatterns = [
         "compose/react/",
         compose.ComposeReact.as_view(),
         name="compose_react",
+    ),
+    path(
+        "compose/behavior-event/",
+        compose.ComposeBehaviorEvent.as_view(),
+        name="compose_behavior_event",
     ),
     path(
         "compose/cancel-send/",
@@ -558,7 +639,9 @@ urlpatterns = [
     ),
     path(
         "settings/availability/",
-        RedirectView.as_view(pattern_name="behavioral_signals_settings", permanent=False),
+        RedirectView.as_view(
+            pattern_name="behavioral_signals_settings", permanent=False
+        ),
         name="availability_settings",
     ),
     # AIs
@@ -695,6 +778,11 @@ urlpatterns = [
     path(
         "ai/page/",
         RedirectView.as_view(pattern_name="ai_models", permanent=False),
+    ),
+    path(
+        "ai/fetch-models/",
+        ais.AIFetchModels.as_view(),
+        name="ai_fetch_models",
     ),
     path(
         "ai/<str:type>/",

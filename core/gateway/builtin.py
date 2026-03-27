@@ -7,6 +7,7 @@ from asgiref.sync import sync_to_async
 from django.utils import timezone
 
 from core.gateway import data_entry
+from core.gateway import feedback as gateway_feedback
 from core.gateway.commands import (
     GatewayCommandContext,
     GatewayCommandRoute,
@@ -33,7 +34,7 @@ from core.models import (
 from core.tasks.engine import create_task_record_and_sync, mark_task_completed_and_sync
 
 # ── Help level thresholds ─────────────────────────────────────────────────────
-HELP_SCORE_COMPACT = 8.0   # expertise_score >= this → compact help
+HELP_SCORE_COMPACT = 8.0  # expertise_score >= this → compact help
 HELP_SCORE_MINIMAL = 25.0  # expertise_score >= this → minimal help
 HELP_BOOST_DURATION = timedelta(minutes=10)
 
@@ -107,13 +108,17 @@ def _command_score_delta(token: str, via_alias: str, is_prefix: bool) -> float:
     return base
 
 
-async def _record_command_usage(user, token: str, via_alias: str, is_prefix: bool = False) -> None:
+async def _record_command_usage(
+    user, token: str, via_alias: str, is_prefix: bool = False
+) -> None:
     """Update expertise score for a successful command dispatch."""
     delta = _command_score_delta(token, via_alias, is_prefix)
 
     def _update():
         profile, _ = UserGatewayProfile.objects.get_or_create(user=user)
-        profile.expertise_score = min(200.0, float(profile.expertise_score or 0) + delta)
+        profile.expertise_score = min(
+            200.0, float(profile.expertise_score or 0) + delta
+        )
         profile.save(update_fields=["expertise_score", "updated_at"])
 
     await sync_to_async(_update)()
@@ -121,17 +126,19 @@ async def _record_command_usage(user, token: str, via_alias: str, is_prefix: boo
 
 async def _boost_help(user) -> None:
     """Reset expertise score partially and set a full-help boost window."""
+
     def _update():
         profile, _ = UserGatewayProfile.objects.get_or_create(user=user)
         profile.expertise_score = max(0.0, float(profile.expertise_score or 0) - 5.0)
         profile.help_boost_until = timezone.now() + HELP_BOOST_DURATION
-        profile.save(update_fields=["expertise_score", "help_boost_until", "updated_at"])
+        profile.save(
+            update_fields=["expertise_score", "help_boost_until", "updated_at"]
+        )
 
     await sync_to_async(_update)()
 
-TASK_COMMAND_MATCH_RE = re.compile(
-    r"^\s*(?:[.!](?:tasks\b|l\b|list\b))", re.IGNORECASE
-)
+
+TASK_COMMAND_MATCH_RE = re.compile(r"^\s*(?:[.!](?:tasks\b|lt\b))", re.IGNORECASE)
 
 _HELPALL_CHUNK_LIMIT = 1800  # characters per message; below typical XMPP stanza limits
 
@@ -208,7 +215,10 @@ def _parse_create_arguments(args: tuple[str, ...]) -> tuple[str, str, str]:
         candidate_schedule = " ".join(values[type_index + 1 :]).strip()
         if not candidate_name:
             continue
-        if candidate_schedule and data_entry.parse_schedule_expression(candidate_schedule) is None:
+        if (
+            candidate_schedule
+            and data_entry.parse_schedule_expression(candidate_schedule) is None
+        ):
             continue
         return candidate_name, candidate_type, candidate_schedule
     return "", "", ""
@@ -224,17 +234,18 @@ async def handle_tasks_command(
     sender_identifier: str = "",
 ):
     resolved = resolve_command(body)
-    command = (
-        _rebuild_primary_command(resolved)
-        if resolved is not None and resolved.spec.name == "tasks"
-        else str(body or "").strip()
-    )
+    command = str(body or "").strip()
+    if resolved is not None and resolved.spec.name == "tasks":
+        if str(resolved.via_alias or "").strip().lower() == "lt" or (
+            len(resolved.args) == 0 and str(command).strip().lower() != ".tasks"
+        ):
+            command = ".lt"
     lower_command = command.lower()
     if not TASK_COMMAND_MATCH_RE.match(command):
         return False
     if lower_command.startswith(".tasks"):
         rest = command[len(".tasks") :].strip()
-    elif lower_command.startswith(".list") or lower_command.startswith(".l"):
+    elif lower_command.startswith(".lt"):
         rest = "list"
     else:
         rest = "list " + command[2:].strip() if len(command) > 2 else "list"
@@ -261,9 +272,11 @@ async def handle_tasks_command(
             emit("usage: .tasks add <project> :: <title>")
             return True
         project = await sync_to_async(
-            lambda: TaskProject.objects.filter(user=user, name__iexact=project_name)
-            .order_by("name")
-            .first()
+            lambda: (
+                TaskProject.objects.filter(user=user, name__iexact=project_name)
+                .order_by("name")
+                .first()
+            )
         )()
         if project is None:
             emit(f"project_not_found:{project_name}")
@@ -303,9 +316,9 @@ async def handle_tasks_command(
     if rest.startswith("complete "):
         ref = rest[len("complete ") :].strip().lstrip("#")
         try:
-            task = await sync_to_async(DerivedTask.objects.select_related("project").get)(
-                user=user, reference_code=ref
-            )
+            task = await sync_to_async(
+                DerivedTask.objects.select_related("project").get
+            )(user=user, reference_code=ref)
             await mark_task_completed_and_sync(
                 task=task,
                 actor_identifier=str(sender_identifier or "").strip(),
@@ -333,7 +346,7 @@ async def handle_tasks_command(
         return True
 
     emit(
-        "tasks: .l | .tasks list [status] [limit] | "
+        "tasks: .lt | .tasks list [status] [limit] | "
         ".tasks add <project> :: <title> | "
         ".tasks show #<ref> | "
         ".tasks complete #<ref> | "
@@ -358,7 +371,11 @@ async def dispatch_builtin_gateway_command(
     resolved = resolve_command(text)
     has_prefix = bool(text) and text[0] in COMMAND_PREFIXES
     active_run = await data_entry.get_active_run(user)
+    active_feedback = await gateway_feedback.get_active_feedback_draft(user)
     _active_run_id_before = active_run.id if active_run is not None else None
+    pending_foreign_outputs = await data_entry.has_foreign_pending_outputs(
+        user, current_run=active_run
+    )
 
     # Load user profile for help-level and elitism tier decisions.
     profile = await _get_gateway_profile(user)
@@ -399,7 +416,7 @@ async def dispatch_builtin_gateway_command(
         """Strip any leading elitism sentinel tag, returning the bare message."""
         for tag in _ALL_TAGS:
             if msg.startswith(tag):
-                return msg[len(tag):]
+                return msg[len(tag) :]
         return msg
 
     _real_emit = emit
@@ -410,7 +427,11 @@ async def dispatch_builtin_gateway_command(
             _elitist_buf.append(str(msg or ""))
         else:
             # Strip tags before delivery in non-elitist mode.
-            _real_emit(_strip_tag(str(msg or "")))
+            _real_emit(
+                data_entry.apply_pending_prefix(
+                    _strip_tag(str(msg or "")), has_pending=pending_foreign_outputs
+                )
+            )
 
     async def _flush_elitist() -> None:
         if not elitist or not _elitist_buf:
@@ -420,15 +441,15 @@ async def dispatch_builtin_gateway_command(
             active = await data_entry.get_active_run(user)
             active_id_after = active.id if active is not None else None
             if active_id_after is not None and active_id_after != _active_run_id_before:
-                description = str(getattr(active.definition, "description", "") or "").strip()
+                description = str(
+                    getattr(active.definition, "description", "") or ""
+                ).strip()
                 if description:
                     _real_emit(description)
                     return
             # Emit any value-tagged messages; fall back to "." if none.
             value_msgs = [
-                m[len(_VALUE_TAG):]
-                for m in _elitist_buf
-                if m.startswith(_VALUE_TAG)
+                m[len(_VALUE_TAG) :] for m in _elitist_buf if m.startswith(_VALUE_TAG)
             ]
             if value_msgs:
                 for v in value_msgs:
@@ -439,11 +460,11 @@ async def dispatch_builtin_gateway_command(
             # Tiers 2 and 3: emit tagged messages that qualify.
             for msg in _elitist_buf:
                 if msg.startswith(_VALUE_TAG):
-                    _real_emit(msg[len(_VALUE_TAG):])
+                    _real_emit(msg[len(_VALUE_TAG) :])
                 elif msg.startswith(_ERROR_TAG):
-                    _real_emit(msg[len(_ERROR_TAG):])
+                    _real_emit(msg[len(_ERROR_TAG) :])
                 elif elitism_tier >= 3 and msg.startswith(_PERSIST_TAG):
-                    _real_emit(msg[len(_PERSIST_TAG):])
+                    _real_emit(msg[len(_PERSIST_TAG) :])
 
     def _emit_result(result, out=None) -> None:
         """Emit each response in result using the appropriate tagged emitter.
@@ -466,7 +487,9 @@ async def dispatch_builtin_gateway_command(
     # ── Handlers ──────────────────────────────────────────────────────────────
 
     async def _contacts_handler(_ctx, out):
-        persons = await sync_to_async(list)(Person.objects.filter(user=user).order_by("name"))
+        persons = await sync_to_async(list)(
+            Person.objects.filter(user=user).order_by("name")
+        )
         if not persons:
             out("No contacts found.")
             return True
@@ -487,7 +510,9 @@ async def dispatch_builtin_gateway_command(
             section = find_help_section(cmd_key)
             if isinstance(section, list):
                 options = ", ".join(section)
-                out(f"Ambiguous section: {options}. Try: .h gather, .h stats, .h tasks.")
+                out(
+                    f"Ambiguous section: {options}. Try: .h gather, .h stats, .h tasks."
+                )
             elif section is not None:
                 _, section_lines = section
                 out("\n".join(section_lines))
@@ -499,7 +524,13 @@ async def dispatch_builtin_gateway_command(
         await _boost_help(user)
         if active_run is not None:
             result = await data_entry.show_help(user)
-            out("\n".join(str(line or "") for line in result.responses if str(line or "").strip()))
+            out(
+                "\n".join(
+                    str(line or "")
+                    for line in result.responses
+                    if str(line or "").strip()
+                )
+            )
             return result.handled
         out(gateway_help_message())
         return True
@@ -546,10 +577,12 @@ async def dispatch_builtin_gateway_command(
         is_prefix_match = False
         if name:
             from core.gateway.data_entry import _definitions_by_prefix, _normalize_name
+
             exact = await sync_to_async(
                 lambda: list(
-                    __import__("core.models", fromlist=["DataEntryDefinition"])
-                    .DataEntryDefinition.objects.filter(
+                    __import__(
+                        "core.models", fromlist=["DataEntryDefinition"]
+                    ).DataEntryDefinition.objects.filter(
                         user=user, normalized_name=_normalize_name(name), active=True
                     )
                 )
@@ -573,17 +606,59 @@ async def dispatch_builtin_gateway_command(
         return result.handled
 
     async def _done_handler(_ctx, out):
-        result = await data_entry.finalize_run(user)
+        result = await gateway_feedback.save_feedback(user)
+        if not result.handled:
+            result = await data_entry.finalize_run(user)
         _emit_result(result, out)
         return result.handled
 
-    async def _pd_handler(_ctx, out):
-        result = await data_entry.persistent_done(user)
+    async def _feedback_handler(_ctx, out):
+        result = await gateway_feedback.start_feedback(
+            user,
+            service=service,
+            channel_identifier=channel_identifier,
+            sender_identifier=sender_identifier,
+            source_message=source_message,
+            message_meta=message_meta,
+            payload=payload,
+        )
+        _emit_result(result, out)
+        return result.handled
+
+    async def _run_handler(_ctx, out):
+        result = await data_entry.run_active_adapter(user)
+        _emit_result(result, out)
+        return result.handled
+
+    async def _pending_handler(_ctx, out):
+        active = await data_entry.get_active_run(user)
+        lines = await data_entry.drain_foreign_pending_outputs(user, current_run=active)
+        if not lines:
+            out("No queued gather output.")
+            return True
+        for line in lines:
+            out(line)
+        return True
+
+    async def _approve_handler(_ctx, out):
+        args = resolved.args if resolved is not None else ()
+        mode = str(args[0] if args else "once").strip().lower() or "once"
+        if mode not in {"once", "always"}:
+            out("Usage: .approve [once|always]")
+            return True
+        result = await data_entry.reply_pending_permission(user, mode)
+        _emit_result(result, out)
+        return result.handled
+
+    async def _reject_handler(_ctx, out):
+        result = await data_entry.reply_pending_permission(user, "reject")
         _emit_result(result, out)
         return result.handled
 
     async def _cancel_handler(_ctx, out):
-        result = await data_entry.cancel_run(user)
+        result = await gateway_feedback.cancel_feedback(user)
+        if not result.handled:
+            result = await data_entry.cancel_run(user)
         _emit_result(result, out)
         return result.handled
 
@@ -610,7 +685,9 @@ async def dispatch_builtin_gateway_command(
         return result.handled
 
     async def _ai_handler(_ctx, out):
-        args = tuple(item.lower() for item in (resolved.args if resolved is not None else ()))
+        args = tuple(
+            item.lower() for item in (resolved.args if resolved is not None else ())
+        )
         if not args:
             result = await data_entry.preview_ai(user)
         elif args[0] == "on":
@@ -656,8 +733,57 @@ async def dispatch_builtin_gateway_command(
         _emit_result(result, out)
         return result.handled
 
+    async def _show_handler(_ctx, out):
+        result = await data_entry.show_composed_so_far(user)
+        _emit_result(result, out)
+        return result.handled
+
+    async def _tag_handler(_ctx, out):
+        args = resolved.args if resolved is not None else ()
+        result = await data_entry.submit_tagged_entry(user, " ".join(args).strip())
+        _emit_result(result, out)
+        return result.handled
+
+    async def _tags_handler(_ctx, out):
+        result = await data_entry.list_tags(user)
+        _emit_result(result, out)
+        return result.handled
+
     async def _list_handler(_ctx, out):
-        result = await data_entry.list_definitions(user)
+        args = [
+            str(item or "").strip().lower()
+            for item in (resolved.args if resolved is not None else ())
+            if str(item or "").strip()
+        ]
+        if args and args[0] in {"task", "tasks"}:
+            handled = await handle_tasks_command(
+                user,
+                ".tasks list",
+                out,
+                service=service,
+                channel_identifier=channel_identifier,
+                sender_identifier=sender_identifier,
+            )
+            return handled
+        if args and args[0] in {"gather", "gathers", "gatherer", "gatherers"}:
+            result = await data_entry.list_definitions(user)
+        elif args and args[0] in {"model", "models", "ai", "ais"}:
+            result = await data_entry.list_ai_models(user)
+        elif (
+            active_run is not None
+            and not args
+            and str(resolved.via_alias or "").strip().lower() == "l"
+        ):
+            result = await data_entry.list_active_objects(user)
+        else:
+            result = await data_entry.list_definitions(user)
+        _emit_result(result, out)
+        return result.handled
+
+    async def _model_handler(_ctx, out):
+        args = resolved.args if resolved is not None else ()
+        selector = " ".join(str(item or "") for item in args).strip()
+        result = await data_entry.set_ai_model(user, selector)
         _emit_result(result, out)
         return result.handled
 
@@ -672,9 +798,12 @@ async def dispatch_builtin_gateway_command(
             # Toggle: check current state
             run = await data_entry.get_active_run(user)
             if run is None:
-                out(f"{_ERROR_TAG}{data_entry.inactive_feedback(attempted_command=True)}")
+                out(
+                    f"{_ERROR_TAG}{data_entry.inactive_feedback(attempted_command=True)}"
+                )
                 return True
             from core.gateway.data_entry import _is_session_log_single_mode
+
             enabled = not _is_session_log_single_mode(run)
         result = await data_entry.set_session_single_mode(user, enabled)
         _emit_result(result, out)
@@ -698,6 +827,7 @@ async def dispatch_builtin_gateway_command(
             result = await data_entry.query_stats(user, name, stat_name, period)
             _emit_result(result, out)
             return result.handled
+
         return _handler
 
     _sum_handler = _make_stat_handler("sum")
@@ -769,6 +899,11 @@ async def dispatch_builtin_gateway_command(
             await _flush_elitist()
             return True
         if active_run is not None:
+            if active_feedback is not None:
+                result = await gateway_feedback.append_feedback(user, text)
+                _emit_result(result)
+                await _flush_elitist()
+                return result.handled
             result = await data_entry.append_fragment(
                 user,
                 text=text,
@@ -780,7 +915,14 @@ async def dispatch_builtin_gateway_command(
             _emit_result(result)
             await _flush_elitist()
             return result.handled
-        _emit(f"{_ERROR_TAG}{data_entry.inactive_feedback(attempted_command=has_prefix)}")
+        if active_feedback is not None:
+            result = await gateway_feedback.append_feedback(user, text)
+            _emit_result(result)
+            await _flush_elitist()
+            return result.handled
+        _emit(
+            f"{_ERROR_TAG}{data_entry.inactive_feedback(attempted_command=has_prefix)}"
+        )
         await _flush_elitist()
         return True
 
@@ -804,16 +946,24 @@ async def dispatch_builtin_gateway_command(
         "tasks": _tasks_handler,
         "create": _create_handler,
         "start": _start_handler,
+        "feedback": _feedback_handler,
+        "run": _run_handler,
+        "pending": _pending_handler,
+        "approve": _approve_handler,
+        "reject": _reject_handler,
         "done": _done_handler,
-        "pd": _pd_handler,
         "cancel": _cancel_handler,
         "stopall": _stopall_handler,
         "delete": _delete_handler,
         "undo": _undo_handler,
         "ai": _ai_handler,
         "prompt": _prompt_handler,
+        "show": _show_handler,
+        "tag": _tag_handler,
+        "tags": _tags_handler,
         "set": _set_handler,
         "list": _list_handler,
+        "model": _model_handler,
         "single": _single_handler,
         "convert": _convert_handler,
         "sum": _sum_handler,
@@ -825,7 +975,9 @@ async def dispatch_builtin_gateway_command(
         GatewayCommandRoute(
             name=spec.name,
             scope_key=str(spec.scope_key or f"gateway.{spec.name}"),
-            matcher=lambda value, command_name=spec.name: _resolved_name(value) == command_name,
+            matcher=lambda value, command_name=spec.name: (
+                _resolved_name(value) == command_name
+            ),
             handler=handler_map[spec.name],
         )
         for spec in command_definitions()

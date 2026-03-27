@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import base64
+import json
+import urllib.error
+import urllib.request
 
 from django.conf import settings
-from django.contrib.auth import authenticate, get_user_model
+from django.contrib.auth import get_user_model
 from django.http import HttpRequest, HttpResponse
 from django.views import View
 
@@ -41,6 +44,51 @@ class ProsodyAuthBridge(View):
             return body
         return str(request.POST.get("line") or "").strip()
 
+    def _authelia_firstfactor_ok(self, username: str, password: str) -> bool:
+        api_url = str(
+            getattr(
+                settings,
+                "AUTHELIA_FIRST_FACTOR_API_URL",
+                "https://auth.zm.is/api/firstfactor",
+            )
+            or ""
+        ).strip()
+        if not api_url or not username or not password:
+            return False
+        payload = json.dumps(
+            {
+                "username": str(username),
+                "password": str(password),
+                "targetURL": str(
+                    getattr(settings, "URL", "https://gia.zm.is/")
+                    or "https://gia.zm.is/"
+                ),
+            }
+        ).encode("utf-8")
+        req = urllib.request.Request(
+            api_url,
+            data=payload,
+            headers={"Content-Type": "application/json", "Accept": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=8) as response:
+                raw = response.read().decode("utf-8", errors="ignore")
+        except urllib.error.HTTPError as exc:
+            raw = exc.read().decode("utf-8", errors="ignore")
+            try:
+                body = json.loads(raw)
+            except Exception:
+                return False
+            return str(body.get("status") or "").upper() == "OK"
+        except Exception:
+            return False
+        try:
+            body = json.loads(raw)
+        except Exception:
+            return False
+        return str(body.get("status") or "").upper() == "OK"
+
     def post(self, request: HttpRequest) -> HttpResponse:
         remote_addr = str(request.META.get("REMOTE_ADDR") or "").strip()
         if remote_addr not in {"127.0.0.1", "::1"}:
@@ -70,8 +118,13 @@ class ProsodyAuthBridge(View):
         if command == "auth":
             if not password:
                 return self._denied()
-            user = authenticate(username=username, password=password)
-            ok = bool(user is not None and getattr(user, "is_active", False))
+            User = get_user_model()
+            if not self._authelia_firstfactor_ok(username, password):
+                return self._denied()
+            user = User.objects.filter(username=username).first()
+            if user is None:
+                user = User.objects.create(username=username, is_active=True)
+            ok = bool(getattr(user, "is_active", False))
             return HttpResponse("1\n" if ok else "0\n", content_type="text/plain")
 
         if command == "isuser":

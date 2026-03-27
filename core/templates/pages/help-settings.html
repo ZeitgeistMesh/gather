@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+
+{% block browser_title %}Help{% endblock %}
+
+{% block extra_head_assets %}
+  {{ block.super }}
+  <style>
+    .gia-help-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+    }
+
+    .gia-help-header-copy {
+      min-width: 0;
+      flex: 1 1 16rem;
+    }
+
+    .gia-help-header-copy .subtitle,
+    .gia-help-helptext,
+    .gia-help-table {
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+
+    .gia-help-icon {
+      flex: 0 0 auto;
+      margin-left: auto;
+    }
+
+    @media (max-width: 480px) {
+      .gia-help-header {
+        align-items: flex-start;
+      }
+
+      .gia-help-icon {
+        order: -1;
+        margin-left: 0;
+      }
+    }
+  </style>
+{% endblock %}
+
+{% block content %}
+  <section class="section">
+    <div class="container">
+      <section class="box">
+        <div class="gia-help-header mb-3">
+          <div class="gia-help-header-copy">
+              <h1 class="title is-4 mb-1">Help</h1>
+              <p class="subtitle is-6 mb-0">Ask for changes, report friction, or tell us what the gateway should do better.</p>
+          </div>
+          <div class="gia-help-icon">
+            <span class="icon is-medium has-text-info"><i class="fa-regular fa-circle-question fa-lg"></i></span>
+          </div>
+        </div>
+        <form method="post">
+          {% csrf_token %}
+          <div class="field">
+            <label class="label">Submit feedback</label>
+            <div class="control">
+              <textarea class="textarea" name="feedback" rows="7" placeholder="What happened, what you expected, and what should change."></textarea>
+            </div>
+            <p class="help gia-help-helptext">This goes straight into the user feedback review queue. For XMPP-native flow, you can still use <code>.f</code>.</p>
+          </div>
+          <button class="button is-link" type="submit">Send Feedback</button>
+        </form>
+      </section>
+
+      <section class="box">
+        <h2 class="title is-6">Recent Web Feedback</h2>
+        <div class="table-container">
+          <table class="table is-fullwidth is-size-7 gia-help-table">
+            <thead><tr><th>ID</th><th>Status</th><th>Created</th><th>Preview</th></tr></thead>
+            <tbody>
+              {% for row in recent_feedback %}
+                <tr>
+                  <td>#{{ row.id }}</td>
+                  <td>{{ row.get_status_display }}</td>
+                  <td>{{ row.created_at }}</td>
+                  <td>{{ row.body|truncatechars:120 }}</td>
+                </tr>
+              {% empty %}
+                <tr><td colspan="4" class="has-text-grey">No web feedback yet.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </section>
+{% endblock %}

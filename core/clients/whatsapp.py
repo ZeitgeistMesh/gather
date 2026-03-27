@@ -128,7 +128,11 @@ class WhatsAppClient(ClientBase):
             from neonize.aioze.client import NewAClient
 
             try:
-                from neonize.utils.enum import ChatPresence, ChatPresenceMedia, Presence as WaPresence
+                from neonize.utils.enum import (
+                    ChatPresence,
+                    ChatPresenceMedia,
+                    Presence as WaPresence,
+                )
             except Exception:
                 ChatPresence = None
                 ChatPresenceMedia = None
@@ -716,7 +720,7 @@ class WhatsAppClient(ClientBase):
         self._publish_state(
             last_event="pair_waiting_no_qr",
             warning=(
-                "Waiting for WhatsApp QR from Neonize. " "No QR callback received yet."
+                "Waiting for WhatsApp QR from Neonize. No QR callback received yet."
             ),
         )
 
@@ -917,9 +921,11 @@ class WhatsAppClient(ClientBase):
                 return
             try:
                 identifier = await sync_to_async(
-                    lambda: PersonIdentifier.objects.filter(id=person_identifier_id)
-                    .select_related("user", "person")
-                    .first()
+                    lambda: (
+                        PersonIdentifier.objects.filter(id=person_identifier_id)
+                        .select_related("user", "person")
+                        .first()
+                    )
                 )()
                 if identifier is None:
                     transport.set_runtime_command_result(
@@ -1684,7 +1690,8 @@ class WhatsAppClient(ClientBase):
                 except Exception as exc:
                     self.log.warning(
                         "whatsapp presence subscribe failed for %s: %s",
-                        identifier, exc,
+                        identifier,
+                        exc,
                     )
             if new_subs:
                 self.log.info(
@@ -2230,6 +2237,38 @@ class WhatsAppClient(ClientBase):
         )
         return str(sender or fallback_chat_jid or "").strip()
 
+    async def _message_already_stored(
+        self,
+        *,
+        user,
+        session,
+        source_message_id: str = "",
+        ts: int = 0,
+        sender_uuid: str = "",
+        text: str = "",
+    ) -> bool:
+        source_message_id = str(source_message_id or "").strip()
+        if source_message_id:
+            exists = await sync_to_async(
+                Message.objects.filter(
+                    user=user,
+                    session=session,
+                    source_service=self.service,
+                    source_message_id=source_message_id,
+                ).exists
+            )()
+            if exists:
+                return True
+        return await sync_to_async(
+            Message.objects.filter(
+                user=user,
+                session=session,
+                ts=ts,
+                sender_uuid=sender_uuid,
+                text=text,
+            ).exists
+        )()
+
     async def _import_history_messages_for_conversation(
         self, row, chat_jid: str
     ) -> int:
@@ -2545,9 +2584,7 @@ class WhatsAppClient(ClientBase):
         if not isinstance(payload, (bytes, bytearray)):
             return []
 
-        filename = self._pluck(
-            media_msg, "documentMessage", "fileName"
-        ) or self._pluck(
+        filename = self._pluck(media_msg, "documentMessage", "fileName") or self._pluck(
             media_msg, "document_message", "file_name"
         )
         content_type = (
@@ -2794,6 +2831,31 @@ class WhatsAppClient(ClientBase):
         }
 
         for identifier in identifiers:
+            session = await history.get_chat_session(identifier.user, identifier)
+            if await self._message_already_stored(
+                user=identifier.user,
+                session=session,
+                source_message_id=msg_id,
+                ts=ts,
+                sender_uuid=str(sender or chat or ""),
+                text=str(text or ""),
+            ):
+                self.log.info(
+                    "whatsapp replay skip duplicate msg_id=%s chat=%s user_id=%s",
+                    str(msg_id or "") or "-",
+                    str(chat or sender or "") or "-",
+                    getattr(identifier, "user_id", None),
+                )
+                continue
+            if is_from_me:
+                self.log.info(
+                    "whatsapp sync carbon path: identifiers=%d text=%r has_attachments=%s msg_id=%s chat=%s",
+                    len(identifiers),
+                    str(text or "")[:80],
+                    bool(xmpp_attachments),
+                    str(msg_id or "") or "-",
+                    str(chat or sender or "") or "-",
+                )
             uploaded_urls = await self.ur.xmpp.client.send_from_external(
                 identifier.user,
                 identifier,
@@ -2806,6 +2868,14 @@ class WhatsAppClient(ClientBase):
                     "upstream_ts": int(ts or 0),
                 },
             )
+            if is_from_me:
+                self.log.info(
+                    "whatsapp sync carbon result: person=%s uploaded_urls=%s text_len=%s msg_id=%s",
+                    getattr(getattr(identifier, "person", None), "name", "?"),
+                    len(uploaded_urls or []),
+                    len(str(text or "")),
+                    str(msg_id or "") or "-",
+                )
             display_text = text
             if (not display_text) and uploaded_urls:
                 display_text = "\n".join(uploaded_urls)
@@ -2818,16 +2888,14 @@ class WhatsAppClient(ClientBase):
                 if media_urls:
                     display_text = "\n".join(media_urls)
 
-            session = await history.get_chat_session(identifier.user, identifier)
-            duplicate_exists = await sync_to_async(
-                Message.objects.filter(
-                    user=identifier.user,
-                    session=session,
-                    ts=ts,
-                    sender_uuid=str(sender or chat or ""),
-                    text=display_text,
-                ).exists
-            )()
+            duplicate_exists = await self._message_already_stored(
+                user=identifier.user,
+                session=session,
+                source_message_id=msg_id,
+                ts=ts,
+                sender_uuid=str(sender or chat or ""),
+                text=display_text,
+            )
             if duplicate_exists:
                 continue
             reply_ref = reply_sync.extract_reply_ref(
@@ -3025,6 +3093,60 @@ class WhatsAppClient(ClientBase):
                 ),
                 message_meta=message_meta,
             )
+            if is_from_me and display_text:
+                bridge = transport.resolve_bridge_from_upstream(
+                    user_id=identifier.user_id,
+                    person_id=identifier.person_id,
+                    service="whatsapp",
+                    upstream_message_id=str(msg_id or ""),
+                    upstream_ts=int(ts or 0),
+                )
+                if not bridge:
+                    try:
+                        carbon_xmpp_id = (
+                            await self.ur.xmpp.client.send_sent_carbon_copy(
+                                user_jid=self.ur.xmpp.client._user_jid(
+                                    identifier.user.username
+                                ),
+                                contact_jid=self.ur.xmpp.client._contact_component_jid(
+                                    identifier.person.name,
+                                    identifier.service,
+                                ),
+                                body_text=display_text,
+                            )
+                        )
+                    except Exception as exc:
+                        carbon_xmpp_id = ""
+                        self.log.warning(
+                            "whatsapp sync carbon fallback failed identifier=%s msg_id=%s: %s",
+                            getattr(identifier, "identifier", "?"),
+                            str(msg_id or "") or "-",
+                            exc,
+                        )
+                    if carbon_xmpp_id:
+                        transport.record_bridge_mapping(
+                            user_id=identifier.user_id,
+                            person_id=identifier.person_id,
+                            service="whatsapp",
+                            xmpp_message_id=str(carbon_xmpp_id),
+                            xmpp_ts=int(time.time() * 1000),
+                            upstream_message_id=str(msg_id or ""),
+                            upstream_author=str(sender or chat or ""),
+                            upstream_ts=int(ts or 0),
+                            text_preview=str(display_text or ""),
+                            local_message_id=str(local_message.id or ""),
+                        )
+                        await history.save_bridge_ref(
+                            user=identifier.user,
+                            identifier=identifier,
+                            source_service="whatsapp",
+                            local_message_id=str(local_message.id or ""),
+                            local_ts=int(ts or 0),
+                            xmpp_message_id=str(carbon_xmpp_id),
+                            upstream_message_id=str(msg_id or ""),
+                            upstream_author=str(sender or chat or ""),
+                            upstream_ts=int(ts or 0),
+                        )
             await self.ur.message_received(
                 self.service,
                 identifier=identifier,
@@ -3119,7 +3241,9 @@ class WhatsAppClient(ClientBase):
                     await self._client.subscribe_presence(jid)
                     self._presence_subscribed.add(sender)
                 except Exception as exc:
-                    self.log.debug("presence subscribe on chat-presence for %s: %s", sender, exc)
+                    self.log.debug(
+                        "presence subscribe on chat-presence for %s: %s", sender, exc
+                    )
 
         for candidate in self._normalize_identifier_candidates(sender, chat):
             if is_typing:
@@ -3447,12 +3571,14 @@ class WhatsAppClient(ClientBase):
             candidates = list(self._normalize_identifier_candidates(recipient, jid_str))
             if candidates:
                 person_identifier = await sync_to_async(
-                    lambda: PersonIdentifier.objects.filter(
-                        service="whatsapp",
-                        identifier__in=candidates,
+                    lambda: (
+                        PersonIdentifier.objects.filter(
+                            service="whatsapp",
+                            identifier__in=candidates,
+                        )
+                        .select_related("user", "person")
+                        .first()
                     )
-                    .select_related("user", "person")
-                    .first()
                 )()
 
         def _extract_response_message_id(response):
@@ -3513,11 +3639,7 @@ class WhatsAppClient(ClientBase):
             except Exception as exc:
                 self.log.warning("whatsapp blocked attachment: %s", exc)
                 continue
-            file_arg = (
-                data
-                if isinstance(data, (bytes, bytearray))
-                else source_url
-            )
+            file_arg = data if isinstance(data, (bytes, bytearray)) else source_url
             if not file_arg:
                 continue
             mime = str(mime).lower()
@@ -3644,7 +3766,7 @@ class WhatsAppClient(ClientBase):
                     # Log what we're about to send for debugging
                     if getattr(settings, "WHATSAPP_DEBUG", False):
                         self.log.debug(
-                            f"send_message attempt {attempt+1}: target_type={type(send_target).__name__} text_type={type(text).__name__} text_len={len(text)}"
+                            f"send_message attempt {attempt + 1}: target_type={type(send_target).__name__} text_type={type(text).__name__} text_len={len(text)}"
                         )
                     response = await self._call_client_method(
                         getattr(self._client, "send_message", None),
@@ -3658,7 +3780,7 @@ class WhatsAppClient(ClientBase):
                 except Exception as exc:
                     if getattr(settings, "WHATSAPP_DEBUG", False):
                         self.log.debug(
-                            f"send_message attempt {attempt+1} failed: {type(exc).__name__}: {exc}"
+                            f"send_message attempt {attempt + 1} failed: {type(exc).__name__}: {exc}"
                         )
                     last_error = exc
 

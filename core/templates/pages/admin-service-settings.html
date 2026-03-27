@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+
+{% block browser_title %}Admin Services {{ service_label }}{% endblock %}
+
+{% block content %}
+  <section class="section">
+    <div class="container">
+      <section class="box">
+        <h1 class="title is-4 mb-1">{{ service_label }}</h1>
+        <p class="subtitle is-6 mb-0">Manage linked {{ service_label|lower }} accounts and bridge access from the Services settings section.</p>
+      </section>
+
+      <section class="box"
+               hx-get="{% url accounts_url_name type='page' %}"
+               hx-trigger="load, {{ service }}-accounts-event from:body"
+               hx-swap="innerHTML">
+        <div class="has-text-grey is-size-7">Loading {{ service_label|lower }} accounts...</div>
+      </section>
+    </div>
+  </section>
+{% endblock %}

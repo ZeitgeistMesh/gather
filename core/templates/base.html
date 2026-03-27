@@ -395,7 +395,7 @@
                 {% include "partials/nav-contacts-dropdown.html" with items=None is_preview=True fetch_contacts_url=compose_contacts_dropdown_url|add:'?all=1' match_url=compose_contact_match_url %}
               </div>
             </div>
-            <a class="navbar-item{% if request.resolver_match.url_name == 'data_entry_settings' or request.resolver_match.url_name == 'gather_graphs' %} is-current-route{% endif %}" href="{% url 'data_entry_settings' %}">
+            <a class="navbar-item{% if request.resolver_match.url_name == 'data_entry_settings' or request.resolver_match.url_name == 'data_entry_group_settings' or request.resolver_match.url_name == 'gather_graphs' %} is-current-route{% endif %}" href="{% url 'data_entry_settings' %}">
               Gather
             </a>
           {% endif %}
@@ -403,23 +403,22 @@
 
         <div class="navbar-end">
           {% if user.is_authenticated %}
-            <div class="navbar-item has-dropdown is-hoverable">
-              <a class="navbar-link">
-                Services
-              </a>
+            {% if user.is_superuser %}
+              <div class="navbar-item has-dropdown is-hoverable">
+                <a class="navbar-link{% if request.resolver_match.url_name == 'admin_feedback_settings' or request.resolver_match.url_name == 'gateway_feedback_admin' or request.resolver_match.url_name == 'admin_agent_settings' %} is-current-route{% endif %}">
+                  Admin
+                </a>
 
-              <div class="navbar-dropdown is-right gia-navbar-dropdown">
-                <a class="navbar-item" href="{% url 'signal' %}">
-                  Signal
-                </a>
-                <a class="navbar-item" href="{% url 'whatsapp' %}">
-                  WhatsApp
-                </a>
-                <a class="navbar-item" href="{% url 'instagram' %}">
-                  Instagram
-                </a>
+                <div class="navbar-dropdown is-right gia-navbar-dropdown">
+                  <a class="navbar-item{% if request.resolver_match.url_name == 'admin_feedback_settings' or request.resolver_match.url_name == 'gateway_feedback_admin' %} is-current-route{% endif %}" href="{% url 'admin_feedback_settings' %}">
+                    Feedback from Users
+                  </a>
+                  <a class="navbar-item{% if request.resolver_match.url_name == 'admin_agent_settings' %} is-current-route{% endif %}" href="{% url 'admin_agent_settings' %}">
+                    Agent Settings
+                  </a>
+                </div>
               </div>
-            </div>
+            {% endif %}
 
             <div class="navbar-item has-dropdown is-hoverable">
               <a class="navbar-link">
@@ -448,66 +447,17 @@
               </a>
 
               <div class="navbar-dropdown is-right gia-navbar-dropdown">
-                <div class="navbar-item has-text-weight-semibold is-size-7 has-text-grey">
-                  General
-                </div>
-                <a class="navbar-item{% if request.resolver_match.url_name == 'notifications_settings' or request.resolver_match.url_name == 'notifications_update' %} is-current-route{% endif %}" href="{% url 'notifications_settings' %}">
-                  Notifications
-                </a>
-                {% if user.is_superuser %}
-                  <a class="navbar-item{% if request.resolver_match.url_name == 'system_settings' %} is-current-route{% endif %}" href="{% url 'system_settings' %}">
-                    System
-                  </a>
-                {% endif %}
-                <a class="navbar-item{% if request.resolver_match.url_name == 'accessibility_settings' %} is-current-route{% endif %}" href="{% url 'accessibility_settings' %}">
-                  Accessibility
-                </a>
-                <hr class="navbar-divider">
-                <div class="navbar-item has-text-weight-semibold is-size-7 has-text-grey">
-                  Security
-                </div>
-                <a class="navbar-item{% if request.resolver_match.url_name == 'encryption_settings' or request.resolver_match.url_name == 'security_settings' %} is-current-route{% endif %}" href="{% url 'encryption_settings' %}">
-                  Encryption
-                </a>
-                <a class="navbar-item{% if request.resolver_match.url_name == 'permission_settings' %} is-current-route{% endif %}" href="{% url 'permission_settings' %}">
-                  Permissions
-                </a>
-                <a class="navbar-item{% if request.resolver_match.url_name == 'security_2fa' or request.resolver_match.namespace == 'two_factor' %} is-current-route{% endif %}" href="{% url 'security_2fa' %}">
-                  2FA
-                </a>
-                <hr class="navbar-divider">
-                <div class="navbar-item has-text-weight-semibold is-size-7 has-text-grey">
-                  AI
-                </div>
-                <a class="navbar-item{% if request.resolver_match.url_name == 'ai_models' or request.resolver_match.url_name == 'ais' %} is-current-route{% endif %}" href="{% url 'ai_models' %}">
-                  Models
-                </a>
-                <a class="navbar-item{% if request.resolver_match.url_name == 'ai_execution_log' %} is-current-route{% endif %}" href="{% url 'ai_execution_log' %}">
-                  Traces
-                </a>
-                <hr class="navbar-divider">
-                <div class="navbar-item has-text-weight-semibold is-size-7 has-text-grey">
-                  Modules
-                </div>
-                <a class="navbar-item{% if request.resolver_match.url_name == 'business_plan_inbox' or request.resolver_match.url_name == 'business_plan_editor' %} is-current-route{% endif %}" href="{% url 'business_plan_inbox' %}">
-                  Business Plans
-                </a>
-                <a class="navbar-item{% if request.resolver_match.url_name == 'translation_settings' %} is-current-route{% endif %}" href="{% url 'translation_settings' %}">
-                  Translation
-                </a>
-                <a class="navbar-item{% if request.resolver_match.url_name == 'availability_settings' or request.resolver_match.url_name == 'behavioral_signals_settings' %} is-current-route{% endif %}" href="{% url 'behavioral_signals_settings' %}">
-                  Behavioral Signals
-                </a>
-                <hr class="navbar-divider">
-                <div class="navbar-item has-text-weight-semibold is-size-7 has-text-grey">
-                  Gather
-                </div>
-                <a class="navbar-item{% if request.resolver_match.url_name == 'data_entry_settings' %} is-current-route{% endif %}" href="{% url 'data_entry_settings' %}">
-                  Gatherers
-                </a>
-                <a class="navbar-item{% if request.resolver_match.url_name == 'gather_graphs' %} is-current-route{% endif %}" href="{% url 'gather_graphs' %}">
-                  Graphs
-                </a>
+                {% for section in settings_menu %}
+                  {% if not forloop.first %}<hr class="navbar-divider">{% endif %}
+                  <div class="navbar-item has-text-weight-semibold is-size-7 has-text-grey">
+                    {{ section.group.label }}
+                  </div>
+                  {% for item in section.items %}
+                    <a class="navbar-item{% if item.active %} is-current-route{% endif %}" href="{{ item.href }}">
+                      {{ item.label }}
+                    </a>
+                  {% endfor %}
+                {% endfor %}
                 <hr class="navbar-divider">
                 <div class="navbar-item has-text-weight-semibold is-size-7 has-text-grey">
                   Automation

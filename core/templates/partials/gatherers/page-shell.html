@@ -1,26 +1,33 @@
-<div
+<section
   id="gia-gatherers-shell"
-  hx-get="{% url 'data_entry_settings' %}"
+  class="section"
+  hx-get="{{ page_url }}"
   hx-trigger="gatherersChanged from:body"
   hx-swap="outerHTML show:none">
-  <section class="section">
     <div class="container gia-page-shell">
       <section class="box">
         <div class="gia-section-header">
           <div class="gia-section-header-copy">
             <p class="gia-kicker">Gather</p>
-            <h1 class="title is-4 mb-2">Gatherers</h1>
+            <h1 class="title is-4 mb-2">{{ current_group.name }}</h1>
             <p class="subtitle is-6 mb-2">
-              Create gentle recurring prompts, keep one active gather focused in XMPP, and manage future prompts without losing your place.
+              Create gentle recurring prompts, keep one active gather focused in XMPP, and manage future prompts without losing your place inside this group.
             </p>
             <p class="help mb-0">
               Related controls:
               <a href="{% url 'encryption_settings' %}">Encryption</a>
+              , <a href="{% url 'modules_agents_settings' %}">Agents</a>
               and
               <a href="{% url 'gather_graphs' %}">Graphs</a>.
             </p>
           </div>
           <div class="gia-section-header-actions">
+            {% if group_count > 1 %}
+              <a class="button is-light gia-action-button" href="{{ group_picker_url }}">
+                <span class="icon is-small"><i class="fa-solid fa-layer-group"></i></span>
+                <span>Groups</span>
+              </a>
+            {% endif %}
             <a class="button is-light gia-action-button" href="{% url 'gather_graphs' %}">
               <span class="icon is-small"><i class="fa-solid fa-chart-line"></i></span>
               <span>Graphs</span>
@@ -36,9 +43,37 @@
                 </p>
               </div>
             </details>
+            <details class="gia-command-help">
+              <summary class="gia-command-help-summary">
+                <span class="icon is-small"><i class="fa-solid fa-plus"></i></span>
+                <span>New group</span>
+              </summary>
+              <div class="gia-inline-help-panel gia-command-help-panel">
+                <form method="post" action="{{ group_picker_url }}">
+                  {% csrf_token %}
+                  <input type="hidden" name="action" value="group_create">
+                  <div class="field mb-2">
+                    <label class="label is-size-7" for="new-group-name-inline">Group name</label>
+                    <div class="control">
+                      <input id="new-group-name-inline" class="input is-small" name="name" placeholder="Travel, Work, Health">
+                    </div>
+                  </div>
+                  <button class="button is-small is-link is-light" type="submit">Create group</button>
+                </form>
+              </div>
+            </details>
           </div>
         </div>
       </section>
+
+      {% if opencode_server_count == 0 %}
+        <article class="message is-info is-light">
+          <div class="message-body">
+            String gatherers can link reusable OpenCode sessions once you have at least one configured server.
+            <a href="{% url 'modules_agents_settings' %}">Configure your first server in Modules &gt; Agents</a>.
+          </div>
+        </article>
+      {% endif %}
 
       <details class="box gia-gather-create-shell" id="gia-gather-create-shell">
         <summary class="button is-link is-light gia-gather-create-toggle">
@@ -54,10 +89,11 @@
           <form
             method="post"
             class="gia-gather-card"
-            hx-post="{% url 'data_entry_settings' %}"
+            hx-post="{{ page_url }}"
             hx-swap="none">
             {% csrf_token %}
             <input type="hidden" name="action" value="definition_create">
+            <input type="hidden" name="current_group_id" value="{{ current_group.id }}">
             <div class="gia-gather-form-grid">
               <div class="field gia-gather-field-wide">
                 <label class="label is-size-7" for="gatherer-name">Name</label>
@@ -243,6 +279,18 @@
                     <span class="gia-gather-metric-label">Persist</span>
                     <span class="gia-gather-metric-value">{% if row.persist_enabled %}{% if row.persist_amount == 0 %}Unlimited{% else %}{{ row.persist_amount }}{% endif %}{% else %}Off{% endif %}</span>
                   </div>
+                  {% if row.group %}
+                    <div class="gia-gather-metric">
+                      <span class="gia-gather-metric-label">Group</span>
+                      <span class="gia-gather-metric-value">{{ row.group.name }}</span>
+                    </div>
+                  {% endif %}
+                  {% if row.opencode_enabled and row.opencode.session_link_name %}
+                    <div class="gia-gather-metric">
+                      <span class="gia-gather-metric-label">OpenCode</span>
+                      <span class="gia-gather-metric-value">{{ row.opencode.session_link_name }}</span>
+                    </div>
+                  {% endif %}
                   {% if row.schedule_window_start is not None and row.schedule_window_end is not None %}
                     <div class="gia-gather-metric">
                       <span class="gia-gather-metric-label">Window</span>
@@ -265,9 +313,10 @@
                 <div class="gia-gather-actions gia-gather-actions--compact">
                   <form
                     method="post"
-                    hx-post="{% url 'data_entry_settings' %}"
+                    hx-post="{{ page_url }}"
                     hx-swap="none">
                     {% csrf_token %}
+                    <input type="hidden" name="current_group_id" value="{{ current_group.id }}">
                     <input type="hidden" name="action" value="start_now">
                     <input type="hidden" name="definition_id" value="{{ row.id }}">
                     {% if active_run and active_run.definition_id == row.id %}
@@ -279,17 +328,19 @@
                   {% if active_run and active_run.definition_id == row.id %}
                     <form
                       method="post"
-                      hx-post="{% url 'data_entry_settings' %}"
+                      hx-post="{{ page_url }}"
                       hx-swap="none">
                       {% csrf_token %}
+                      <input type="hidden" name="current_group_id" value="{{ current_group.id }}">
                       <input type="hidden" name="action" value="cancel_active">
                       <button class="button is-small is-light gia-action-button" type="submit">Stop</button>
                     </form>
                     <form
                       method="post"
-                      hx-post="{% url 'data_entry_settings' %}"
+                      hx-post="{{ page_url }}"
                       hx-swap="none">
                       {% csrf_token %}
+                      <input type="hidden" name="current_group_id" value="{{ current_group.id }}">
                       <input type="hidden" name="action" value="stop_all">
                       <input type="hidden" name="definition_id" value="{{ row.id }}">
                       <button class="button is-small is-light gia-action-button" type="submit">Stop + Pause</button>
@@ -297,9 +348,10 @@
                   {% else %}
                     <form
                       method="post"
-                      hx-post="{% url 'data_entry_settings' %}"
+                      hx-post="{{ page_url }}"
                       hx-swap="none">
                       {% csrf_token %}
+                      <input type="hidden" name="current_group_id" value="{{ current_group.id }}">
                       <input type="hidden" name="action" value="definition_toggle">
                       <input type="hidden" name="definition_id" value="{{ row.id }}">
                       <button class="button is-small is-light gia-action-button" type="submit">{% if row.active %}Pause{% else %}Enable{% endif %}</button>
@@ -308,9 +360,10 @@
                   {% if row.queued_count %}
                     <form
                       method="post"
-                      hx-post="{% url 'data_entry_settings' %}"
+                      hx-post="{{ page_url }}"
                       hx-swap="none">
                       {% csrf_token %}
+                      <input type="hidden" name="current_group_id" value="{{ current_group.id }}">
                       <input type="hidden" name="action" value="dismiss_scheduled">
                       <input type="hidden" name="definition_id" value="{{ row.id }}">
                       <button class="button is-small is-light gia-action-button" type="submit">Dismiss {{ row.queued_count }}</button>
@@ -319,10 +372,11 @@
                   {% if row.has_schedule_siblings %}
                     <form
                       method="post"
-                      hx-post="{% url 'data_entry_settings' %}"
+                      hx-post="{{ page_url }}"
                       hx-swap="none"
                       title="Move earlier in same-time queue">
                       {% csrf_token %}
+                      <input type="hidden" name="current_group_id" value="{{ current_group.id }}">
                       <input type="hidden" name="action" value="definition_reorder">
                       <input type="hidden" name="definition_id" value="{{ row.id }}">
                       <input type="hidden" name="direction" value="up">
@@ -330,10 +384,11 @@
                     </form>
                     <form
                       method="post"
-                      hx-post="{% url 'data_entry_settings' %}"
+                      hx-post="{{ page_url }}"
                       hx-swap="none"
                       title="Move later in same-time queue">
                       {% csrf_token %}
+                      <input type="hidden" name="current_group_id" value="{{ current_group.id }}">
                       <input type="hidden" name="action" value="definition_reorder">
                       <input type="hidden" name="definition_id" value="{{ row.id }}">
                       <input type="hidden" name="direction" value="down">
@@ -342,20 +397,22 @@
                   {% endif %}
                   <form
                     method="post"
-                    hx-post="{% url 'data_entry_settings' %}"
+                    hx-post="{{ page_url }}"
                     hx-swap="none"
                     hx-confirm="Purge all saved captures and run history for {{ row.name }}? The gatherer itself will stay in place.">
                     {% csrf_token %}
+                    <input type="hidden" name="current_group_id" value="{{ current_group.id }}">
                     <input type="hidden" name="action" value="definition_purge_records">
                     <input type="hidden" name="definition_id" value="{{ row.id }}">
                     <button class="button is-small is-light gia-action-button" type="submit">Purge records</button>
                   </form>
                   <form
                     method="post"
-                    hx-post="{% url 'data_entry_settings' %}"
+                    hx-post="{{ page_url }}"
                     hx-swap="none"
                     hx-confirm="Delete {{ row.name }} and all of its saved captures?">
                     {% csrf_token %}
+                    <input type="hidden" name="current_group_id" value="{{ current_group.id }}">
                     <input type="hidden" name="action" value="definition_delete">
                     <input type="hidden" name="definition_id" value="{{ row.id }}">
                     <button class="button is-small is-light gia-action-button gia-action-button-danger" type="submit">Delete</button>
@@ -369,11 +426,12 @@
                 <form
                   method="post"
                   class="gia-gather-card gia-gather-editor-form"
-                  hx-post="{% url 'data_entry_settings' %}"
+                  hx-post="{{ page_url }}"
                   hx-swap="none">
                   {% csrf_token %}
                   <input type="hidden" name="action" value="definition_defaults">
                   <input type="hidden" name="definition_id" value="{{ row.id }}">
+                  <input type="hidden" name="current_group_id" value="{{ current_group.id }}">
                   <div class="gia-gather-form-grid">
                     <div class="field gia-gather-field-wide">
                       <label class="label is-size-7" for="description-{{ row.id }}">Description</label>
@@ -558,6 +616,60 @@
                       </div>
                       <p class="help mb-0">Use <code>0</code> for no limit.</p>
                     </div>
+                    <div class="field">
+                      <label class="label is-size-7">Gather group</label>
+                      <p class="help mb-0">{{ current_group.name }}</p>
+                    </div>
+                    {% if row.entry_type == "string" %}
+                      <div class="field gia-gather-field-wide">
+                        <label class="label is-size-7" for="opencode-enabled-{{ row.id }}">OpenCode adaptor</label>
+                        <div class="control">
+                          <label class="checkbox is-size-7 gia-gather-toggle" for="opencode-enabled-{{ row.id }}">
+                            <span class="gia-gather-toggle-copy">Send this gatherer to an OpenCode session</span>
+                            <input id="opencode-enabled-{{ row.id }}" type="checkbox" name="opencode_enabled" value="1" {% if row.opencode_enabled %}checked{% endif %} data-gia-opencode-enabled>
+                          </label>
+                        </div>
+                      </div>
+                      <div class="gia-gather-form-grid gia-gather-field-wide" data-gia-opencode-fields {% if not row.opencode_enabled %}hidden{% endif %}>
+                        <div class="field gia-gather-field-wide">
+                          <label class="label is-size-7" for="opencode-session-link-{{ row.id }}">OpenCode session</label>
+                          <div class="control">
+                            <div class="select is-fullwidth">
+                              <select id="opencode-session-link-{{ row.id }}" name="opencode_session_link_id">
+                                <option value="">Use group session / none</option>
+                                {% for session in opencode_sessions %}
+                                  <option value="{{ session.id }}"{% if row.opencode_session_id == session.id %} selected{% endif %}>{{ session.server.name }} - {{ session.name }}</option>
+                                {% endfor %}
+                              </select>
+                            </div>
+                          </div>
+                          <p class="help mb-0">Choose a saved session directly, or leave this empty and inherit from the gather group.</p>
+                        </div>
+                        <div class="field">
+                          <label class="label is-size-7">Resolved server</label>
+                          <p class="help mb-0">{{ row.opencode.server_name|default:"-" }}</p>
+                        </div>
+                        <div class="field">
+                          <label class="label is-size-7" for="opencode-mode-{{ row.id }}">Mode</label>
+                          <div class="control">
+                            <div class="select is-fullwidth">
+                              <select id="opencode-mode-{{ row.id }}" name="opencode_mode">
+                                {% for value, label in adapter_mode_choices %}
+                                  <option value="{{ value }}"{% if row.opencode_mode == value %} selected{% endif %}>{{ label }}</option>
+                                {% endfor %}
+                              </select>
+                            </div>
+                          </div>
+                        </div>
+                        <div class="field">
+                          <label class="label is-size-7">Resolved source</label>
+                          <p class="help mb-0">{{ row.opencode_source|default:"legacy" }}</p>
+                        </div>
+                        <div class="field gia-gather-field-wide">
+                          <p class="help mb-0">Live sends immediately. Queue sends on save. Approval sends an approval queue notice over XMPP when saved. Use <code>.run</code> to submit the active queue without saving.</p>
+                        </div>
+                      </div>
+                    {% endif %}
                   </div>
                   <div class="buttons mb-0">
                     <button class="button is-small is-link" type="submit">Save Defaults</button>
@@ -656,9 +768,10 @@
             <p class="is-size-7 has-text-grey">Controls how the gateway responds to you over XMPP and other channels.</p>
           </div>
         </div>
-        <form method="post" hx-post="{% url 'data_entry_settings' %}" hx-target="this" hx-swap="none">
+        <form method="post" hx-post="{{ page_url }}" hx-target="this" hx-swap="none">
           {% csrf_token %}
           <input type="hidden" name="action" value="gateway_preferences">
+          <input type="hidden" name="current_group_id" value="{{ current_group.id }}">
           <div class="gia-gather-form-grid">
             <div class="field">
               <label class="label is-size-7">Help verbosity</label>
@@ -690,9 +803,8 @@
             <button class="button is-small is-link" type="submit">Save preferences</button>
           </div>
         </form>
-      </section>
-    </div>
-  </section>
+</section>
+  </div>
   <script>
     (function() {
       const shell = document.getElementById("gia-gatherers-shell");
@@ -870,6 +982,8 @@
       shell.querySelectorAll("[data-gia-persist-control]").forEach(function(wrapper) {
         const checkbox = wrapper.querySelector("[data-gia-persist-enabled]");
         const amountInput = wrapper.querySelector("[data-gia-persist-amount]");
+        const opencodeCheckbox = wrapper.querySelector("[data-gia-opencode-enabled]");
+        const opencodeFields = wrapper.querySelector("[data-gia-opencode-fields]");
         if (!checkbox || !amountInput) return;
         function applyPersistState() {
           const enabled = !!checkbox.checked;
@@ -879,6 +993,28 @@
         }
         checkbox.addEventListener("change", applyPersistState);
         applyPersistState();
+        if (opencodeCheckbox && opencodeFields) {
+          function applyOpenCodeState() {
+            opencodeFields.hidden = !opencodeCheckbox.checked;
+          }
+          opencodeCheckbox.addEventListener("change", applyOpenCodeState);
+          applyOpenCodeState();
+        }
+      });
+
+      shell.querySelectorAll("[data-gia-password-toggle]").forEach(function(button) {
+        const row = button.closest(".field") || button.parentElement;
+        const input = row ? row.querySelector("[data-gia-password-input]") : null;
+        if (!input) return;
+        function applyPasswordState() {
+          const visible = input.type === "text";
+          button.textContent = visible ? "Hide" : "Show";
+        }
+        button.addEventListener("click", function() {
+          input.type = input.type === "password" ? "text" : "password";
+          applyPasswordState();
+        });
+        applyPasswordState();
       });
 
       shell.querySelectorAll("[data-gather-edit-toggle]").forEach(function(button) {
@@ -896,4 +1032,4 @@
       });
     })();
   </script>
-</div>
+</section>

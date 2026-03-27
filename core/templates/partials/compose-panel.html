@@ -6,6 +6,7 @@
   data-csrf-token="{{ csrf_token }}"
   data-capability-send="{{ capability_send|yesno:'true,false' }}"
   data-initial-typing="{{ typing_state_json|default:'{}'|escape }}"
+  data-behavior-url="{% url 'compose_behavior_event' %}"
   data-cancel-send-url="{% url 'compose_cancel_send' %}"
   data-command-result-url="{% url 'compose_command_result' %}">
   <div class="compose-shell-head is-flex is-justify-content-space-between is-align-items-flex-start is-flex-wrap-wrap is-gap-2 mb-1">

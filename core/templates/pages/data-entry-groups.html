@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+
+{% block browser_title %}Gather Groups{% endblock %}
+
+{% block content %}
+  <section class="section">
+    <div class="container gia-page-shell">
+      <section class="box">
+        <div class="gia-section-header">
+          <div class="gia-section-header-copy">
+            <p class="gia-kicker">Gather</p>
+            <h1 class="title is-4 mb-2">Gather Groups</h1>
+            <p class="subtitle is-6 mb-0">Pick a group to manage only the gatherers that belong together, or create a new group when a separate workflow deserves its own space.</p>
+          </div>
+        </div>
+      </section>
+
+      <div class="columns is-multiline">
+        <div class="column is-12-tablet is-7-desktop">
+          <section class="box">
+            <h2 class="title is-6">Your Groups</h2>
+            <div class="gia-gather-list">
+              {% for group in gather_groups %}
+                <article class="gia-gather-list-row">
+                  <div class="gia-gather-list-main">
+                    <div class="gia-gather-list-identity">
+                      <div class="gia-gather-list-title-row">
+                        <h3 class="title is-6 mb-0">{{ group.name }}</h3>
+                        {% if group.id == default_group_id %}
+                          <span class="tag is-link is-light">Default</span>
+                        {% endif %}
+                      </div>
+                      <p class="help mb-0">{{ group.description|default:"No description yet." }}</p>
+                    </div>
+                    <div class="gia-gather-list-metrics">
+                      <div class="gia-gather-metric">
+                        <span class="gia-gather-metric-label">Gatherers</span>
+                        <span class="gia-gather-metric-value">{{ group.definitions.count }}</span>
+                      </div>
+                      <div class="gia-gather-metric">
+                        <span class="gia-gather-metric-label">OpenCode</span>
+                        <span class="gia-gather-metric-value">{% if group.opencode_session %}{{ group.opencode_session.name }}{% else %}-{% endif %}</span>
+                      </div>
+                    </div>
+                    <div class="gia-gather-actions gia-gather-actions--compact">
+                      <a class="button is-small is-light gia-action-button" href="{% url 'data_entry_group_settings' group_id=group.id %}">Open</a>
+                    </div>
+                  </div>
+                </article>
+              {% endfor %}
+            </div>
+          </section>
+        </div>
+
+        <div class="column is-12-tablet is-5-desktop">
+          <section class="box">
+            <h2 class="title is-6">Create Group</h2>
+            <form method="post">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="group_create">
+              <div class="field">
+                <label class="label is-size-7" for="gather-group-name">Name</label>
+                <div class="control">
+                  <input id="gather-group-name" class="input" name="name" placeholder="Work, Health, Travel">
+                </div>
+              </div>
+              <button class="button is-link" type="submit">Create Group</button>
+            </form>
+            <p class="help mt-3 mb-0">Configure linked OpenCode sessions for groups in <a href="{{ modules_agents_url }}">Modules &gt; Agents</a>.</p>
+          </section>
+        </div>
+      </div>
+    </div>
+  </section>
+{% endblock %}

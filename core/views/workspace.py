@@ -161,7 +161,7 @@ INSIGHT_METRICS = {
         "group": "stability",
         "history_field": "stability_score",
         "calculation": (
-            "0.35*reciprocity + 0.25*continuity + 0.20*response + " "0.20*volatility."
+            "0.35*reciprocity + 0.25*continuity + 0.20*response + 0.20*volatility."
         ),
         "psychology": (
             "Higher values suggest consistent mutual engagement patterns; falling "
@@ -243,7 +243,7 @@ INSIGHT_METRICS = {
         "history_field": "stability_sample_days",
         "calculation": "Count of distinct calendar days represented in the sample.",
         "psychology": (
-            "Coverage across days better captures rhythm, not just intensity " "bursts."
+            "Coverage across days better captures rhythm, not just intensity bursts."
         ),
     },
     "stability_computed": {
@@ -3858,6 +3858,11 @@ class AIWorkspaceInsightGraphs(LoginRequiredMixin, View):
             "graph_cards": payload["graphs"],
             "summary_cards": payload["summary_cards"],
             "coverage": payload["coverage"],
+            "person_identifiers": list(
+                PersonIdentifier.objects.filter(user=request.user, person=person)
+                .order_by("service", "identifier")
+                .values("service", "identifier")
+            ),
             "range_key": range_key,
             "graph_density": graph_density,
             "behavioral_graph_groups": _behavioral_metric_launch_groups(person),

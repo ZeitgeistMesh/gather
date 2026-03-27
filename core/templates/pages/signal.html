@@ -1,6 +1,0 @@
-{% extends "index.html" %}
-
-{% block load_widgets %}
-  {% url accounts_url_name type='widget' as accounts_widget_url %}
-  {% include "partials/workspace-widget-loader.html" with widget_url=accounts_widget_url %}
-{% endblock %}

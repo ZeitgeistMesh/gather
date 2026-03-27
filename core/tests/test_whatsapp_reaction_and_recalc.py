@@ -3,10 +3,10 @@ from __future__ import annotations
 import asyncio
 
 from asgiref.sync import async_to_sync
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from django.core.management import call_command
-from django.test import TestCase
+from django.test import TestCase, TransactionTestCase
 
 from core.clients.whatsapp import WhatsAppClient
 from core.messaging import history, media_bridge
@@ -23,6 +23,12 @@ from core.presence.inference import now_ms
 class _DummyXMPPClient:
     async def apply_external_reaction(self, *args, **kwargs):
         return None
+
+    async def send_from_external(self, *args, **kwargs):
+        return []
+
+    async def send_sent_carbon_copy(self, *args, **kwargs):
+        return ""
 
 
 class _DummyDownloadClient:
@@ -41,6 +47,7 @@ class _DummyUR:
         self.xmpp = type("X", (), {"client": _DummyXMPPClient()})()
         self.presence_calls = []
         self.stopped_typing_calls = []
+        self.message_received = AsyncMock()
 
     async def presence_changed(self, protocol, *args, **kwargs):
         self.presence_calls.append((protocol, kwargs))
@@ -76,6 +83,8 @@ class WhatsAppReactionHandlingTests(TestCase):
         self.loop = asyncio.new_event_loop()
         self.ur = _DummyUR(self.loop)
         self.client = WhatsAppClient(self.ur, self.loop, "whatsapp")
+        self.ur.xmpp.client.send_from_external = AsyncMock(return_value=[])
+        self.ur.xmpp.client.send_sent_carbon_copy = AsyncMock(return_value="")
 
     def tearDown(self):
         try:
@@ -245,18 +254,24 @@ class RecalculateContactAvailabilityTests(TestCase):
             },
         )
 
-    @patch("core.management.commands.recalculate_contact_availability.append_event_sync")
+    @patch(
+        "core.management.commands.recalculate_contact_availability.append_event_sync"
+    )
     def test_recalculate_replays_message_read_and_reaction_events(self, mocked_append):
         call_command(
             "recalculate_contact_availability", "--days", "36500", "--limit", "500"
         )
-        event_types = [call.kwargs["event_type"] for call in mocked_append.call_args_list]
+        event_types = [
+            call.kwargs["event_type"] for call in mocked_append.call_args_list
+        ]
         self.assertEqual(
             ["message_created", "read_receipt", "presence_available"],
             event_types,
         )
 
-    @patch("core.management.commands.recalculate_contact_availability.append_event_sync")
+    @patch(
+        "core.management.commands.recalculate_contact_availability.append_event_sync"
+    )
     def test_recalculate_no_reset_remains_idempotent_at_command_interface(
         self, mocked_append
     ):
@@ -269,3 +284,74 @@ class RecalculateContactAvailabilityTests(TestCase):
             "--no-reset",
         )
         self.assertEqual(3, mocked_append.call_count)
+
+
+class WhatsAppReplayDedupTests(TransactionTestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            "wa-replay-user", "wa-replay@example.com", "x"
+        )
+        self.person = Person.objects.create(user=self.user, name="WA Replay")
+        self.identifier = PersonIdentifier.objects.create(
+            user=self.user,
+            person=self.person,
+            service="whatsapp",
+            identifier="15551234567@s.whatsapp.net",
+        )
+        self.session = ChatSession.objects.create(
+            user=self.user, identifier=self.identifier
+        )
+        self.loop = asyncio.new_event_loop()
+        self.ur = _DummyUR(self.loop)
+        self.client = WhatsAppClient(self.ur, self.loop, "whatsapp")
+        self.ur.xmpp.client.send_from_external = AsyncMock(return_value=[])
+        self.ur.xmpp.client.send_sent_carbon_copy = AsyncMock(return_value="")
+
+    def tearDown(self):
+        try:
+            self.loop.close()
+        except Exception:
+            pass
+
+    def test_handle_message_event_skips_replayed_outbound_source_message_id(self):
+        replay_ts = now_ms() + 1000
+        Message.objects.create(
+            user=self.user,
+            session=self.session,
+            ts=replay_ts,
+            text=".bp set ai",
+            custom_author="USER",
+            delivered_ts=replay_ts,
+            source_service="whatsapp",
+            source_message_id="wa-replay-1",
+            source_chat_id="15551234567@s.whatsapp.net",
+            sender_uuid="19998887777@s.whatsapp.net",
+        )
+
+        event = {
+            "Info": {
+                "ID": "wa-replay-1",
+                "Timestamp": int(replay_ts / 1000),
+                "MessageSource": {
+                    "IsFromMe": True,
+                    "Sender": "19998887777@s.whatsapp.net",
+                    "Chat": "15551234567@s.whatsapp.net",
+                },
+            },
+            "Message": {
+                "conversation": ".bp set ai",
+            },
+        }
+
+        before_count = Message.objects.filter(
+            user=self.user, session=self.session
+        ).count()
+
+        async_to_sync(self.client._handle_message_event)(event)
+
+        after_count = Message.objects.filter(
+            user=self.user, session=self.session
+        ).count()
+        self.assertEqual(before_count, after_count)
+        self.assertEqual(0, self.ur.xmpp.client.send_from_external.call_count)
+        self.assertEqual(0, self.ur.message_received.call_count)

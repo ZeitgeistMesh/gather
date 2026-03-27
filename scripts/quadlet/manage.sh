@@ -46,6 +46,13 @@ fi
 PROSODY_RUN_USER="${PROSODY_RUN_USER:-$PROSODY_RUN_USER_DEFAULT}"
 PROSODY_ENABLED="${PROSODY_ENABLED:-false}"
 ENSURE_XMPP_SECRET_SCRIPT="$ROOT_DIR/utilities/prosody/ensure_xmpp_secret.sh"
+GLOBAL_ADD_HOSTS=(
+  "share.zm.is:10.88.0.1"
+  "c.zm.is:100.75.12.34"
+)
+GLOBAL_DNS_SERVERS=(
+  "100.75.12.34"
+)
 if [[ -n "${STACK_ID}" ]]; then
   VRUN_DIR="/code/vrun/${STACK_ID}"
 else
@@ -127,7 +134,6 @@ run_worker_container() {
     --env-file "$STACK_ENV"
     --env "SIGNAL_HTTP_URL=http://127.0.0.1:8080"
     --env "APP_DATABASE_PATH=$APP_DATABASE_PATH"
-    --add-host "share.zm.is:10.88.0.1"
     -v "$REPO_DIR:/code"
     -v "$SQLITE_DATA_DIR:/conf"
     -v "$VRUN_DIR:/var/run"
@@ -214,6 +220,12 @@ start_stack() {
   local prosody_http_port="${PROSODY_PUBLIC_HTTP_PORT:-5280}"
 
   local pod_args=(--name "$POD_NAME" -p "${app_port}:8000" -p "${signal_port}:8080")
+  for dns_server in "${GLOBAL_DNS_SERVERS[@]}"; do
+    pod_args+=( --dns "$dns_server" )
+  done
+  for host_entry in "${GLOBAL_ADD_HOSTS[@]}"; do
+    pod_args+=( --add-host "$host_entry" )
+  done
   if [[ "$PROSODY_ENABLED" == "true" ]]; then
     pod_args+=(
       -p "${prosody_c2s_port}:5222"

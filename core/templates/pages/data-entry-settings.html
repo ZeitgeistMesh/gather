@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 
-{% block browser_title %}Gatherers{% endblock %}
+{% block browser_title %}{% if current_group %}{{ current_group.name }} Gatherers{% else %}Gatherers{% endif %}{% endblock %}
 
 {% block content %}
   {% include "partials/gatherers/page-shell.html" %}

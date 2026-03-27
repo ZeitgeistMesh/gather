@@ -31,6 +31,9 @@
 
     let transientCancelButton = null;
     let persistentCancelWrap = null;
+    let typingActive = false;
+    let typingStartedAt = 0;
+    let typingRevision = 0;
 
     const postFormJson = async function (url, params) {
       const response = await fetch(url, {
@@ -47,6 +50,68 @@
         throw new Error("Request failed");
       }
       return response.json();
+    };
+
+    const postBehaviorEvent = function (eventType, extra) {
+      const behaviorUrl = String(panel.dataset.behaviorUrl || "");
+      if (!behaviorUrl) {
+        return Promise.resolve(null);
+      }
+      const payload = Object.assign(
+        {
+          service: thread.dataset.service || "",
+          identifier: thread.dataset.identifier || "",
+          person: thread.dataset.person || "",
+          event_type: eventType,
+          ts: String(Date.now()),
+        },
+        extra || {}
+      );
+      return postFormJson(behaviorUrl, queryParams(payload)).catch(function () {
+        return null;
+      });
+    };
+
+    const ensureTypingStarted = function () {
+      const value = String(textarea.value || "").trim();
+      if (!value) {
+        return;
+      }
+      if (typingActive) {
+        typingRevision += 1;
+        return;
+      }
+      typingActive = true;
+      typingStartedAt = Date.now();
+      typingRevision = 1;
+      postBehaviorEvent("typing_started", {
+        started_ts: String(typingStartedAt),
+        revision: String(typingRevision),
+      });
+    };
+
+    const resolveTypingStop = function (abandoned) {
+      if (!typingActive) {
+        return;
+      }
+      const now = Date.now();
+      const duration = Math.max(0, now - typingStartedAt);
+      postBehaviorEvent("typing_stopped", {
+        started_ts: String(typingStartedAt),
+        revision: String(Math.max(1, typingRevision)),
+        duration_ms: String(duration),
+      });
+      if (abandoned) {
+        postBehaviorEvent("composing_abandoned", {
+          started_ts: String(typingStartedAt),
+          revision: String(Math.max(1, typingRevision)),
+          duration_ms: String(duration),
+          abandoned: "1",
+        });
+      }
+      typingActive = false;
+      typingStartedAt = 0;
+      typingRevision = 0;
     };
 
     const cancelSendRequest = function (commandId) {
@@ -230,10 +295,32 @@
         form.requestSubmit();
       });
 
+      textarea.addEventListener("focus", function () {
+        postBehaviorEvent("conversation_opened", {});
+      });
+
+      textarea.addEventListener("input", function () {
+        const value = String(textarea.value || "").trim();
+        if (value) {
+          ensureTypingStarted();
+        } else {
+          resolveTypingStop(true);
+        }
+      });
+
+      textarea.addEventListener("blur", function () {
+        if (String(textarea.value || "").trim()) {
+          resolveTypingStop(true);
+        } else {
+          resolveTypingStop(false);
+        }
+      });
+
       form.addEventListener("submit", function () {
         if (sendButton && sendButton.disabled) {
           return;
         }
+        resolveTypingStop(false);
         showTransientCancelButton();
       });
 
@@ -297,6 +384,11 @@
     const init = function () {
       bindSendEvents();
       bindDocumentEvents();
+      window.addEventListener("beforeunload", function () {
+        if (String(textarea.value || "").trim()) {
+          resolveTypingStop(true);
+        }
+      });
       if (manualConfirm) {
         manualConfirm.addEventListener("change", updateManualSafety);
         manualConfirm.dispatchEvent(new Event("change"));

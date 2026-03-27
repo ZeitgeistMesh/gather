@@ -38,10 +38,7 @@ MBTI_CHOICES = (
     ("ESFP", "ESFP - Entertainer"),
 )
 
-MODEL_CHOICES = (
-    ("gpt-4o-mini", "GPT 4o Mini"),
-    ("gpt-4o", "GPT 4o"),
-)
+MODEL_CHOICES = ()
 
 
 def _attribute_display_id(kind, *parts):
@@ -123,7 +120,7 @@ class AI(models.Model):
     user = models.ForeignKey(User, on_delete=models.CASCADE)
     base_url = models.CharField(max_length=255, null=True, blank=True)
     api_key = models.CharField(max_length=255, null=True, blank=True)
-    model = models.CharField(max_length=255, choices=MODEL_CHOICES)
+    model = models.CharField(max_length=255, blank=True, default="")
 
     def __str__(self):
         return f"{self.id} - {self.model}"
@@ -867,8 +864,7 @@ class MessageEvent(models.Model):
         related_name="workspace_message_events",
         default=get_default_workspace_user_pk,
         help_text=(
-            "Owner of this message event row "
-            "(required for restricted CRUD filtering)."
+            "Owner of this message event row (required for restricted CRUD filtering)."
         ),
     )
     conversation = models.ForeignKey(
@@ -1050,7 +1046,7 @@ class AIResult(models.Model):
         related_name="workspace_ai_results",
         default=get_default_workspace_user_pk,
         help_text=(
-            "Owner of this AI result row " "(required for restricted CRUD filtering)."
+            "Owner of this AI result row (required for restricted CRUD filtering)."
         ),
     )
     ai_request = models.OneToOneField(
@@ -2170,6 +2166,195 @@ class GatewayCommandEvent(models.Model):
         ]
 
 
+class OpenCodeServer(models.Model):
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name="opencode_servers",
+    )
+    name = models.CharField(max_length=255)
+    normalized_name = models.CharField(max_length=255)
+    base_url = models.CharField(max_length=255)
+    username = models.CharField(max_length=255, blank=True, default="")
+    password = models.CharField(max_length=255, blank=True, default="")
+    active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "normalized_name"],
+                name="unique_opencode_server_name_per_user",
+            )
+        ]
+        indexes = [
+            models.Index(fields=["user", "active", "updated_at"]),
+            models.Index(fields=["user", "normalized_name"]),
+        ]
+
+
+class OpenCodeSessionLink(models.Model):
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name="opencode_sessions",
+    )
+    server = models.ForeignKey(
+        OpenCodeServer,
+        on_delete=models.CASCADE,
+        related_name="sessions",
+    )
+    name = models.CharField(max_length=255)
+    remote_session_id = models.CharField(max_length=255)
+    remote_name = models.CharField(max_length=255, blank=True, default="")
+    metadata = models.JSONField(default=dict, blank=True)
+    active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "server", "remote_session_id"],
+                name="unique_opencode_session_per_server",
+            )
+        ]
+        indexes = [
+            models.Index(fields=["user", "active", "updated_at"]),
+            models.Index(fields=["user", "name"]),
+            models.Index(fields=["user", "remote_session_id"]),
+        ]
+
+
+class SystemAgentSettings(models.Model):
+    opencode_server = models.ForeignKey(
+        OpenCodeServer,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="system_agent_settings",
+    )
+    updated_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="updated_system_agent_settings",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+
+class DataEntryGroup(models.Model):
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name="data_entry_groups",
+    )
+    name = models.CharField(max_length=255)
+    normalized_name = models.CharField(max_length=255)
+    description = models.TextField(blank=True, default="")
+    opencode_session = models.ForeignKey(
+        OpenCodeSessionLink,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="gather_groups",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "normalized_name"],
+                name="unique_data_entry_group_name_per_user",
+            )
+        ]
+        indexes = [
+            models.Index(fields=["user", "normalized_name"]),
+            models.Index(fields=["user", "updated_at"]),
+        ]
+
+
+class GatewayFeedback(models.Model):
+    class Status(models.TextChoices):
+        DRAFT = "draft", "Draft"
+        SUBMITTED = "submitted", "Submitted"
+        APPROVED = "approved", "Approved"
+        REJECTED = "rejected", "Rejected"
+        ADDRESSED = "addressed", "Addressed"
+        CANCELLED = "cancelled", "Cancelled"
+
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name="gateway_feedback",
+    )
+    source_message = models.ForeignKey(
+        Message,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="gateway_feedback",
+    )
+    source_service = models.CharField(
+        max_length=255,
+        choices=CHANNEL_SERVICE_CHOICES,
+        default="xmpp",
+    )
+    channel_identifier = models.CharField(max_length=255, blank=True, default="")
+    sender_identifier = models.CharField(max_length=255, blank=True, default="")
+    status = models.CharField(
+        max_length=32,
+        choices=Status.choices,
+        default=Status.DRAFT,
+    )
+    body = models.TextField(blank=True, default="")
+    context = models.JSONField(default=dict, blank=True)
+    approved_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="approved_gateway_feedback",
+    )
+    approved_at = models.DateTimeField(null=True, blank=True)
+    addressed_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="addressed_gateway_feedback",
+    )
+    addressed_at = models.DateTimeField(null=True, blank=True)
+    addressed_server = models.ForeignKey(
+        OpenCodeServer,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="addressed_feedback",
+    )
+    addressed_session = models.ForeignKey(
+        OpenCodeSessionLink,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="addressed_feedback",
+    )
+    addressed_output = models.TextField(blank=True, default="")
+    address_meta = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["user", "status", "updated_at"]),
+            models.Index(fields=["status", "updated_at"]),
+        ]
+
+
 class DataEntryDefinition(models.Model):
     class EntryType(models.TextChoices):
         MANUAL_TEXT = "manual_text", "Manual Text"
@@ -2191,6 +2376,13 @@ class DataEntryDefinition(models.Model):
         on_delete=models.CASCADE,
         related_name="data_entry_definitions",
     )
+    group = models.ForeignKey(
+        DataEntryGroup,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="definitions",
+    )
     name = models.CharField(max_length=255)
     normalized_name = models.CharField(max_length=255)
     description = models.TextField(blank=True, default="")
@@ -2208,6 +2400,13 @@ class DataEntryDefinition(models.Model):
     )
     default_ai_enabled = models.BooleanField(default=False)
     default_prompt = models.TextField(blank=True, default="")
+    opencode_session = models.ForeignKey(
+        OpenCodeSessionLink,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="definitions",
+    )
     settings = models.JSONField(default=dict, blank=True)
     active = models.BooleanField(default=True)
     sort_order = models.PositiveSmallIntegerField(
@@ -2353,6 +2552,44 @@ class DataEntryEntry(models.Model):
         indexes = [
             models.Index(fields=["user", "created_at"]),
             models.Index(fields=["user", "definition", "created_at"]),
+        ]
+
+
+class DataEntryEntryTag(models.Model):
+    class ContentVariant(models.TextChoices):
+        ORIGINAL = "original", "Original"
+        TRANSFORMED = "transformed", "AI"
+
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name="data_entry_entry_tags",
+    )
+    entry = models.ForeignKey(
+        DataEntryEntry,
+        on_delete=models.CASCADE,
+        related_name="tags",
+    )
+    name = models.CharField(max_length=255)
+    normalized_name = models.CharField(max_length=255)
+    content_variant = models.CharField(
+        max_length=32,
+        choices=ContentVariant.choices,
+        default=ContentVariant.ORIGINAL,
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "normalized_name"],
+                name="unique_data_entry_tag_name_per_user",
+            )
+        ]
+        indexes = [
+            models.Index(fields=["user", "normalized_name"]),
+            models.Index(fields=["user", "updated_at"]),
         ]
 
 

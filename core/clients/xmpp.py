@@ -28,6 +28,7 @@ from core.gateway.builtin import (
     dispatch_builtin_gateway_command,
     gateway_help_lines,
 )
+from core.gateway import data_entry as gateway_data_entry
 from core.messaging import ai, history, replies, reply_sync, utils
 from core.models import (
     ChatSession,
@@ -182,7 +183,7 @@ _MIME_FALLBACKS = {
     ".wmv": "video/x-ms-wmv",
     ".m4v": "video/x-m4v",
     ".ogv": "video/ogg",
-    ".ts":  "video/mp2t",
+    ".ts": "video/mp2t",
     ".3gp": "video/3gpp",
     ".3g2": "video/3gpp2",
 }
@@ -723,7 +724,9 @@ class XMPPComponent(ComponentXMPP):
 
     def _contact_component_jid(self, person_name: str, service: str) -> str:
         escaped_name = _escape_xmpp_localpart(str(person_name or "").strip().lower())
-        return f"{escaped_name}|{str(service or '').strip().lower()}@{self.boundjid.bare}"
+        return (
+            f"{escaped_name}|{str(service or '').strip().lower()}@{self.boundjid.bare}"
+        )
 
     def _build_privileged_outbound_message(
         self,
@@ -808,9 +811,13 @@ class XMPPComponent(ComponentXMPP):
             return cached
 
         # Derive the server domain from the operator JID (user@domain).
-        server_domain = str(user_jid.split("@", 1)[1] if "@" in user_jid else "").strip()
+        server_domain = str(
+            user_jid.split("@", 1)[1] if "@" in user_jid else ""
+        ).strip()
         if not server_domain:
-            self.log.debug("mam-lookup: cannot derive server domain from user_jid=%s", user_jid)
+            self.log.debug(
+                "mam-lookup: cannot derive server domain from user_jid=%s", user_jid
+            )
             return xmpp_message_id
 
         try:
@@ -1005,9 +1012,12 @@ class XMPPComponent(ComponentXMPP):
             reply_xmpp_ts_ms = int(getattr(reply_target, "ts", 0) or 0)
 
         if not reply_xmpp_id:
-            bridge_refs = dict(
-                getattr(reply_target, "receipt_payload", None) or {}
-            ).get("bridge_refs") or {}
+            bridge_refs = (
+                dict(getattr(reply_target, "receipt_payload", None) or {}).get(
+                    "bridge_refs"
+                )
+                or {}
+            )
             for rows in bridge_refs.values():
                 for row in reversed(list(rows or [])):
                     xid = str(row.get("xmpp_message_id") or "").strip()
@@ -2239,7 +2249,9 @@ class XMPPComponent(ComponentXMPP):
         if not recipient_jid:
             return False
         if attachments:
-            raise NotImplementedError("XMPP runtime send_message_raw does not support attachments yet.")
+            raise NotImplementedError(
+                "XMPP runtime send_message_raw does not support attachments yet."
+            )
         sender_jid = str(self.boundjid.bare or "").strip()
         if not sender_jid:
             sender_jid = str(self.boundjid or "").strip()
@@ -2253,6 +2265,7 @@ class XMPPComponent(ComponentXMPP):
             sender_jid,
             str(text or ""),
             use_omemo_encryption=use_omemo,
+            replace_xmpp_id=str(meta.get("replace_xmpp_id") or "") or None,
         )
 
     async def request_upload_slot(self, recipient, filename, content_type, size):
@@ -2643,6 +2656,26 @@ class XMPPComponent(ComponentXMPP):
             )
             return
 
+        if parsed_reaction and recipient_username.strip().lower() == "approval":
+            handled = await gateway_data_entry.handle_approval_reaction(
+                sender_user,
+                target_message_id=str(parsed_reaction.get("target_id") or ""),
+                emoji=str(parsed_reaction.get("emoji") or ""),
+                remove=bool(parsed_reaction.get("remove")),
+            )
+            if handled:
+                return
+
+        if parsed_reaction:
+            handled = await gateway_data_entry.handle_expand_output_reaction(
+                sender_user,
+                target_message_id=str(parsed_reaction.get("target_id") or ""),
+                emoji=str(parsed_reaction.get("emoji") or ""),
+                remove=bool(parsed_reaction.get("remove")),
+            )
+            if handled:
+                return
+
         if recipient_jid == settings.XMPP_JID:
             self.log.debug("Handling command message sent to gateway JID")
             gateway_replies = await self.execute_gateway_command(
@@ -2832,7 +2865,11 @@ class XMPPComponent(ComponentXMPP):
                 if parsed_reply_target and reply_target:
                     # XEP-0461 native reply: resolve Signal ts + author from the target.
                     target_source = str(reply_target.source_service or "")
-                    target_signal_ts = int(reply_target.source_message_id or 0) if target_source == "signal" else 0
+                    target_signal_ts = (
+                        int(reply_target.source_message_id or 0)
+                        if target_source == "signal"
+                        else 0
+                    )
                     if target_signal_ts > 0:
                         signal_quote_meta = {
                             "quote_timestamp": target_signal_ts,
@@ -2858,7 +2895,9 @@ class XMPPComponent(ComponentXMPP):
                         if qt > 0:
                             signal_quote_meta = {
                                 "quote_timestamp": qt,
-                                "quote_author": str((hint_match or {}).get("upstream_author") or ""),
+                                "quote_author": str(
+                                    (hint_match or {}).get("upstream_author") or ""
+                                ),
                                 "quote_text": str(gq.get("quoted_text") or ""),
                             }
                         # Strip the "> quoted" prefix regardless of whether we found
@@ -2927,6 +2966,20 @@ class XMPPComponent(ComponentXMPP):
                     identifier=identifier,
                     payload={"reason": "message_sent"},
                 )
+                sent_carbon_xmpp_id = await self.send_sent_carbon_copy(
+                    user_jid=str(sender_jid or ""),
+                    contact_jid=str(recipient_jid or ""),
+                    body_text=str(body or ""),
+                    reply_xmpp_id=parsed_reply_target or None,
+                    message_id=str(xmpp_message_id or "") or None,
+                )
+                if not sent_carbon_xmpp_id:
+                    self.log.warning(
+                        "xmpp outbound sent carbon missing user=%s contact=%s text=%r",
+                        str(sender_jid or ""),
+                        str(recipient_jid or ""),
+                        str(body or "")[:120],
+                    )
                 await identifier.send(
                     relay_body,
                     attachments,
@@ -3147,6 +3200,7 @@ class XMPPComponent(ComponentXMPP):
         use_omemo_encryption=True,
         reply_xmpp_id=None,
         message_id=None,
+        replace_xmpp_id=None,
     ):
         """Sends an XMPP message with either text or an attachment URL."""
         msg = self.make_message(mto=recipient_jid, mfrom=sender_jid, mtype="chat")
@@ -3163,6 +3217,11 @@ class XMPPComponent(ComponentXMPP):
             reply_el.set("id", str(reply_xmpp_id))
             reply_el.set("to", str(recipient_jid))
             msg.xml.append(reply_el)
+
+        if replace_xmpp_id:
+            replace_el = ET.Element("{urn:xmpp:message-correct:0}replace")
+            replace_el.set("id", str(replace_xmpp_id))
+            msg.xml.append(replace_el)
 
         if attachment_url:
             attachment_el = ET.Element("{urn:xmpp:attachments}attachment")
@@ -3403,6 +3462,14 @@ class XMPPComponent(ComponentXMPP):
                 body_text=text,
                 reply_xmpp_id=reply_xmpp_id,
             )
+            if not carbon_xmpp_id:
+                self.log.warning(
+                    "send_from_external outgoing carbon missing user=%s contact=%s service=%s text=%r",
+                    recipient_jid,
+                    sender_jid,
+                    getattr(person_identifier, "service", ""),
+                    str(text or "")[:120],
+                )
             xmpp_id = carbon_xmpp_id or uuid.uuid4().hex
             transport.record_bridge_mapping(
                 user_id=user.id,
@@ -3501,14 +3568,20 @@ class XMPPComponent(ComponentXMPP):
                 )
                 for idx, (meta, fetch_aw) in enumerate(pending_attachments)
             ]
-            uploaded_rows = await asyncio.gather(*pipeline_tasks, return_exceptions=True)
+            uploaded_rows = await asyncio.gather(
+                *pipeline_tasks, return_exceptions=True
+            )
         else:
             # Legacy path: pre-fetched content, still runs slot-requests and uploads
             # concurrently across attachments.
-            valid_uploads = await self.request_upload_slots(recipient_jid, attachments or [])
+            valid_uploads = await self.request_upload_slots(
+                recipient_jid, attachments or []
+            )
             self.log.debug("Got upload slots")
             if not valid_uploads:
-                self.log.debug("No valid upload slots obtained; attachment relay skipped")
+                self.log.debug(
+                    "No valid upload slots obtained; attachment relay skipped"
+                )
                 return []
             upload_tasks = [
                 self.upload_and_send(
@@ -3525,7 +3598,11 @@ class XMPPComponent(ComponentXMPP):
             uploaded_rows = await asyncio.gather(*upload_tasks)
 
         self.log.debug("Attachments uploaded")
-        normalized_rows = [dict(row or {}) for row in uploaded_rows if row and not isinstance(row, Exception)]
+        normalized_rows = [
+            dict(row or {})
+            for row in uploaded_rows
+            if row and not isinstance(row, Exception)
+        ]
         if not normalized_rows and not is_outgoing_message and text:
             # All attachment pipelines failed — fall back to sending text so
             # the message body is not silently lost.

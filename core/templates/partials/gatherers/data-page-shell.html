@@ -1,0 +1,108 @@
+<section id="gia-gather-data-shell" class="section" hx-get="{{ page_url }}" hx-trigger="dataChanged from:body" hx-swap="outerHTML show:none">
+  <div class="container gia-page-shell">
+    <section class="box">
+      <div class="gia-section-header">
+        <div class="gia-section-header-copy">
+          <p class="gia-kicker">Gather</p>
+          <h1 class="title is-4 mb-2">{{ current_group.name }} Data</h1>
+          <p class="subtitle is-6 mb-0">Search records for this group, inspect raw vs AI text, and create reusable tags for later agent input.</p>
+        </div>
+        <div class="gia-section-header-actions">
+          <a class="button is-light gia-action-button" href="{{ settings_url }}">
+            <span class="icon is-small"><i class="fa-solid fa-sliders"></i></span>
+            <span>Gatherers</span>
+          </a>
+        </div>
+      </div>
+    </section>
+
+    <section class="box">
+      <form method="get" action="{{ page_url }}" hx-get="{{ page_url }}" hx-target="#gia-gather-data-shell" hx-trigger="input delay:250ms from:#gather-data-search" hx-push-url="true">
+        <div class="field mb-0">
+          <label class="label is-size-7" for="gather-data-search">Find a gatherer</label>
+          <div class="control has-icons-left">
+            <input id="gather-data-search" class="input" type="search" name="q" value="{{ search_query }}" placeholder="Start typing a gatherer name">
+            <span class="icon is-small is-left"><i class="fa-solid fa-magnifying-glass"></i></span>
+          </div>
+        </div>
+      </form>
+    </section>
+
+    <div class="columns is-multiline">
+      {% for entry in entries %}
+        <div class="column is-12">
+          <article class="box">
+            <div class="level is-mobile mb-3">
+              <div class="level-left">
+                <div>
+                  <h2 class="title is-6 mb-1">{{ entry.definition.name }}</h2>
+                  <p class="help mb-0">{{ entry.created_at }}{% if entry.has_ai_output %} · AI output available{% endif %}</p>
+                </div>
+              </div>
+            </div>
+            <div class="columns is-multiline">
+              <div class="column is-12-tablet {% if entry.has_ai_output %}is-6-desktop{% else %}is-8-desktop{% endif %}">
+                <h3 class="title is-7">Original</h3>
+                <pre class="is-size-7" style="white-space: pre-wrap; overflow-wrap:anywhere; background:#f7f7f7; padding:0.75rem; border-radius:8px;">{{ entry.original_text }}</pre>
+              </div>
+              {% if entry.has_ai_output %}
+                <div class="column is-12-tablet is-6-desktop">
+                  <h3 class="title is-7">AI</h3>
+                  <pre class="is-size-7" style="white-space: pre-wrap; overflow-wrap:anywhere; background:#f7f7f7; padding:0.75rem; border-radius:8px;">{{ entry.transformed_text }}</pre>
+                </div>
+              {% endif %}
+              <div class="column is-12-tablet is-4-desktop">
+                <h3 class="title is-7">Tags</h3>
+                <div class="mb-3">
+                  {% for tag in entry.tag_rows %}
+                    <form method="post" action="{{ page_url }}" hx-post="{{ page_url }}" hx-swap="none" style="display:inline-block; margin-right:0.5rem; margin-bottom:0.5rem;">
+                      {% csrf_token %}
+                      <input type="hidden" name="action" value="delete_tag">
+                      <input type="hidden" name="tag_id" value="{{ tag.id }}">
+                      <button class="tag is-link is-light" type="submit" title="Remove tag {{ tag.name }}">{{ tag.name }} · {{ tag.get_content_variant_display }} ×</button>
+                    </form>
+                  {% empty %}
+                    <p class="help mb-0">No tags yet.</p>
+                  {% endfor %}
+                </div>
+                <details class="gia-command-help">
+                  <summary class="gia-command-help-summary">
+                    <span class="icon is-small"><i class="fa-solid fa-tag"></i></span>
+                    <span>Assign tag</span>
+                  </summary>
+                  <div class="gia-inline-help-panel gia-command-help-panel">
+                    <form method="post" action="{{ page_url }}" hx-post="{{ page_url }}" hx-swap="none">
+                      {% csrf_token %}
+                      <input type="hidden" name="action" value="tag_entry">
+                      <input type="hidden" name="entry_id" value="{{ entry.id }}">
+                      <div class="field">
+                        <label class="label is-size-7">Tag name</label>
+                        <div class="control"><input class="input is-small" name="tag_name" placeholder="brief-snapshot"></div>
+                      </div>
+                      <div class="field">
+                        <label class="label is-size-7">Use</label>
+                        <div class="control">
+                          <div class="select is-small is-fullwidth">
+                            <select name="content_variant">
+                              <option value="original">Original</option>
+                              <option value="transformed"{% if not entry.has_ai_output %} disabled{% endif %}>AI</option>
+                            </select>
+                          </div>
+                        </div>
+                      </div>
+                      <button class="button is-small is-link is-light" type="submit">Save Tag</button>
+                    </form>
+                  </div>
+                </details>
+              </div>
+            </div>
+          </article>
+        </div>
+      {% empty %}
+        <div class="column is-12">
+          <article class="box"><p class="has-text-grey">No records found for this group.</p></article>
+        </div>
+      {% endfor %}
+    </div>
+  </div>
+</section>

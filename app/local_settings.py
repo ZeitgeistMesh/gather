@@ -15,7 +15,9 @@ def _project_switcher_items(
     default_other_items: list[dict[str, str]],
 ) -> list[dict[str, str]]:
     defaults_by_key = {
-        str(item.get("key") or "").strip(): item for item in default_other_items if item.get("key")
+        str(item.get("key") or "").strip(): item
+        for item in default_other_items
+        if item.get("key")
     }
     raw = (getenv("PROJECT_SWITCHER_ITEMS_JSON", "") or "").strip()
     raw_items = default_other_items if not raw else raw
@@ -74,6 +76,7 @@ ALLOWED_HOSTS = _csv_env(
         for item in (
             "localhost",
             "127.0.0.1",
+            "::1",
             DOMAIN,
             URL_HOST,
         )
@@ -83,6 +86,10 @@ ALLOWED_HOSTS = _csv_env(
 if DEBUG:
     # Local/dev stack runs behind varying hostnames/tunnels.
     ALLOWED_HOSTS = ["*"]
+else:
+    for internal_host in ("localhost", "127.0.0.1", "::1"):
+        if internal_host not in ALLOWED_HOSTS:
+            ALLOWED_HOSTS.append(internal_host)
 
 # CSRF
 CSRF_TRUSTED_ORIGINS = _csv_env("CSRF_TRUSTED_ORIGINS", URL)
@@ -118,7 +125,9 @@ HUB_BILLING_INTERNAL_URL = (
     or ""
 ).strip()
 HUB_BILLING_INTERNAL_TOKEN = (getenv("HUB_BILLING_INTERNAL_TOKEN", "") or "").strip()
-HUB_BILLING_APP_KEY = (getenv("HUB_BILLING_APP_KEY", APP_SLUG) or APP_SLUG).strip() or APP_SLUG
+HUB_BILLING_APP_KEY = (
+    getenv("HUB_BILLING_APP_KEY", APP_SLUG) or APP_SLUG
+).strip() or APP_SLUG
 
 PROFILER = getenv("PROFILER", "false") in trues
 
@@ -175,15 +184,11 @@ AUTHELIA_TWO_FACTOR_SETTINGS_URL = getenv(
 AUTHELIA_REQUIRE_SECOND_FACTOR = (
     getenv("AUTHELIA_REQUIRE_SECOND_FACTOR", "false").lower() in trues
 )
-AUTHELIA_REMOTE_USER_HEADER = getenv(
-    "AUTHELIA_REMOTE_USER_HEADER", "HTTP_REMOTE_USER"
-)
+AUTHELIA_REMOTE_USER_HEADER = getenv("AUTHELIA_REMOTE_USER_HEADER", "HTTP_REMOTE_USER")
 AUTHELIA_REMOTE_GROUPS_HEADER = getenv(
     "AUTHELIA_REMOTE_GROUPS_HEADER", "HTTP_REMOTE_GROUPS"
 )
-AUTHELIA_REMOTE_NAME_HEADER = getenv(
-    "AUTHELIA_REMOTE_NAME_HEADER", "HTTP_REMOTE_NAME"
-)
+AUTHELIA_REMOTE_NAME_HEADER = getenv("AUTHELIA_REMOTE_NAME_HEADER", "HTTP_REMOTE_NAME")
 AUTHELIA_REMOTE_EMAIL_HEADER = getenv(
     "AUTHELIA_REMOTE_EMAIL_HEADER", "HTTP_REMOTE_EMAIL"
 )

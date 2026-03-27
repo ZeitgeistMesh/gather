@@ -188,7 +188,9 @@ def _contact_lookup_keys(service: str, identifier: str) -> list[str]:
     return keys
 
 
-def _group_channel_identifier(service: str, group_link: PlatformChatLink, bare_id: str) -> str:
+def _group_channel_identifier(
+    service: str, group_link: PlatformChatLink, bare_id: str
+) -> str:
     service_key = _default_service(service)
     if service_key == "whatsapp":
         return str(group_link.chat_jid or f"{bare_id}@g.us").strip()
@@ -236,6 +238,73 @@ def _request_scope(request, source: str = "GET"):
     if person_id:
         person = get_object_or_404(Person, id=person_id, user=request.user)
     return service, identifier, person
+
+
+def _compose_contact_search_query(raw) -> str:
+    return _normalize_contact_search_query(raw)
+
+
+def _compose_behavior_base(request):
+    service, identifier, person = _request_scope(request, "POST")
+    if not identifier and person is None:
+        return None
+    base = _context_base(request.user, service, identifier, person)
+    if base["person_identifier"] is None:
+        return None
+    session, _ = ChatSession.objects.get_or_create(
+        user=request.user,
+        identifier=base["person_identifier"],
+    )
+    return base, session
+
+
+class ComposeBehaviorEvent(LoginRequiredMixin, View):
+    def post(self, request):
+        resolved = _compose_behavior_base(request)
+        if resolved is None:
+            return JsonResponse({"ok": False, "error": "missing_scope"}, status=400)
+        base, session = resolved
+        event_type = str(request.POST.get("event_type") or "").strip().lower()
+        if event_type not in {
+            "conversation_opened",
+            "typing_started",
+            "typing_stopped",
+            "composing_abandoned",
+        }:
+            return JsonResponse(
+                {"ok": False, "error": "invalid_event_type"}, status=400
+            )
+        try:
+            event_ts = int(request.POST.get("ts") or int(time.time() * 1000))
+        except Exception:
+            event_ts = int(time.time() * 1000)
+        payload = {}
+        for key in ("revision", "started_ts", "duration_ms", "abandoned"):
+            raw = request.POST.get(key)
+            if raw in {None, ""}:
+                continue
+            if key in {"revision", "started_ts", "duration_ms"}:
+                try:
+                    payload[key] = int(raw)
+                except Exception:
+                    continue
+            else:
+                payload[key] = str(raw).strip().lower() in {"1", "true", "yes", "on"}
+        append_event_sync(
+            user=request.user,
+            session=session,
+            ts=event_ts,
+            event_type=event_type,
+            direction="out",
+            actor_identifier="USER",
+            origin_transport="web",
+            origin_message_id="",
+            origin_chat_id=str(base["identifier"] or ""),
+            payload=payload,
+            raw_payload={},
+            trace_id="",
+        )
+        return JsonResponse({"ok": True})
 
 
 def _normalize_contact_search_query(raw) -> str:
@@ -1055,9 +1124,7 @@ def _build_draft_prompt(owner_name, person_name, transcript):
         {
             "role": "user",
             "content": (
-                f"Me: {owner_name}\n"
-                f"Other: {person_name}\n"
-                f"Conversation:\n{transcript}"
+                f"Me: {owner_name}\nOther: {person_name}\nConversation:\n{transcript}"
             ),
         },
     ]
@@ -1079,9 +1146,7 @@ def _build_summary_prompt(owner_name, person_name, transcript):
         {
             "role": "user",
             "content": (
-                f"Me: {owner_name}\n"
-                f"Other: {person_name}\n"
-                f"Conversation:\n{transcript}"
+                f"Me: {owner_name}\nOther: {person_name}\nConversation:\n{transcript}"
             ),
         },
     ]
@@ -1099,9 +1164,7 @@ def _build_engage_prompt(owner_name, person_name, transcript):
         {
             "role": "user",
             "content": (
-                f"Me: {owner_name}\n"
-                f"Other: {person_name}\n"
-                f"Conversation:\n{transcript}"
+                f"Me: {owner_name}\nOther: {person_name}\nConversation:\n{transcript}"
             ),
         },
     ]
@@ -1312,7 +1375,9 @@ def _latest_signal_bridge_ref(message: Message | None) -> dict:
     return best
 
 
-def _compose_reply_ref_fields(reply_to: Message | None) -> tuple[str | None, str | None]:
+def _compose_reply_ref_fields(
+    reply_to: Message | None,
+) -> tuple[str | None, str | None]:
     if reply_to is None:
         return None, None
 
@@ -1623,9 +1688,9 @@ def _command_options_for_channel(user, service: str, identifier: str) -> list[di
     service_key = _default_service(service)
     variants = _command_channel_identifier_variants(service_key, identifier)
     profiles = list(
-        CommandProfile.objects.filter(user=user, slug__in=COMPOSE_COMMAND_SLUGS).order_by(
-            "slug", "id"
-        )
+        CommandProfile.objects.filter(
+            user=user, slug__in=COMPOSE_COMMAND_SLUGS
+        ).order_by("slug", "id")
     )
     by_slug = {str(row.slug or "").strip(): row for row in profiles}
     if "bp" not in by_slug:
@@ -1874,7 +1939,9 @@ def _task_feature_state_for_channel(user, service: str, identifier: str) -> dict
     }
 
 
-def _chat_feature_options_for_channel(user, service: str, identifier: str) -> list[dict]:
+def _chat_feature_options_for_channel(
+    user, service: str, identifier: str
+) -> list[dict]:
     command_options = _command_options_for_channel(user, service, identifier)
     bp_enabled = any(
         bool(row.get("enabled_here"))
@@ -1939,7 +2006,10 @@ def _compose_command_feedback(
 
     for row in rows:
         payload = dict(getattr(row, "payload", {}) or {})
-        if bool(getattr(row, "ok", False)) and str(payload.get("document_id") or "").strip():
+        if (
+            bool(getattr(row, "ok", False))
+            and str(payload.get("document_id") or "").strip()
+        ):
             return ("Business plan saved to Business Plans.", "success")
 
     first_error = ""
@@ -1959,7 +2029,12 @@ def _compose_command_feedback(
         "empty_ai_response": "Business Plans ran, but the AI response was empty.",
     }
     if first_error:
-        return (friendly_errors.get(first_error, f"Business Plans did not run: {first_error}."), "warning")
+        return (
+            friendly_errors.get(
+                first_error, f"Business Plans did not run: {first_error}."
+            ),
+            "warning",
+        )
 
     return ("Business Plans ran, but no document was saved.", "info")
 
@@ -2083,7 +2158,9 @@ def _signal_runtime_alias_map() -> dict[str, set[str]]:
             if len(unique) < 2:
                 continue
             for identifier in unique:
-                alias_map[identifier] = {value for value in unique if value != identifier}
+                alias_map[identifier] = {
+                    value for value in unique if value != identifier
+                }
     return alias_map
 
 
@@ -2192,9 +2269,8 @@ def _manual_contact_rows(user):
             source="linked",
         )
 
-    group_links = (
-        PlatformChatLink.objects.filter(user=user, is_group=True)
-        .order_by("service", "chat_name", "chat_identifier")
+    group_links = PlatformChatLink.objects.filter(user=user, is_group=True).order_by(
+        "service", "chat_name", "chat_identifier"
     )
     for link in group_links:
         if _default_service(link.service) == "signal":
@@ -2309,10 +2385,9 @@ def _manual_contact_rows(user):
             source="linked",
         )
 
-    signal_group_links = (
-        PlatformChatLink.objects.filter(user=user, service="signal", is_group=True)
-        .order_by("chat_name", "chat_identifier")
-    )
+    signal_group_links = PlatformChatLink.objects.filter(
+        user=user, service="signal", is_group=True
+    ).order_by("chat_name", "chat_identifier")
     for link in signal_group_links:
         group_identifier = _group_channel_identifier(
             "signal",
@@ -2376,10 +2451,9 @@ def _manual_contact_rows(user):
             )
 
     if not signal_contacts and not signal_groups:
-        signal_chats = (
-            Chat.objects.only("source_uuid", "source_number", "source_name", "account")
-            .order_by("-id")[:250]
-        )
+        signal_chats = Chat.objects.only(
+            "source_uuid", "source_number", "source_name", "account"
+        ).order_by("-id")[:250]
         for chat in signal_chats:
             uuid_candidate = str(chat.source_uuid or "").strip()
             number_candidate = str(chat.source_number or "").strip()
@@ -2725,7 +2799,9 @@ def _recent_manual_contacts(
             }
         if not service_identifiers:
             service_identifiers = {
-                str(row.get("service") or service_key).strip().lower(): _normalize_recent_identifier(
+                str(row.get("service") or service_key)
+                .strip()
+                .lower(): _normalize_recent_identifier(
                     str(row.get("service") or service_key).strip().lower(),
                     str(row.get("identifier") or identifier_value).strip(),
                 )
@@ -3169,10 +3245,14 @@ class ComposeWorkspaceHistoryWidget(LoginRequiredMixin, View):
 
         serialized_rows = []
         for message in visible_rows:
-            identifier_obj = getattr(getattr(message, "session", None), "identifier", None)
+            identifier_obj = getattr(
+                getattr(message, "session", None), "identifier", None
+            )
             person = getattr(identifier_obj, "person", None)
             service_key = _default_service(getattr(identifier_obj, "service", "") or "")
-            identifier_value = str(getattr(identifier_obj, "identifier", "") or "").strip()
+            identifier_value = str(
+                getattr(identifier_obj, "identifier", "") or ""
+            ).strip()
             urls = _compose_urls(
                 service_key,
                 identifier_value,
@@ -3187,7 +3267,9 @@ class ComposeWorkspaceHistoryWidget(LoginRequiredMixin, View):
                     "service": service_key,
                     "service_label": _service_label(service_key),
                     "outgoing": _is_outgoing(message),
-                    "direction_label": "Outgoing" if _is_outgoing(message) else "Incoming",
+                    "direction_label": "Outgoing"
+                    if _is_outgoing(message)
+                    else "Incoming",
                     "display_ts": _format_ts_datetime_label(int(message.ts or 0)),
                     "text_preview": _history_preview_text(message.text or ""),
                     "compose_widget_url": urls["widget_url"],
@@ -3449,7 +3531,9 @@ class ComposeContactMatchWidget(ComposeContactMatch):
             return render(
                 request,
                 self.widget_template,
-                self._widget_context(request, "Select a person or create one.", "warning"),
+                self._widget_context(
+                    request, "Select a person or create one.", "warning"
+                ),
             )
         row = PersonIdentifier.objects.filter(
             user=request.user, service=service, identifier=identifier
@@ -3465,7 +3549,9 @@ class ComposeContactMatchWidget(ComposeContactMatch):
                 row.save(update_fields=["person"])
                 message = f"Re-linked {identifier} ({service}) to {person.name}."
             else:
-                message = f"{identifier} ({service}) is already linked to {person.name}."
+                message = (
+                    f"{identifier} ({service}) is already linked to {person.name}."
+                )
         linked_companions = 0
         skipped_companions = 0
         if service == "signal":
@@ -3476,7 +3562,10 @@ class ComposeContactMatchWidget(ComposeContactMatch):
                 ).first()
                 if existing is None:
                     PersonIdentifier.objects.create(
-                        user=request.user, person=person, service="signal", identifier=candidate
+                        user=request.user,
+                        person=person,
+                        service="signal",
+                        identifier=candidate,
                     )
                     linked_companions += 1
                     continue

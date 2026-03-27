@@ -329,6 +329,19 @@ async def apply_read_receipts(
         )
     else:
         rows = []
+    if not rows and ts_values:
+        normalized_ts_values = [
+            (int(value) * 1000 if int(value) < 10**12 else int(value))
+            for value in ts_values
+        ]
+        if normalized_ts_values != ts_values:
+            rows = await sync_to_async(list)(
+                Message.objects.filter(
+                    user=user,
+                    session__identifier=identifier,
+                    ts__in=normalized_ts_values,
+                ).select_related("session")
+            )
     # WhatsApp (neonize) receipts carry hex message IDs, not timestamps.
     # Fall back to source_message_id matching when timestamp lookup yields nothing.
     if not rows and raw_ids:
@@ -476,9 +489,11 @@ async def apply_reaction(
                 match_strategy = "local_message_id"
         if target is None:
             target = await sync_to_async(
-                lambda: queryset.filter(source_message_id=target_uuid)
-                .order_by("-ts")
-                .first()
+                lambda: (
+                    queryset.filter(source_message_id=target_uuid)
+                    .order_by("-ts")
+                    .first()
+                )
             )()
             if target is not None:
                 match_strategy = "source_message_id"
@@ -720,9 +735,11 @@ async def _resolve_message_target(
                 match_strategy = "local_message_id"
         if target is None:
             target = await sync_to_async(
-                lambda: queryset.filter(source_message_id=target_uuid)
-                .order_by("-ts")
-                .first()
+                lambda: (
+                    queryset.filter(source_message_id=target_uuid)
+                    .order_by("-ts")
+                    .first()
+                )
             )()
             if target is not None:
                 match_strategy = "source_message_id"
@@ -1075,7 +1092,8 @@ async def save_bridge_ref(
     for item in existing:
         current = dict(item or {})
         same_xmpp = merged_row["xmpp_message_id"] and (
-            str(current.get("xmpp_message_id") or "").strip() == merged_row["xmpp_message_id"]
+            str(current.get("xmpp_message_id") or "").strip()
+            == merged_row["xmpp_message_id"]
         )
         same_upstream = merged_row["upstream_message_id"] and (
             str(current.get("upstream_message_id") or "").strip()

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from django.conf import settings
 from django.test import TestCase
 from django.urls import reverse
 
@@ -42,6 +43,11 @@ class AutheliaSSOTests(TestCase):
         response = self.client.get(reverse("home"), REMOTE_USER="m")
         self.assertEqual(200, response.status_code)
         self.assertEqual(str(self.user.pk), self.client.session.get("_auth_user_id"))
+
+    def test_loopback_hosts_are_allowed_for_internal_bridges(self):
+        self.assertIn("localhost", settings.ALLOWED_HOSTS)
+        self.assertIn("127.0.0.1", settings.ALLOWED_HOSTS)
+        self.assertIn("::1", settings.ALLOWED_HOSTS)
 
     def test_security_page_reports_authelia_state(self):
         response = self.client.get(

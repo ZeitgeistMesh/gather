@@ -17,7 +17,15 @@ from django.utils import timezone
 from django.views import View
 
 from core.gateway import data_entry as data_entry_gateway
-from core.models import DataEntryDefinition, DataEntryEntry, DataEntryRun
+from core.models import (
+    DataEntryDefinition,
+    DataEntryEntry,
+    DataEntryEntryTag,
+    DataEntryGroup,
+    DataEntryRun,
+    OpenCodeServer,
+    OpenCodeSessionLink,
+)
 
 
 def _format_adherence(seconds) -> str | None:
@@ -38,6 +46,73 @@ def _format_adherence(seconds) -> str | None:
 
 GATHER_GRAPH_WS_TOKEN_SALT = "gather-graphs-ws-v1"
 GATHER_ASSET_VERSION = "20260321c"
+DEFAULT_GATHER_GROUP_NAME = "Default"
+DEFAULT_GATHER_GROUP_SLUG = "default"
+
+
+def _normalize_gather_group_name(value: str) -> str:
+    return " ".join(str(value or "").strip().split()).lower()
+
+
+def _ensure_default_gather_group(user):
+    group = (
+        DataEntryGroup.objects.filter(
+            user=user,
+            normalized_name=DEFAULT_GATHER_GROUP_SLUG,
+        )
+        .order_by("id")
+        .first()
+    )
+    if group is not None:
+        return group
+    return DataEntryGroup.objects.create(
+        user=user,
+        name=DEFAULT_GATHER_GROUP_NAME,
+        normalized_name=DEFAULT_GATHER_GROUP_SLUG,
+    )
+
+
+def _normalize_legacy_gather_state(user):
+    default_group = _ensure_default_gather_group(user)
+    DataEntryDefinition.objects.filter(user=user, group__isnull=True).update(
+        group=default_group,
+        updated_at=timezone.now(),
+    )
+    return default_group
+
+
+def _all_gather_groups_for_user(user):
+    _normalize_legacy_gather_state(user)
+    return list(
+        DataEntryGroup.objects.filter(user=user)
+        .select_related("opencode_session", "opencode_session__server")
+        .order_by("name", "id")
+    )
+
+
+def _normalize_data_tag_name(value: str) -> str:
+    return " ".join(str(value or "").strip().split()).lower()
+
+
+def _entries_for_group(user, group, *, query: str = ""):
+    queryset = (
+        DataEntryEntry.objects.filter(user=user, definition__group=group)
+        .select_related("definition", "run")
+        .prefetch_related("tags")
+        .order_by("-created_at")
+    )
+    term = str(query or "").strip()
+    if term:
+        queryset = queryset.filter(definition__name__icontains=term)
+    rows = list(queryset[:100])
+    for row in rows:
+        row.has_ai_output = bool(
+            str(getattr(row, "transformed_text", "") or "").strip()
+            and str(getattr(row, "transformed_text", "") or "").strip()
+            != str(getattr(row, "original_text", "") or "").strip()
+        )
+        row.tag_rows = list(row.tags.all())
+    return rows
 
 
 def _versioned_gather_asset(path: str) -> str:
@@ -201,7 +276,9 @@ def _coerce_time_range(range_key: str, from_iso: str = "", to_iso: str = ""):
     return normalized, start, now
 
 
-def _numeric_points_for_definition(definition, *, range_key: str, from_iso: str = "", to_iso: str = ""):
+def _numeric_points_for_definition(
+    definition, *, range_key: str, from_iso: str = "", to_iso: str = ""
+):
     normalized_range, start, end = _coerce_time_range(range_key, from_iso, to_iso)
     queryset = DataEntryEntry.objects.filter(
         user=definition.user,
@@ -217,10 +294,16 @@ def _numeric_points_for_definition(definition, *, range_key: str, from_iso: str 
         payload = dict(row.structured_payload or {})
         # Session log: emit one point per reading (all readings within the session)
         if definition.entry_type == DataEntryDefinition.EntryType.SESSION_LOG:
-            for group in (payload.get("groups") or []):
-                for reading in (group.get("readings") or []):
+            for group in payload.get("groups") or []:
+                for reading in group.get("readings") or []:
                     try:
-                        points.append({"ts": row.created_at, "value": float(reading), "entry_id": str(row.id)})
+                        points.append(
+                            {
+                                "ts": row.created_at,
+                                "value": float(reading),
+                                "entry_id": str(row.id),
+                            }
+                        )
                     except (TypeError, ValueError):
                         continue
             continue
@@ -244,7 +327,9 @@ def _numeric_points_for_definition(definition, *, range_key: str, from_iso: str 
             raw_ts = (item or {}).get("captured_at") or ""
             if raw_ts:
                 try:
-                    timestamp = datetime.fromisoformat(str(raw_ts).replace("Z", "+00:00"))
+                    timestamp = datetime.fromisoformat(
+                        str(raw_ts).replace("Z", "+00:00")
+                    )
                     if timezone.is_naive(timestamp):
                         timestamp = timezone.make_aware(
                             timestamp,
@@ -531,14 +616,24 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
     )
 
     @classmethod
-    def _split_schedule(cls, schedule_expression: str) -> tuple[str, str, str, str, str]:
+    def _split_schedule(
+        cls, schedule_expression: str
+    ) -> tuple[str, str, str, str, str]:
         value = str(schedule_expression or "").strip()
         daily_time = data_entry_gateway.parse_daily_time_expression(value)
         if daily_time is not None:
-            return "daily_time", "", "hours", f"{daily_time.hour:02d}", f"{daily_time.minute:02d}"
+            return (
+                "daily_time",
+                "",
+                "hours",
+                f"{daily_time.hour:02d}",
+                f"{daily_time.minute:02d}",
+            )
         if not value:
             return "custom", "", "hours", "", ""
-        interval_value, interval_unit = data_entry_gateway.split_interval_schedule_expression(value)
+        interval_value, interval_unit = (
+            data_entry_gateway.split_interval_schedule_expression(value)
+        )
         if interval_value and interval_unit:
             return "custom", interval_value, interval_unit, "", ""
         return "custom", "", "hours", "", ""
@@ -583,7 +678,11 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
                 default=None,
             )
             if persist_amount is None:
-                return False, fallback_amount, "Persist amount must be a whole number 0 or greater."
+                return (
+                    False,
+                    fallback_amount,
+                    "Persist amount must be a whole number 0 or greater.",
+                )
             return True, int(persist_amount), ""
         persist_amount = data_entry_gateway.normalize_persist_amount(
             request.POST.get("persist_amount"),
@@ -594,12 +693,29 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
         return False, int(persist_amount), ""
 
     @classmethod
-    def build_context_for_user(cls, user):
+    def build_context_for_user(cls, user, *, group=None):
+        default_group = _normalize_legacy_gather_state(user)
+        current_group = group or default_group
         definitions = list(
-            DataEntryDefinition.objects.filter(user=user).order_by(
-                "schedule_expression", "sort_order", "name"
+            DataEntryDefinition.objects.filter(user=user, group=current_group)
+            .select_related(
+                "group",
+                "group__opencode_session",
+                "group__opencode_session__server",
+                "opencode_session",
+                "opencode_session__server",
             )
+            .order_by("schedule_expression", "sort_order", "name")
         )
+        gather_groups = _all_gather_groups_for_user(user)
+        opencode_sessions = list(
+            OpenCodeSessionLink.objects.filter(user=user, active=True)
+            .select_related("server")
+            .order_by("server__name", "name")
+        )
+        opencode_server_count = OpenCodeServer.objects.filter(
+            user=user, active=True
+        ).count()
         for row in definitions:
             row.schedule_display = data_entry_gateway.describe_schedule_expression(
                 row.schedule_expression
@@ -619,8 +735,15 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
             ) = cls._split_schedule(row.schedule_expression)
             row.persist_enabled = data_entry_gateway.definition_persist_enabled(row)
             row.persist_amount = data_entry_gateway.definition_persist_amount(row)
+            row.opencode = data_entry_gateway.definition_opencode_config(row)
+            row.opencode_enabled = bool(row.opencode)
+            row.opencode_mode = str(
+                (row.opencode or {}).get("mode") or data_entry_gateway.ADAPTER_MODE_LIVE
+            )
+            row.opencode_source = str((row.opencode or {}).get("source") or "")
         # Mark which definitions share a schedule so the template can show reorder buttons.
         from collections import Counter
+
         schedule_counts = Counter(
             d.schedule_expression for d in definitions if d.schedule_expression
         )
@@ -630,6 +753,7 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
             )
         recent_runs = list(
             DataEntryRun.objects.filter(user=user)
+            .filter(definition__group=current_group)
             .select_related("definition", "entry")
             .order_by("-updated_at")[:20]
         )
@@ -651,6 +775,7 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
         active_run = (
             DataEntryRun.objects.filter(
                 user=user,
+                definition__group=current_group,
                 status__in=data_entry_gateway.ACTIVE_RUN_STATUSES,
             )
             .select_related("definition")
@@ -662,29 +787,80 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
                 status=DataEntryRun.Status.SCHEDULED,
             ).count()
         from core.models import UserGatewayProfile
+
         gateway_profile, _ = UserGatewayProfile.objects.get_or_create(user=user)
         return {
             "definitions": definitions,
+            "current_group": current_group,
+            "current_group_is_default": (
+                str(current_group.normalized_name or "").strip().lower()
+                == DEFAULT_GATHER_GROUP_SLUG
+            ),
+            "group_count": len(gather_groups),
             "recent_runs": recent_runs,
             "active_run": active_run,
             "schedule_examples": ("15m", "2h", "1d", "hourly", "daily"),
             "schedule_units": cls.SCHEDULE_UNIT_CHOICES,
             "schedule_suggestions": cls.CUSTOM_SCHEDULE_SUGGESTIONS,
             "entry_type_choices": DataEntryDefinition.EntryType.choices,
+            "gather_groups": gather_groups,
+            "opencode_sessions": opencode_sessions,
+            "opencode_server_count": opencode_server_count,
             "prompt_help_text": data_entry_gateway.PROMPT_HELP_TEXT,
+            "adapter_mode_choices": data_entry_gateway.ADAPTER_MODE_CHOICES,
             "entry_type_help": cls.ENTRY_TYPE_HELP,
             "gateway_profile": gateway_profile,
             "now": timezone.now(),
         }
 
-    def _context(self, request):
-        return self.build_context_for_user(request.user)
+    def _group_for_request(self, request, *, group_id=None):
+        if group_id:
+            return get_object_or_404(DataEntryGroup, id=group_id, user=request.user)
+        group_id = str(request.POST.get("current_group_id") or "").strip()
+        if not group_id:
+            return _ensure_default_gather_group(request.user)
+        return get_object_or_404(DataEntryGroup, id=group_id, user=request.user)
 
-    def get(self, request):
-        template_name = (
-            self.partial_template_name if getattr(request, "htmx", False) else self.template_name
+    def _redirect_for_group(self, group):
+        if group is None:
+            return redirect("data_entry_settings")
+        return redirect("data_entry_group_settings", group_id=group.id)
+
+    def _context(self, request, *, group=None):
+        resolved_group = group or self._group_for_request(request)
+        context = self.build_context_for_user(request.user, group=resolved_group)
+        context["page_url"] = reverse(
+            "data_entry_group_settings", kwargs={"group_id": resolved_group.id}
         )
-        return render(request, template_name, self._context(request))
+        context["group_picker_url"] = reverse("data_entry_group_index")
+        return context
+
+    def _root_get(self, request):
+        groups = _all_gather_groups_for_user(request.user)
+        default_group = _ensure_default_gather_group(request.user)
+        if len(groups) == 1 and int(groups[0].id) == int(default_group.id):
+            return redirect("data_entry_group_settings", group_id=default_group.id)
+        return render(
+            request,
+            "pages/data-entry-groups.html",
+            {
+                "gather_groups": groups,
+                "default_group_id": int(default_group.id),
+                "modules_agents_url": reverse("modules_agents_settings"),
+            },
+        )
+
+    def get(self, request, *args, **kwargs):
+        group_id = str(kwargs.get("group_id") or "").strip()
+        if not group_id:
+            return self._root_get(request)
+        group = get_object_or_404(DataEntryGroup, id=group_id, user=request.user)
+        template_name = (
+            self.partial_template_name
+            if getattr(request, "htmx", False)
+            else self.template_name
+        )
+        return render(request, template_name, self._context(request, group=group))
 
     def _notify_response(self, request, responses, *, level=messages.INFO):
         message_text = "\n".join(str(line) for line in responses if str(line).strip())
@@ -715,21 +891,47 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
             return self._notify_response(request, result.responses, level=level)
         for line in result.responses:
             messages.add_message(request, level, line)
-        return redirect("data_entry_settings")
+        group = self._group_for_request(request)
+        return self._redirect_for_group(group)
 
-    def post(self, request):
+    def post(self, request, *args, **kwargs):
         action = str(request.POST.get("action") or "").strip()
+        current_group = self._group_for_request(
+            request,
+            group_id=str(kwargs.get("group_id") or "").strip() or None,
+        )
         schedule_mode = str(request.POST.get("schedule_mode") or "daily_time").strip()
         daily_time_selected = schedule_mode == "daily_time"
         interval_value_entered = str(
             request.POST.get("schedule_interval_value") or ""
         ).strip()
 
+        if action == "group_create":
+            name = " ".join(str(request.POST.get("name") or "").strip().split())
+            normalized_name = _normalize_gather_group_name(name)
+            if not normalized_name:
+                messages.error(request, "Group name is required.")
+                return redirect("data_entry_group_index")
+            group, created = DataEntryGroup.objects.get_or_create(
+                user=request.user,
+                normalized_name=normalized_name,
+                defaults={
+                    "name": name,
+                },
+            )
+            if created:
+                messages.success(request, f"Created gather group '{group.name}'.")
+            else:
+                messages.info(request, f"Using existing gather group '{group.name}'.")
+            return redirect("data_entry_group_index")
+
         if action == "definition_create":
             schedule_expression = self._resolve_schedule_expression(request)
-            persist_enabled, persist_amount, persist_error = self._resolve_persist_configuration(
-                request,
-                fallback_amount=1,
+            persist_enabled, persist_amount, persist_error = (
+                self._resolve_persist_configuration(
+                    request,
+                    fallback_amount=1,
+                )
             )
             if daily_time_selected and not schedule_expression:
                 if getattr(request, "htmx", False):
@@ -739,16 +941,20 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
                         level=messages.ERROR,
                     )
                 messages.error(request, "Enter a valid daily time.")
-                return redirect("data_entry_settings")
-            if (not daily_time_selected) and interval_value_entered and not schedule_expression:
+                return self._redirect_for_group(current_group)
+            if (
+                (not daily_time_selected)
+                and interval_value_entered
+                and not schedule_expression
+            ):
                 if getattr(request, "htmx", False):
                     return self._notify_response(
                         request,
                         ["Enter a valid custom interval."],
                         level=messages.ERROR,
-                )
+                    )
                 messages.error(request, "Enter a valid custom interval.")
-                return redirect("data_entry_settings")
+                return self._redirect_for_group(current_group)
             if persist_error:
                 if getattr(request, "htmx", False):
                     return self._notify_response(
@@ -757,11 +963,12 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
                         level=messages.ERROR,
                     )
                 messages.error(request, persist_error)
-                return redirect("data_entry_settings")
+                return self._redirect_for_group(current_group)
             result = async_to_sync(data_entry_gateway.create_definition)(
                 request.user,
                 name=str(request.POST.get("name") or "").strip(),
                 entry_type=str(request.POST.get("entry_type") or "").strip(),
+                group=current_group,
                 schedule_expression=schedule_expression,
                 description=str(request.POST.get("description") or "").strip(),
                 default_prompt=str(request.POST.get("default_prompt") or "").strip(),
@@ -795,10 +1002,32 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
                 id=request.POST.get("definition_id"),
                 user=request.user,
             )
+            group = current_group
+            group_id = str(request.POST.get("group_id") or "").strip()
+            if group_id:
+                group = get_object_or_404(
+                    DataEntryGroup,
+                    id=group_id,
+                    user=request.user,
+                )
+            opencode_session = None
+            opencode_session_id = str(
+                request.POST.get("opencode_session_link_id") or ""
+            ).strip()
+            if opencode_session_id:
+                opencode_session = get_object_or_404(
+                    OpenCodeSessionLink,
+                    id=opencode_session_id,
+                    user=request.user,
+                )
             schedule_expression = self._resolve_schedule_expression(request)
-            persist_enabled, persist_amount, persist_error = self._resolve_persist_configuration(
-                request,
-                fallback_amount=data_entry_gateway.definition_persist_amount(definition),
+            persist_enabled, persist_amount, persist_error = (
+                self._resolve_persist_configuration(
+                    request,
+                    fallback_amount=data_entry_gateway.definition_persist_amount(
+                        definition
+                    ),
+                )
             )
             if daily_time_selected and not schedule_expression:
                 if getattr(request, "htmx", False):
@@ -808,8 +1037,12 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
                         level=messages.ERROR,
                     )
                 messages.error(request, "Enter a valid daily time.")
-                return redirect("data_entry_settings")
-            if (not daily_time_selected) and interval_value_entered and not schedule_expression:
+                return self._redirect_for_group(current_group)
+            if (
+                (not daily_time_selected)
+                and interval_value_entered
+                and not schedule_expression
+            ):
                 if getattr(request, "htmx", False):
                     return self._notify_response(
                         request,
@@ -817,21 +1050,24 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
                         level=messages.ERROR,
                     )
                 messages.error(request, "Enter a valid custom interval.")
-                return redirect("data_entry_settings")
+                return self._redirect_for_group(current_group)
             if schedule_expression and (
-                data_entry_gateway.parse_schedule_expression(schedule_expression) is None
+                data_entry_gateway.parse_schedule_expression(schedule_expression)
+                is None
             ):
                 if getattr(request, "htmx", False):
                     return self._notify_response(
                         request,
-                        ["Unknown schedule. Try a daily time or a custom interval like every 4 hours."],
+                        [
+                            "Unknown schedule. Try a daily time or a custom interval like every 4 hours."
+                        ],
                         level=messages.ERROR,
                     )
                 messages.error(
                     request,
                     "Unknown schedule. Try a daily time or a custom interval like every 4 hours.",
                 )
-                return redirect("data_entry_settings")
+                return self._redirect_for_group(current_group)
             if persist_error:
                 if getattr(request, "htmx", False):
                     return self._notify_response(
@@ -840,7 +1076,7 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
                         level=messages.ERROR,
                     )
                 messages.error(request, persist_error)
-                return redirect("data_entry_settings")
+                return self._redirect_for_group(current_group)
             definition.schedule_expression = schedule_expression
             definition.default_ai_enabled = bool(
                 request.POST.get("default_ai_enabled") or ""
@@ -849,10 +1085,25 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
                 request.POST.get("default_prompt") or ""
             ).strip()
             definition.description = str(request.POST.get("description") or "").strip()
+            definition.group = group
+            definition.opencode_session = opencode_session
             definition.settings = data_entry_gateway.definition_settings_with_persist(
                 definition.settings,
                 persist_enabled=persist_enabled,
                 persist_amount=persist_amount,
+            )
+            definition.settings = data_entry_gateway.definition_settings_with_opencode(
+                definition.settings,
+                enabled=(
+                    definition.entry_type == DataEntryDefinition.EntryType.STRING
+                    and bool(request.POST.get("opencode_enabled") or "")
+                    and bool(opencode_session or (group and group.opencode_session_id))
+                ),
+                base_url="",
+                session_id="",
+                username="",
+                password="",
+                mode=str(request.POST.get("opencode_mode") or "").strip(),
             )
             definition.schedule_window_start = self._resolve_window_hour(
                 request.POST.get("schedule_window_start")
@@ -866,6 +1117,8 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
                     "default_ai_enabled",
                     "default_prompt",
                     "description",
+                    "group",
+                    "opencode_session",
                     "settings",
                     "schedule_window_start",
                     "schedule_window_end",
@@ -920,7 +1173,9 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
                 request.user,
                 name=definition.name,
             )
-            return self._emit_result(request, result, level=messages.WARNING, notify_xmpp=True)
+            return self._emit_result(
+                request, result, level=messages.WARNING, notify_xmpp=True
+            )
 
         if action == "definition_purge_records":
             definition = get_object_or_404(
@@ -950,6 +1205,10 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
             result = async_to_sync(data_entry_gateway.cancel_run)(request.user)
             return self._emit_result(request, result, notify_xmpp=True)
 
+        if action == "run_active_adapter":
+            result = async_to_sync(data_entry_gateway.run_active_adapter)(request.user)
+            return self._emit_result(request, result, notify_xmpp=False)
+
         if action == "definition_reorder":
             definition = get_object_or_404(
                 DataEntryDefinition,
@@ -961,12 +1220,19 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
                 DataEntryDefinition.objects.filter(
                     user=request.user,
                     schedule_expression=definition.schedule_expression,
-                ).exclude(schedule_expression="").order_by("sort_order", "name")
+                )
+                .exclude(schedule_expression="")
+                .order_by("sort_order", "name")
             )
-            idx = next((i for i, d in enumerate(siblings) if d.id == definition.id), None)
+            idx = next(
+                (i for i, d in enumerate(siblings) if d.id == definition.id), None
+            )
             if idx is not None and direction == "up" and idx > 0:
                 swap = siblings[idx - 1]
-                definition.sort_order, swap.sort_order = swap.sort_order, definition.sort_order
+                definition.sort_order, swap.sort_order = (
+                    swap.sort_order,
+                    definition.sort_order,
+                )
                 # Ensure distinct values if they're equal
                 if definition.sort_order == swap.sort_order:
                     definition.sort_order = idx - 1
@@ -975,7 +1241,10 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
                 swap.save(update_fields=["sort_order", "updated_at"])
             elif idx is not None and direction == "down" and idx < len(siblings) - 1:
                 swap = siblings[idx + 1]
-                definition.sort_order, swap.sort_order = swap.sort_order, definition.sort_order
+                definition.sort_order, swap.sort_order = (
+                    swap.sort_order,
+                    definition.sort_order,
+                )
                 if definition.sort_order == swap.sort_order:
                     definition.sort_order = idx + 1
                     swap.sort_order = idx
@@ -991,10 +1260,13 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
 
         if action == "gateway_preferences":
             from core.models import UserGatewayProfile
+
             profile, _ = UserGatewayProfile.objects.get_or_create(user=request.user)
             profile.elitist_mode = request.POST.get("elitist_mode") == "1"
             profile.show_expert_tips = request.POST.get("show_expert_tips") == "1"
-            profile.save(update_fields=["elitist_mode", "show_expert_tips", "updated_at"])
+            profile.save(
+                update_fields=["elitist_mode", "show_expert_tips", "updated_at"]
+            )
             return self._emit_result(
                 request,
                 data_entry_gateway.DataEntryActionResult(
@@ -1031,7 +1303,93 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
                 level=messages.ERROR,
             )
         messages.error(request, "Unknown action.")
-        return redirect("data_entry_settings")
+        return self._redirect_for_group(current_group)
+
+
+class DataEntryDataPage(LoginRequiredMixin, View):
+    template_name = "pages/data-entry-data.html"
+    partial_template_name = "partials/gatherers/data-page-shell.html"
+
+    def _context(self, request, *, group):
+        query = str(request.GET.get("q") or "").strip()
+        entries = _entries_for_group(request.user, group, query=query)
+        return {
+            "current_group": group,
+            "page_url": reverse("data_entry_group_data", kwargs={"group_id": group.id}),
+            "settings_url": reverse(
+                "data_entry_group_settings", kwargs={"group_id": group.id}
+            ),
+            "search_query": query,
+            "entries": entries,
+        }
+
+    def get(self, request, *args, **kwargs):
+        group = get_object_or_404(
+            DataEntryGroup, id=kwargs.get("group_id"), user=request.user
+        )
+        template_name = (
+            self.partial_template_name
+            if getattr(request, "htmx", False)
+            else self.template_name
+        )
+        return render(request, template_name, self._context(request, group=group))
+
+    def post(self, request, *args, **kwargs):
+        group = get_object_or_404(
+            DataEntryGroup, id=kwargs.get("group_id"), user=request.user
+        )
+        action = str(request.POST.get("action") or "").strip()
+        if action == "tag_entry":
+            entry = get_object_or_404(
+                DataEntryEntry.objects.select_related("definition"),
+                id=request.POST.get("entry_id"),
+                user=request.user,
+                definition__group=group,
+            )
+            name = " ".join(str(request.POST.get("tag_name") or "").strip().split())
+            normalized = _normalize_data_tag_name(name)
+            if not normalized:
+                messages.error(request, "Tag name is required.")
+                return redirect("data_entry_group_data", group_id=group.id)
+            variant = str(
+                request.POST.get("content_variant")
+                or DataEntryEntryTag.ContentVariant.ORIGINAL
+            ).strip()
+            if variant not in {
+                DataEntryEntryTag.ContentVariant.ORIGINAL,
+                DataEntryEntryTag.ContentVariant.TRANSFORMED,
+            }:
+                variant = DataEntryEntryTag.ContentVariant.ORIGINAL
+            if (
+                variant == DataEntryEntryTag.ContentVariant.TRANSFORMED
+                and not str(entry.transformed_text or "").strip()
+            ):
+                messages.error(request, "AI output is not available for that record.")
+                return redirect("data_entry_group_data", group_id=group.id)
+            DataEntryEntryTag.objects.update_or_create(
+                user=request.user,
+                normalized_name=normalized,
+                defaults={
+                    "entry": entry,
+                    "name": name,
+                    "content_variant": variant,
+                },
+            )
+            messages.success(request, f"Saved tag '{name}'.")
+            return redirect("data_entry_group_data", group_id=group.id)
+        if action == "delete_tag":
+            tag = get_object_or_404(
+                DataEntryEntryTag.objects.select_related("entry", "entry__definition"),
+                id=request.POST.get("tag_id"),
+                user=request.user,
+                entry__definition__group=group,
+            )
+            tag_name = str(tag.name or "").strip()
+            tag.delete()
+            messages.success(request, f"Removed tag '{tag_name}'.")
+            return redirect("data_entry_group_data", group_id=group.id)
+        messages.error(request, "Unknown action.")
+        return redirect("data_entry_group_data", group_id=group.id)
 
 
 class GatherGraphsPage(LoginRequiredMixin, View):
@@ -1080,7 +1438,9 @@ class GatherGraphsLauncherWidget(LoginRequiredMixin, View):
                 "create_widget_url": reverse("gather_graphs_create_widget"),
                 "graphs_page_url": reverse("gather_graphs"),
                 "graph_types": GRAPH_TYPE_DEFINITIONS,
-                "widget_script_srcs": [_versioned_gather_asset("js/gather-graphs-widgets.js")],
+                "widget_script_srcs": [
+                    _versioned_gather_asset("js/gather-graphs-widgets.js")
+                ],
                 "range_options": (
                     ("24h", "24 hours"),
                     ("7d", "7 days"),
@@ -1095,6 +1455,12 @@ class GatherGraphsLauncherWidget(LoginRequiredMixin, View):
 
 class GatherGraphsSetupWidget(LoginRequiredMixin, View):
     def get(self, request):
+        context = {
+            "manage_widget_url": reverse("gather_graphs_manage_widget"),
+            "create_widget_url": reverse("gather_graphs_create_widget"),
+        }
+        if getattr(request, "htmx", False) or request.GET.get("fragment"):
+            return render(request, "partials/gather-graphs-setup-widget.html", context)
         return render(
             request,
             "mixins/wm/widget.html",
@@ -1104,8 +1470,7 @@ class GatherGraphsSetupWidget(LoginRequiredMixin, View):
                 "window_content": "partials/gather-graphs-setup-widget.html",
                 "widget_icon": "fa-solid fa-sliders",
                 "widget_options": 'gs-w="4" gs-h="5" gs-x="8" gs-y="5"',
-                "manage_widget_url": reverse("gather_graphs_manage_widget"),
-                "create_widget_url": reverse("gather_graphs_create_widget"),
+                **context,
             },
         )
 
@@ -1126,7 +1491,9 @@ class GatherGraphsCreateWidget(LoginRequiredMixin, View):
                 "prompt_help_text": context["prompt_help_text"],
                 "schedule_suggestions": context["schedule_suggestions"],
                 "schedule_units": context["schedule_units"],
-                "widget_script_srcs": [_versioned_gather_asset("js/gather-setup-widgets.js")],
+                "widget_script_srcs": [
+                    _versioned_gather_asset("js/gather-setup-widgets.js")
+                ],
             },
         )
 
@@ -1139,7 +1506,7 @@ class GatherGraphsManageWidget(LoginRequiredMixin, View):
             "active_run": context["active_run"],
             "gather_page_url": reverse("data_entry_settings"),
         }
-        if request.GET.get("fragment"):
+        if getattr(request, "htmx", False) or request.GET.get("fragment"):
             return render(request, "partials/gather-graphs-manage-widget.html", ctx)
         return render(
             request,
@@ -1211,7 +1578,9 @@ class GatherGraphsViewerWidget(LoginRequiredMixin, View):
                     "custom": "Custom range",
                 }.get(range_key, "Last 90 days"),
                 "gather_graph_ws_token": _gather_graph_ws_token(request.user),
-                "widget_script_srcs": [_versioned_gather_asset("js/gather-graphs-live.js")],
+                "widget_script_srcs": [
+                    _versioned_gather_asset("js/gather-graphs-live.js")
+                ],
             },
         )
 
@@ -1274,7 +1643,11 @@ class GatherGraphsChartWidget(LoginRequiredMixin, View):
                 }
             )
 
-        suffix = selected_definition.normalized_name if selected_definition is not None else "empty"
+        suffix = (
+            selected_definition.normalized_name
+            if selected_definition is not None
+            else "empty"
+        )
         chart_payload_script_id = f"gather-chart-payload-{uuid.uuid4().hex[:12]}"
         ctx = {
             "title": chart_payload["title"],
