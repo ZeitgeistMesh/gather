@@ -3,7 +3,7 @@
 ## Goal
 Provide trace-level visibility from ingress transport event to UI delivery/ack.
 
-## Why This Fits GIA
+## Why This Fits Gather
 - Multi-hop messaging systems require correlation IDs to debug reliably.
 
 ## Scope

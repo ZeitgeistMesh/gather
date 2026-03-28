@@ -202,7 +202,7 @@ class CommandRoutingSettings(LoginRequiredMixin, View):
                 _billing_gate_context(
                     gate=gate,
                     feature_title="Command Routing",
-                    feature_summary="Upgrade the GIA workspace in Hub to enable routing changes, approval rules, and egress fanout.",
+                    feature_summary="Upgrade the Gather workspace in Hub to enable routing changes, approval rules, and egress fanout.",
                 ),
                 status=403,
             )

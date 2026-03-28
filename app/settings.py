@@ -57,7 +57,9 @@ INSTALLED_APPS = [
     "cachalot",
 ]
 
-DEBUG_TOOLBAR_ENABLED = os.getenv("DEBUG_TOOLBAR_ENABLED", "false").lower() in TRUE_VALUES
+DEBUG_TOOLBAR_ENABLED = (
+    os.getenv("DEBUG_TOOLBAR_ENABLED", "false").lower() in TRUE_VALUES
+)
 
 if DEBUG_TOOLBAR_ENABLED:
     INSTALLED_APPS.extend(
@@ -73,7 +75,7 @@ CACHES = {
         "BACKEND": "django_redis.cache.RedisCache",
         # "LOCATION": "unix:///var/run/socks/redis.sock",
         # "LOCATION": f"redis://{REDIS_HOST}:{REDIS_PORT}",
-        "LOCATION": "unix:///var/run/gia-redis.sock",
+        "LOCATION": "unix:///var/run/gather-redis.sock",
         "OPTIONS": {
             "db": 10,
             # "parser_class": "django_redis.cache.RedisCache",

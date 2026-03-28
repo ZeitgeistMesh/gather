@@ -3,6 +3,7 @@ from __future__ import annotations
 from django.conf import settings
 from django.test import TestCase
 from django.urls import reverse
+from unittest.mock import patch
 
 from core.middleware.authelia import (
     SESSION_SECOND_FACTOR_KEY,
@@ -32,11 +33,56 @@ class AutheliaSSOTests(TestCase):
         self.assertEqual(str(self.user.pk), session.get("_auth_user_id"))
         self.assertEqual(SESSION_SOURCE_AUTHELIA, session.get(SESSION_SOURCE_KEY))
         self.assertEqual("m", session.get(SESSION_USERNAME_KEY))
-        self.assertTrue(session.get(SESSION_SECOND_FACTOR_KEY))
+        self.assertEqual(
+            bool(getattr(settings, "AUTHELIA_REQUIRE_SECOND_FACTOR", True)),
+            bool(session.get(SESSION_SECOND_FACTOR_KEY)),
+        )
 
     def test_unknown_remote_user_does_not_create_session(self):
         response = self.client.get(reverse("home"), HTTP_REMOTE_USER="unknown")
+        self.assertEqual(403, response.status_code)
+        self.assertNotIn("_auth_user_id", self.client.session)
+
+    @patch("core.middleware.authelia.hub_billing.fetch_entitlements_for_identity")
+    def test_granted_remote_user_is_auto_provisioned(self, fetch_entitlements):
+        fetch_entitlements.return_value = {
+            "ok": True,
+            "entitlements": {
+                "workspace": {"app_key": "gia", "name": "Gather workspace"},
+                "features": [],
+            },
+        }
+
+        response = self.client.get(
+            reverse("home"),
+            HTTP_REMOTE_USER="new-user",
+            HTTP_REMOTE_EMAIL="new-user@example.com",
+            HTTP_REMOTE_NAME="New User",
+        )
+
         self.assertEqual(200, response.status_code)
+        created = User.objects.get(username="new-user")
+        self.assertEqual("new-user@example.com", created.email)
+        self.assertEqual(str(created.pk), self.client.session.get("_auth_user_id"))
+
+    @patch("core.middleware.authelia.hub_billing.fetch_entitlements_for_identity")
+    def test_denied_remote_user_sees_access_feedback(self, fetch_entitlements):
+        fetch_entitlements.return_value = {
+            "ok": False,
+            "error": "project_access_denied",
+            "project": {"name": "Gather", "url": "https://gather.zm.is/"},
+        }
+
+        response = self.client.get(
+            reverse("home"),
+            HTTP_REMOTE_USER="denied-user",
+            HTTP_REMOTE_EMAIL="denied@example.com",
+        )
+
+        self.assertEqual(403, response.status_code)
+        self.assertContains(
+            response, "do not have access to Gather yet", status_code=403
+        )
         self.assertNotIn("_auth_user_id", self.client.session)
 
     def test_remote_user_cgi_variable_bootstraps_session(self):
@@ -58,7 +104,7 @@ class AutheliaSSOTests(TestCase):
             HTTP_REMOTE_EMAIL="m@example.com",
         )
         self.assertEqual(200, response.status_code)
-        self.assertContains(response, "This session is protected.")
+        self.assertContains(response, "Session protected.")
         self.assertContains(response, "Second factor required")
         self.assertContains(response, "Second factor satisfied")
         self.assertContains(response, "m@example.com")
@@ -67,3 +113,10 @@ class AutheliaSSOTests(TestCase):
             response,
             "https://auth.zm.is/settings/two-factor-authentication",
         )
+        if getattr(settings, "AUTHELIA_REQUIRE_SECOND_FACTOR", True):
+            self.assertContains(response, "Second-factor requirement satisfied.")
+        else:
+            self.assertContains(
+                response,
+                "This app does not currently require a second factor.",
+            )

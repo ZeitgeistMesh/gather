@@ -620,7 +620,7 @@
                       <label class="label is-size-7">Gather group</label>
                       <p class="help mb-0">{{ current_group.name }}</p>
                     </div>
-                    {% if row.entry_type == "string" %}
+                    {% if row.opencode_supported %}
                       <div class="field gia-gather-field-wide">
                         <label class="label is-size-7" for="opencode-enabled-{{ row.id }}">OpenCode adaptor</label>
                         <div class="control">

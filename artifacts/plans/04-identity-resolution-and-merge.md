@@ -3,7 +3,7 @@
 ## Goal
 Improve person graph quality by suggesting and applying safe merges across transport identifiers.
 
-## Why This Fits GIA
+## Why This Fits Gather
 - Core value of universal inbox depends on clean `Person` identity graph.
 
 ## Scope

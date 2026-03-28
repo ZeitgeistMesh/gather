@@ -1053,7 +1053,7 @@ TOOL_DEFS: dict[str, dict[str, Any]] = {
         "handler": tool_tasks_search,
     },
     "tasks.create": {
-        "description": "Create a canonical task inside GIA.",
+        "description": "Create a canonical task inside Gather.",
         "inputSchema": {
             "type": "object",
             "properties": {

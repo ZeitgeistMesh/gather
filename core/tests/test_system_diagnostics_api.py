@@ -225,3 +225,18 @@ class SystemDiagnosticsAPITests(TestCase):
         self.assertIn("trace-system-diag-2", content)
         self.assertIn("whatsapp", content)
         self.assertIn("presence_available", content)
+
+    @patch("core.views.system.get_trace_ids")
+    @patch("core.views.system.count_behavioral_events")
+    def test_system_settings_page_uses_theme_aware_diagnostics_output(
+        self, mocked_behavioral_count, mocked_trace_ids
+    ):
+        mocked_behavioral_count.return_value = 1
+        mocked_trace_ids.return_value = []
+
+        response = self.client.get(reverse("system_settings"))
+
+        self.assertEqual(200, response.status_code)
+        content = response.content.decode("utf-8")
+        self.assertIn("gia-readable-pre", content)
+        self.assertNotIn("#f7f7f7", content)

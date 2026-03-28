@@ -1,6 +1,6 @@
-# Manticore MCP Server (GIA)
+# Manticore MCP Server (Gather)
 
-This document describes the MCP server wired for task + memory operations in GIA.
+This document describes the MCP server wired for task + memory operations in Gather.
 
 ## Server entrypoint
 
@@ -30,7 +30,7 @@ Workspace config is in `/code/xf/.vscode/mcp.json`:
 
 `MANTICORE_HTTP_URL` is inherited from container environment so each deployment can set the correct reachable address.
 
-This allows MCP tool calls from VS Code to run against the live GIA container without requiring local Django dependencies.
+This allows MCP tool calls from VS Code to run against the live Gather container without requiring local Django dependencies.
 
 ## Implemented MCP tools
 
@@ -63,7 +63,7 @@ All MCP tool invocations are audit-logged in `core_mcptoolauditlog` (`MCPToolAud
 
 ## Runtime notes
 
-1. Ensure GIA services are running (`make run`).
+1. Ensure Gather services are running (`make run`).
 2. Start Manticore container:
    - `./utilities/memory/manage_manticore_container.sh up`
 3. Optional initial index:

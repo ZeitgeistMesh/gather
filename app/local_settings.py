@@ -39,6 +39,11 @@ def _project_switcher_items(
         url = str(entry.get("url") or "").strip()
         key = str(entry.get("key") or label.lower()).strip() or label.lower()
         default_item = defaults_by_key.get(key, {})
+        if default_item and label.lower() in {
+            key.lower(),
+            default_item.get("legacy_label", "").lower(),
+        }:
+            label = str(default_item.get("label") or label).strip()
         detail = str(
             entry.get("detail")
             or default_item.get("detail")
@@ -64,9 +69,9 @@ DOMAIN = getenv("DOMAIN", "example.com")
 URL = getenv("URL", f"https://{DOMAIN}")
 URL_HOST = urlparse(URL).hostname or ""
 DEBUG = getenv("DEBUG", "false").lower() in trues
-APP_NAME = (getenv("APP_NAME", "GIA") or "").strip() or "GIA"
+APP_NAME = (getenv("APP_NAME", "Gather") or "").strip() or "Gather"
 APP_SLUG = (getenv("APP_SLUG", "gia") or "").strip() or "gia"
-APP_SWITCHER_DETAIL = "Compose, gather, automation"
+APP_SWITCHER_DETAIL = "Gather, compose, automation"
 
 # Access control
 ALLOWED_HOSTS = _csv_env(
@@ -159,6 +164,7 @@ PROJECT_SWITCHER_ITEMS = _project_switcher_items(
             "label": "Hub",
             "url": "https://hub.zm.is/",
             "detail": "Identity, switching, billing",
+            "legacy_label": "Hub",
         }
     ],
 )

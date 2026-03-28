@@ -55,7 +55,7 @@ def main() -> int:
     def with_stack(base: str) -> str:
         return f"{base}_{stack_id}" if stack_id else base
 
-    unit_prefix = f"gia-{stack_id}" if stack_id else "gia"
+    unit_prefix = f"gather-{stack_id}" if stack_id else "gather"
     pod_ref = f"{unit_prefix}.pod"
     target_ref = f"{unit_prefix}.target"
     stack_offset_raw = str(env.get("GIA_STACK_PORT_OFFSET") or "").strip()
@@ -82,21 +82,21 @@ def main() -> int:
     app_db_basename = app_db_file.name
     sqlite_data_dir = abs_from(
         repo_root,
-        env.get("QUADLET_SQLITE_DATA_DIR", "./.podman/gia_sqlite_data"),
-        "./.podman/gia_sqlite_data",
+        env.get("QUADLET_SQLITE_DATA_DIR", "./.podman/gather_sqlite_data"),
+        "./.podman/gather_sqlite_data",
     )
     host_db_file = (sqlite_data_dir / app_db_basename).resolve()
     app_db_path_in_container = f"/conf/{app_db_basename}"
 
     redis_data_dir = abs_from(
         repo_root,
-        env.get("QUADLET_REDIS_DATA_DIR", "./.podman/gia_redis_data"),
-        "./.podman/gia_redis_data",
+        env.get("QUADLET_REDIS_DATA_DIR", "./.podman/gather_redis_data"),
+        "./.podman/gather_redis_data",
     )
     whatsapp_data_dir = abs_from(
         repo_root,
-        env.get("QUADLET_WHATSAPP_DATA_DIR", "./.podman/gia_whatsapp_data"),
-        "./.podman/gia_whatsapp_data",
+        env.get("QUADLET_WHATSAPP_DATA_DIR", "./.podman/gather_whatsapp_data"),
+        "./.podman/gather_whatsapp_data",
     )
 
     vrun_dir = Path("/code/vrun") / stack_id if stack_id else Path("/code/vrun")
@@ -129,10 +129,10 @@ def main() -> int:
 
     pod_unit = f"""
 [Unit]
-Description=GIA Pod
+Description=Gather Pod
 
 [Pod]
-PodName={with_stack('gia')}
+    PodName={with_stack("gather")}
 PublishPort={app_port}:8000
 PublishPort={signal_public_port}:8080
 
@@ -142,7 +142,7 @@ WantedBy=default.target
 
     target_unit = f"""
 [Unit]
-Description=GIA Stack Target
+Description=Gather Stack Target
 Wants={unit_prefix}-redis.service {unit_prefix}-signal.service {unit_prefix}-migration.service {unit_prefix}-collectstatic.service {unit_prefix}-app.service {unit_prefix}-asgi.service {unit_prefix}-ur.service {unit_prefix}-scheduling.service
 After={unit_prefix}-redis.service {unit_prefix}-signal.service {unit_prefix}-migration.service {unit_prefix}-collectstatic.service
 
@@ -152,14 +152,14 @@ WantedBy=default.target
 
     redis_unit = f"""
 [Unit]
-Description=GIA Redis
+Description=Gather Redis
 PartOf={target_ref}
 After=network-online.target
 Wants=network-online.target
 
 [Container]
 Image=docker.io/library/redis:latest
-ContainerName={with_stack('redis_gia')}
+        ContainerName={with_stack("redis_gather")}
 Pod={pod_ref}
 Volume={redis_conf}:/etc/redis.conf:ro
 Volume={redis_data_dir}:/data
@@ -176,14 +176,14 @@ WantedBy={target_ref}
 
     signal_unit = f"""
 [Unit]
-Description=GIA Signal API
+Description=Gather Signal API
 PartOf={target_ref}
 After=network-online.target
 Wants=network-online.target
 
 [Container]
 Image=docker.io/bbernhard/signal-cli-rest-api:latest
-ContainerName={with_stack('signal')}
+ContainerName={with_stack("signal")}
 Pod={pod_ref}
 Volume={signal_cli_dir}:/home/.local/share/signal-cli
 Environment=MODE=json-rpc
@@ -196,7 +196,7 @@ RestartSec=2
 WantedBy={target_ref}
 """
 
-    def gia_container(
+    def gather_container(
         name: str,
         container_name: str,
         command: str,
@@ -239,7 +239,7 @@ WantedBy={target_ref}
                     "Type=oneshot",
                     "RemainAfterExit=yes",
                     "TimeoutStartSec=0",
-                    f"ExecStartPre=/bin/sh -c 'for i in $(seq 1 60); do [ -S {vrun_dir}/gia-redis.sock ] && exit 0; sleep 1; done; exit 1'",
+                    f"ExecStartPre=/bin/sh -c 'for i in $(seq 1 60); do [ -S {vrun_dir}/gather-redis.sock ] && exit 0; sleep 1; done; exit 1'",
                 ]
             )
         else:
@@ -249,13 +249,13 @@ WantedBy={target_ref}
                     "RestartSec=2",
                 ]
             )
-        lines.extend(["", "[Install]", "WantedBy=gia.target"])
+        lines.extend(["", "[Install]", "WantedBy=gather.target"])
         lines[-1] = f"WantedBy={target_ref}"
         return "\n".join(lines)
 
-    migration_unit = gia_container(
-        "GIA Migration",
-        with_stack("migration_gia"),
+    migration_unit = gather_container(
+        "Gather Migration",
+        with_stack("migration_gather"),
         "sh -c '. /venv/bin/activate && python manage.py migrate --noinput'",
         include_uwsgi=False,
         include_whatsapp=False,
@@ -264,9 +264,9 @@ WantedBy={target_ref}
         one_shot=True,
     )
 
-    collectstatic_unit = gia_container(
-        "GIA Collectstatic",
-        with_stack("collectstatic_gia"),
+    collectstatic_unit = gather_container(
+        "Gather Collectstatic",
+        with_stack("collectstatic_gather"),
         "sh -c '. /venv/bin/activate && python manage.py collectstatic --noinput'",
         include_uwsgi=False,
         include_whatsapp=False,
@@ -275,9 +275,9 @@ WantedBy={target_ref}
         one_shot=True,
     )
 
-    app_unit = gia_container(
-        "GIA App",
-        with_stack("gia"),
+    app_unit = gather_container(
+        "Gather App",
+        with_stack("gather"),
         'sh -c \'if [ \\"$OPERATION\\" = \\"uwsgi\\" ] ; then . /venv/bin/activate && uwsgi --ini /conf/uwsgi.ini ; else . /venv/bin/activate && exec python manage.py runserver 0.0.0.0:8000; fi\'',
         include_uwsgi=True,
         include_whatsapp=True,
@@ -285,19 +285,19 @@ WantedBy={target_ref}
         requires=f"{unit_prefix}-collectstatic.service {unit_prefix}-redis.service {unit_prefix}-signal.service",
     )
 
-    asgi_unit = gia_container(
-        "GIA ASGI",
-        with_stack("asgi_gia"),
-        "sh -c 'rm -f /var/run/asgi-gia.sock && . /venv/bin/activate && python -m pip install --disable-pip-version-check -q uvicorn && python -m uvicorn app.asgi:application --uds /var/run/asgi-gia.sock --workers 1'",
+    asgi_unit = gather_container(
+        "Gather ASGI",
+        with_stack("asgi_gather"),
+        "sh -c 'rm -f /var/run/asgi-gather.sock && . /venv/bin/activate && python -m pip install --disable-pip-version-check -q uvicorn && python -m uvicorn app.asgi:application --uds /var/run/asgi-gather.sock --workers 1'",
         include_uwsgi=False,
         include_whatsapp=True,
         after=f"{unit_prefix}-collectstatic.service {unit_prefix}-redis.service {unit_prefix}-signal.service",
         requires=f"{unit_prefix}-collectstatic.service {unit_prefix}-redis.service {unit_prefix}-signal.service",
     )
 
-    ur_unit = gia_container(
-        "GIA Unified Router",
-        with_stack("ur_gia"),
+    ur_unit = gather_container(
+        "Gather Unified Router",
+        with_stack("ur_gather"),
         "sh -c '. /venv/bin/activate && python manage.py ur'",
         include_uwsgi=True,
         include_whatsapp=True,
@@ -305,9 +305,9 @@ WantedBy={target_ref}
         requires=f"{unit_prefix}-collectstatic.service {unit_prefix}-redis.service {unit_prefix}-signal.service",
     )
 
-    scheduling_unit = gia_container(
-        "GIA Scheduling",
-        with_stack("scheduling_gia"),
+    scheduling_unit = gather_container(
+        "Gather Scheduling",
+        with_stack("scheduling_gather"),
         "sh -c '. /venv/bin/activate && python manage.py scheduling'",
         include_uwsgi=True,
         include_whatsapp=False,

@@ -4,17 +4,17 @@ Watch for code changes and restart a target container.
 
 This script watches one or more directories (set via the `WATCH_PATHS`
 environment variable, comma-separated) and restarts the container named by
-`TARGET_CONTAINER` (defaults to `ur_gia`) when a filesystem change is detected.
+`TARGET_CONTAINER` (defaults to `ur_gather`) when a filesystem change is detected.
 
 Typical usage in this repo (examples are provided in `docker-compose.yml`):
 
   - To restart the runtime router (UR) when core code changes set:
       WATCH_PATHS=/code/core
-      TARGET_CONTAINER=ur_gia
+      TARGET_CONTAINER=ur_gather
 
   - To restart the scheduling command when app code changes set:
       WATCH_PATHS=/code/app
-      TARGET_CONTAINER=scheduling_gia
+      TARGET_CONTAINER=scheduling_gather
 
 If you need to force a restart manually (for example to refresh a running
 management command), you can "touch" any file under the watched path:
@@ -56,24 +56,24 @@ class ChangeHandler(FileSystemEventHandler):
             return
 
         self.last_restart = now
-        print(f'[{time.strftime("%H:%M:%S")}] Change detected: {path}', flush=True)
+        print(f"[{time.strftime('%H:%M:%S')}] Change detected: {path}", flush=True)
         time.sleep(1)
         self._restart_ur()
 
     def _restart_ur(self):
-        # Determine target container from environment (default `ur_gia`)
-        target = os.environ.get("TARGET_CONTAINER", "ur_gia")
-        print(f'[{time.strftime("%H:%M:%S")}] Restarting {target}...', flush=True)
+        # Determine target container from environment (default `ur_gather`)
+        target = os.environ.get("TARGET_CONTAINER", "ur_gather")
+        print(f"[{time.strftime('%H:%M:%S')}] Restarting {target}...", flush=True)
         # Try podman first (preferred in this setup), then docker
         cmd = f"podman restart {target} 2>/dev/null || docker restart {target} 2>/dev/null"
         result = subprocess.run(cmd, shell=True, capture_output=True)
         if result.returncode == 0:
             print(
-                f'[{time.strftime("%H:%M:%S")}] {target} restarted successfully',
+                f"[{time.strftime('%H:%M:%S')}] {target} restarted successfully",
                 flush=True,
             )
         else:
-            print(f'[{time.strftime("%H:%M:%S")}] {target} restart failed', flush=True)
+            print(f"[{time.strftime('%H:%M:%S')}] {target} restart failed", flush=True)
         time.sleep(1)
 
 
@@ -94,7 +94,7 @@ def main():
 
     observer.start()
     print(
-        f'[{time.strftime("%H:%M:%S")}] File watcher started. Monitoring for changes...',
+        f"[{time.strftime('%H:%M:%S')}] File watcher started. Monitoring for changes...",
         flush=True,
     )
 

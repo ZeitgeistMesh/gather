@@ -31,7 +31,7 @@
           hx-swap="outerHTML"
           hx-trigger="load delay:1800ms">
           {% csrf_token %}
-          <input type="hidden" name="device" value="{{ object.device|default:'GIA Device' }}" />
+          <input type="hidden" name="device" value="{{ object.device|default:'Gather Device' }}" />
           <input type="hidden" name="refresh" value="1" />
         </form>
       {% endif %}
@@ -45,8 +45,8 @@
             onclick="navigator.clipboard.writeText(this.nextElementSibling.innerText); return false;">
             Copy debug
           </button>
-          <article class="notification is-light" style="margin-top: 0.5rem; margin-bottom: 0;">
-            <pre class="is-size-7" style="white-space: pre-wrap; margin: 0;">{% for line in object.debug_lines %}{{ line }}
+          <article class="notification is-light gia-readable-surface" style="margin-top: 0.5rem; margin-bottom: 0;">
+            <pre class="is-size-7 gia-readable-pre" style="margin: 0;">{% for line in object.debug_lines %}{{ line }}
 {% endfor %}</pre>
           </article>
         </details>

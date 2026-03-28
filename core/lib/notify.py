@@ -11,7 +11,7 @@ log = logs.get_logger(__name__)
 def raw_sendmsg(msg, title=None, priority=None, tags=None, url=None, topic=None):
     if url is None:
         url = NTFY_URL
-    headers = {"Title": "GIA"}
+    headers = {"Title": "Gather"}
     if title:
         headers["Title"] = title
     if priority:

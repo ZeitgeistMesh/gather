@@ -2228,3 +2228,90 @@ html.gia-has-workspace-root {
 .gia-elitist-toggle input:checked ~ .gia-gather-toggle-copy {
   font-style: italic;
 }
+
+/* ── Readable content blocks ──────────────────────────────────────────────── */
+.gia-readable-surface pre,
+.gia-readable-surface code,
+.gia-readable-surface .input,
+.gia-readable-surface .textarea,
+.gia-readable-surface .select select {
+  color: var(--gia-text);
+}
+
+.gia-readable-surface .input,
+.gia-readable-surface .textarea,
+.gia-readable-surface .select select {
+  background-color: var(--gia-surface-2);
+  border-color: var(--gia-border);
+}
+
+.gia-readable-surface .input::placeholder,
+.gia-readable-surface .textarea::placeholder {
+  color: var(--gia-text-muted);
+}
+
+.gia-readable-surface .select select option {
+  background: var(--gia-surface-2);
+  color: var(--gia-text);
+}
+
+pre.gia-readable-pre,
+.gia-readable-pre,
+pre.gia-feedback-pre,
+.gia-feedback-pre {
+  white-space: pre-wrap;
+  background: var(--gia-surface-3) !important;
+  color: var(--gia-text) !important;
+  border: 1px solid var(--gia-border) !important;
+  padding: 0.75rem;
+  border-radius: 8px;
+}
+
+pre.gia-readable-pre,
+.gia-readable-pre {
+  overflow: auto;
+}
+
+.gia-readable-pre-scroll {
+  max-height: 20rem;
+}
+
+.gia-readable-pre-anywhere {
+  overflow-wrap: anywhere;
+}
+
+.gia-readable-surface pre:not(.gia-readable-pre):not(.gia-feedback-pre) {
+  background: var(--gia-surface-3) !important;
+  color: var(--gia-text) !important;
+  border: 1px solid var(--gia-border) !important;
+  border-radius: 8px;
+}
+
+.gia-feedback-pre-output {
+  max-height: 16rem;
+}
+
+.gia-feedback-pre {
+  max-height: 18rem;
+}
+
+.gia-feedback-card .textarea,
+.gia-feedback-card .select select,
+.gia-feedback-card .input {
+  color: var(--gia-text) !important;
+}
+
+.gia-feedback-card .textarea[disabled],
+.gia-feedback-card .select select[disabled],
+.gia-feedback-card .input[disabled] {
+  background-color: var(--gia-surface-3) !important;
+  border-color: var(--gia-border) !important;
+  color: var(--gia-text-muted) !important;
+  -webkit-text-fill-color: var(--gia-text-muted);
+  opacity: 1;
+}
+
+.gia-feedback-card .select select option {
+  background: var(--gia-surface-2);
+  color: var(--gia-text);
+}

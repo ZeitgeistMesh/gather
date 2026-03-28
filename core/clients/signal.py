@@ -1083,7 +1083,7 @@ class HandleMessage(Command):
                             c.stop_typing,
                         )
                     elif manip.mode == "notify":
-                        title = f"[GIA] Suggested message to {person_identifier.person.name}"
+                        title = f"[Gather] Suggested message to {person_identifier.person.name}"
                         manip.user.sendmsg(result, title=title)
                     elif manip.mode == "instant":
                         existing_queue = QueuedMessage.objects.filter(
@@ -1109,11 +1109,9 @@ class HandleMessage(Command):
                         )
                         url = settings.URL
                         content = (
-                            f"{result}\n\n"
-                            f"Accept: {url}{accept}\n"
-                            f"Reject: {url}{reject}"
+                            f"{result}\n\nAccept: {url}{accept}\nReject: {url}{reject}"
                         )
-                        title = f"[GIA] Suggested message to {person_identifier.person.name}"
+                        title = f"[Gather] Suggested message to {person_identifier.person.name}"
                         manip.user.sendmsg(content, title=title)
                 else:
                     log.error(f"Mode {manip.mode} is not implemented")
@@ -1287,16 +1285,26 @@ class SignalClient(ClientBase):
 
         for user in users:
             for group_row in group_rows:
-                group_id = str(group_row.get("id") or group_row.get("identifier") or "").strip()
-                group_name = str(group_row.get("name") or "").strip() or group_id or "Signal Group"
+                group_id = str(
+                    group_row.get("id") or group_row.get("identifier") or ""
+                ).strip()
+                group_name = (
+                    str(group_row.get("name") or "").strip()
+                    or group_id
+                    or "Signal Group"
+                )
                 if not group_id:
                     continue
 
                 # Ensure PersonIdentifier exists for this group
                 existing_pi = await sync_to_async(
-                    lambda: PersonIdentifier.objects.filter(
-                        user=user, service="signal", identifier=group_id
-                    ).select_related("person").first()
+                    lambda: (
+                        PersonIdentifier.objects.filter(
+                            user=user, service="signal", identifier=group_id
+                        )
+                        .select_related("person")
+                        .first()
+                    )
                 )()
                 if existing_pi is None:
                     person = await sync_to_async(Person.objects.create)(
@@ -1307,7 +1315,9 @@ class SignalClient(ClientBase):
                     )
                     self.log.info(
                         "[Signal] created group Person+PI group_id=%s name=%s user=%s",
-                        group_id, group_name, user.id,
+                        group_id,
+                        group_name,
+                        user.id,
                     )
                 # Never overwrite a manually-configured Person name
 
@@ -1358,11 +1368,15 @@ class SignalClient(ClientBase):
                 )
                 if is_auto and current_name != catalog_name:
                     await sync_to_async(
-                        lambda: Person.objects.filter(id=person.id).update(name=catalog_name)
+                        lambda: Person.objects.filter(id=person.id).update(
+                            name=catalog_name
+                        )
                     )()
                     self.log.info(
                         "[Signal] updated contact name identifier=%s %r -> %r",
-                        pi.identifier, current_name, catalog_name,
+                        pi.identifier,
+                        current_name,
+                        catalog_name,
                     )
 
     async def _refresh_runtime_catalog_safe(self) -> None:
@@ -1457,13 +1471,15 @@ class SignalClient(ClientBase):
                                 update_fields=update_fields
                             )
                         identifier_row = await sync_to_async(
-                            lambda: PersonIdentifier.objects.filter(
-                                user=message_row.user,
-                                service=self.service,
-                                identifier=recipient,
+                            lambda: (
+                                PersonIdentifier.objects.filter(
+                                    user=message_row.user,
+                                    service=self.service,
+                                    identifier=recipient,
+                                )
+                                .select_related("user", "person")
+                                .first()
                             )
-                            .select_related("user", "person")
-                            .first()
                         )()
                         if identifier_row is not None:
                             await history.save_bridge_ref(
@@ -1524,9 +1540,11 @@ class SignalClient(ClientBase):
                 return
             try:
                 identifier = await sync_to_async(
-                    lambda: PersonIdentifier.objects.filter(id=person_identifier_id)
-                    .select_related("user", "person")
-                    .first()
+                    lambda: (
+                        PersonIdentifier.objects.filter(id=person_identifier_id)
+                        .select_related("user", "person")
+                        .first()
+                    )
                 )()
                 if identifier is None:
                     transport.set_runtime_command_result(
@@ -1635,24 +1653,28 @@ class SignalClient(ClientBase):
             if not link.person_id:
                 continue
             group_pi = await sync_to_async(
-                lambda: PersonIdentifier.objects.filter(
-                    user=link.user,
-                    person=link.person,
-                    service=self.service,
-                    identifier__in=expanded,
-                )
-                .select_related("user", "person")
-                .first()
-            )()
-            if group_pi is None:
-                group_pi = await sync_to_async(
-                    lambda: PersonIdentifier.objects.filter(
+                lambda: (
+                    PersonIdentifier.objects.filter(
                         user=link.user,
                         person=link.person,
                         service=self.service,
+                        identifier__in=expanded,
                     )
                     .select_related("user", "person")
                     .first()
+                )
+            )()
+            if group_pi is None:
+                group_pi = await sync_to_async(
+                    lambda: (
+                        PersonIdentifier.objects.filter(
+                            user=link.user,
+                            person=link.person,
+                            service=self.service,
+                        )
+                        .select_related("user", "person")
+                        .first()
+                    )
                 )()
             if group_pi is not None and group_pi.id not in seen_ids:
                 seen_ids.add(group_pi.id)
@@ -1666,7 +1688,9 @@ class SignalClient(ClientBase):
         group_candidates: list[str] | None = None,
         extra_candidates: list[str] | None = None,
     ):
-        group_rows = await self._resolve_signal_group_identifiers(group_candidates or [])
+        group_rows = await self._resolve_signal_group_identifiers(
+            group_candidates or []
+        )
         if group_rows:
             return _dedupe_person_identifiers(group_rows)
         candidates = _identifier_candidates(
@@ -1706,9 +1730,7 @@ class SignalClient(ClientBase):
             if identifiers:
                 return _dedupe_person_identifiers(identifiers)
         candidate_digits = {_digits_only(value) for value in candidates}
-        candidate_digits.update(
-            _digits_only(value) for value in companion_candidates
-        )
+        candidate_digits.update(_digits_only(value) for value in companion_candidates)
         candidate_digits = {value for value in candidate_digits if value}
         if not candidate_digits:
             return []
@@ -1861,7 +1883,11 @@ class SignalClient(ClientBase):
                 continue
             if source_uuid and row_uuid and source_uuid == row_uuid:
                 return row_name
-            if source_number and row_number and _digits_only(source_number) == _digits_only(row_number):
+            if (
+                source_number
+                and row_number
+                and _digits_only(source_number) == _digits_only(row_number)
+            ):
                 return row_name
         return source_number or source_uuid or "?"
 
@@ -1914,9 +1940,7 @@ class SignalClient(ClientBase):
                         pending_attachments=list(zip(att_metas, fetch_tasks)),
                         source_ref={
                             "upstream_message_id": "",
-                            "upstream_author": str(
-                                source_uuid or source_number or ""
-                            ),
+                            "upstream_author": str(source_uuid or source_number or ""),
                             "upstream_ts": int(ts or 0),
                         },
                     )
@@ -1931,7 +1955,9 @@ class SignalClient(ClientBase):
             is_group = str(identifier.identifier or "").startswith("group.")
             xmpp_relay_text = relay_text
             if is_group and (source_uuid or source_number or source_name):
-                sender_label = source_name or self._group_sender_label(source_uuid, source_number)
+                sender_label = source_name or self._group_sender_label(
+                    source_uuid, source_number
+                )
                 if xmpp_relay_text:
                     xmpp_relay_text = f"{sender_label}: {xmpp_relay_text}"
                 else:
@@ -2010,7 +2036,9 @@ class SignalClient(ClientBase):
             (bridge or {}).get("upstream_author") or upstream_author or ""
         ).strip()
         try:
-            merged_upstream_ts = int((bridge or {}).get("upstream_ts") or upstream_ts or 0)
+            merged_upstream_ts = int(
+                (bridge or {}).get("upstream_ts") or upstream_ts or 0
+            )
         except Exception:
             merged_upstream_ts = int(upstream_ts or 0)
         try:
@@ -2609,7 +2637,9 @@ class SignalClient(ClientBase):
             or source_number
             or (identifiers[0].identifier if identifiers else "")
         )
-        source_chat_id = preferred_group_id or source_number or source_uuid or sender_key
+        source_chat_id = (
+            preferred_group_id or source_number or source_uuid or sender_key
+        )
         reply_ref = reply_sync.extract_reply_ref(self.service, payload)
         resolved_text_by_session = await self._relay_signal_inbound_to_xmpp(
             identifiers=identifiers,

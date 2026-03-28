@@ -117,7 +117,9 @@ class ComposeSendCapabilityTests(TestCase):
         )
 
         self.assertEqual(200, response.status_code)
-        self.assertContains(response, "<title>Compose Page · GIA</title>", html=False)
+        self.assertContains(
+            response, "<title>Compose Page · Gather</title>", html=False
+        )
 
     def test_compose_page_uses_external_compose_assets(self):
         response = self.client.get(
@@ -227,7 +229,9 @@ class ComposeSendCapabilityTests(TestCase):
             service="signal",
             identifier="+15551235555",
         )
-        session = ChatSession.objects.create(user=self.user, identifier=person_identifier)
+        session = ChatSession.objects.create(
+            user=self.user, identifier=person_identifier
+        )
         anchor = Message.objects.create(
             user=self.user,
             session=session,
@@ -256,7 +260,9 @@ class ComposeSendCapabilityTests(TestCase):
         )
 
         self.assertEqual(200, response.status_code)
-        created = Message.objects.filter(session=session, text="queued reply").latest("ts")
+        created = Message.objects.filter(session=session, text="queued reply").latest(
+            "ts"
+        )
         self.assertEqual(anchor.id, created.reply_to_id)
         self.assertEqual("xmpp", created.reply_source_service)
         self.assertEqual("xmpp-anchor-001", created.reply_source_message_id)
@@ -269,6 +275,7 @@ class ComposeSendCapabilityTests(TestCase):
 
     @patch("core.views.compose.process_inbound_translation", new_callable=AsyncMock)
     @patch("core.views.compose.process_inbound_assist", new_callable=AsyncMock)
+    @patch("core.views.compose._transport_enabled_for_user", return_value=True)
     @patch("core.views.compose.transport.enqueue_runtime_command")
     @patch("core.views.compose.transport.get_runtime_client")
     @patch("core.views.compose.transport.send_message_raw", new_callable=AsyncMock)
@@ -277,6 +284,7 @@ class ComposeSendCapabilityTests(TestCase):
         mocked_send_message_raw,
         mocked_get_runtime_client,
         mocked_enqueue_runtime_command,
+        _mocked_transport_enabled,
         mocked_process_inbound_assist,
         mocked_process_inbound_translation,
     ):
@@ -287,7 +295,9 @@ class ComposeSendCapabilityTests(TestCase):
             service="signal",
             identifier="+15551236666",
         )
-        session = ChatSession.objects.create(user=self.user, identifier=person_identifier)
+        session = ChatSession.objects.create(
+            user=self.user, identifier=person_identifier
+        )
         anchor = Message.objects.create(
             user=self.user,
             session=session,
@@ -316,7 +326,9 @@ class ComposeSendCapabilityTests(TestCase):
         )
 
         self.assertEqual(200, response.status_code)
-        created = Message.objects.filter(session=session, text="inprocess reply").latest("ts")
+        created = Message.objects.filter(
+            session=session, text="inprocess reply"
+        ).latest("ts")
         self.assertEqual(anchor.id, created.reply_to_id)
         self.assertEqual("signal", created.reply_source_service)
         self.assertEqual("1771234567000", created.reply_source_message_id)
@@ -324,6 +336,53 @@ class ComposeSendCapabilityTests(TestCase):
         self.assertEqual(
             ["notify_xmpp_sent"],
             [call.args[1] for call in mocked_enqueue_runtime_command.call_args_list],
+        )
+
+    @patch("core.views.compose.process_inbound_translation", new_callable=AsyncMock)
+    @patch("core.views.compose.process_inbound_assist", new_callable=AsyncMock)
+    @patch("core.views.compose._transport_enabled_for_user", return_value=True)
+    @patch("core.views.compose.hub_billing.record_usage_for_user")
+    @patch("core.views.compose.transport.enqueue_runtime_command")
+    @patch("core.views.compose.transport.get_runtime_client")
+    @patch("core.views.compose.transport.send_message_raw", new_callable=AsyncMock)
+    def test_compose_send_records_chat_usage_metrics(
+        self,
+        mocked_send_message_raw,
+        mocked_get_runtime_client,
+        mocked_enqueue_runtime_command,
+        mocked_record_usage,
+        _mocked_transport_enabled,
+        mocked_process_inbound_assist,
+        mocked_process_inbound_translation,
+    ):
+        person = Person.objects.create(user=self.user, name="Usage Person")
+        PersonIdentifier.objects.create(
+            user=self.user,
+            person=person,
+            service="signal",
+            identifier="+15551237777",
+        )
+        mocked_get_runtime_client.return_value = object()
+        mocked_send_message_raw.return_value = 1771234567999
+
+        response = self.client.post(
+            reverse("compose_send"),
+            {
+                "service": "signal",
+                "identifier": "+15551237777",
+                "person": str(person.id),
+                "text": "usage tracked",
+                "failsafe_arm": "1",
+                "failsafe_confirm": "1",
+            },
+        )
+
+        self.assertEqual(200, response.status_code)
+        created = Message.objects.get(text="usage tracked")
+        self.assertEqual("USER", created.custom_author)
+        self.assertEqual(
+            ["chat_messages", "chat_threads"],
+            [call.kwargs["meter_code"] for call in mocked_record_usage.call_args_list],
         )
 
     @patch("core.views.compose.process_inbound_translation", new_callable=AsyncMock)
@@ -443,8 +502,10 @@ class ComposeSendCapabilityTests(TestCase):
             content,
         )
         self.assertIn('gs-id="widget-compose-widget-', content)
-        self.assertNotIn("<script defer src=\"/static/js/compose-panel.js\">", content)
-        self.assertNotIn("<link rel=\"stylesheet\" href=\"/static/css/compose-panel.css\">", content)
+        self.assertNotIn('<script defer src="/static/js/compose-panel.js">', content)
+        self.assertNotIn(
+            '<link rel="stylesheet" href="/static/css/compose-panel.css">', content
+        )
         self.assertNotIn('data-gia-action="lock"', content)
         self.assertIn('data-gia-action="snap-top"', content)
         self.assertIn('data-gia-action="snap-bottom"', content)
@@ -470,7 +531,9 @@ class ComposeSendCapabilityTests(TestCase):
             html=False,
         )
 
-    def test_compose_contacts_dropdown_hides_fetch_button_once_full_list_is_requested(self):
+    def test_compose_contacts_dropdown_hides_fetch_button_once_full_list_is_requested(
+        self,
+    ):
         response = self.client.get(
             reverse("compose_contacts_dropdown"),
             {"all": "1"},
@@ -504,7 +567,9 @@ class ComposeSendCapabilityTests(TestCase):
         self.assertEqual(404, response.status_code)
 
     @patch("core.views.compose._recent_manual_contacts")
-    def test_compose_contact_options_use_compact_service_map(self, mocked_recent_contacts):
+    def test_compose_contact_options_use_compact_service_map(
+        self, mocked_recent_contacts
+    ):
         mocked_recent_contacts.return_value = [
             {
                 "person_name": "Compact Contact",
@@ -710,7 +775,9 @@ class ComposeSendCapabilityTests(TestCase):
         self.assertIn(url, html)
         self.assertNotIn('class="compose-image"', html)
 
-    def test_compose_thread_recovers_image_from_platform_event_metadata_for_url_only_text(self):
+    def test_compose_thread_recovers_image_from_platform_event_metadata_for_url_only_text(
+        self,
+    ):
         person = Person.objects.create(user=self.user, name="Recovered Image Contact")
         identifier = PersonIdentifier.objects.create(
             user=self.user,

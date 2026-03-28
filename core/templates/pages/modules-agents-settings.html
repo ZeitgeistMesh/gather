@@ -83,69 +83,7 @@
         </div>
 
         <div class="column is-12">
-          <section class="box">
-            <div class="level is-mobile mb-3">
-              <div class="level-left"><h2 class="title is-6 mb-0">Servers + Session Browser</h2></div>
-              <div class="level-right"><span class="tag is-light">{{ servers|length }} server{{ servers|length|pluralize }}</span></div>
-            </div>
-            {% for row in servers %}
-              <article class="box">
-                <div class="level is-mobile mb-3">
-                  <div class="level-left">
-                    <div>
-                      <h3 class="title is-6 mb-1">{{ row.name }}</h3>
-                      <p class="help mb-0"><code>{{ row.base_url }}</code></p>
-                    </div>
-                  </div>
-                  <div class="level-right">
-                    <span class="tag is-light">{{ row.session_rows|length }} session{{ row.session_rows|pluralize }}</span>
-                    <form method="post" style="display:inline-block; margin-left:0.5rem;">
-                      {% csrf_token %}
-                      <input type="hidden" name="action" value="session_refresh">
-                      <input type="hidden" name="server_id" value="{{ row.id }}">
-                      <button class="button is-small is-light" type="submit">Fetch sessions</button>
-                    </form>
-                    <form method="post" style="display:inline-block; margin-left:0.5rem;">
-                      {% csrf_token %}
-                      <input type="hidden" name="action" value="server_delete">
-                      <input type="hidden" name="server_id" value="{{ row.id }}">
-                      <button class="button is-small is-light" type="submit"{% if row.session_rows %} disabled title="Delete sessions first"{% endif %}>Delete server</button>
-                    </form>
-                  </div>
-                </div>
-                <div class="table-container">
-                  <table class="table is-fullwidth is-size-7">
-                    <thead><tr><th>Name</th><th>Remote name</th><th>Session ID</th><th>Gatherers</th><th>Groups</th><th></th></tr></thead>
-                    <tbody>
-                      {% for session in row.session_rows %}
-                        <tr>
-                          <td>{{ session.name }}</td>
-                          <td>{{ session.remote_name|default:"-" }}</td>
-                          <td><code>{{ session.remote_session_id }}</code></td>
-                          <td>{{ session.definition_count }}</td>
-                          <td>{{ session.group_count }}</td>
-                          <td>
-                            <form method="post" style="display:inline-block;">
-                              {% csrf_token %}
-                              <input type="hidden" name="action" value="session_delete">
-                              <input type="hidden" name="session_id" value="{{ session.id }}">
-                              <button class="button is-small is-light" type="submit">Delete</button>
-                            </form>
-                          </td>
-                        </tr>
-                      {% empty %}
-                        <tr><td colspan="5" class="has-text-grey">No sessions linked yet.</td></tr>
-                      {% endfor %}
-                    </tbody>
-                  </table>
-                </div>
-              </article>
-            {% empty %}
-              <article class="message is-info is-light mb-0">
-                <div class="message-body">No servers yet. Add your first server above, then attach sessions you want to reuse across gatherers.</div>
-              </article>
-            {% endfor %}
-          </section>
+          {% include "partials/modules-agents-browser.html" with servers=servers %}
         </div>
       </div>
     </div>

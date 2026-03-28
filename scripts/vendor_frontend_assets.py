@@ -79,7 +79,7 @@ def copy_file(source: Path, targets: list[Path]) -> None:
 
 
 def fetch_bytes(url: str) -> bytes:
-    request = Request(url, headers={"User-Agent": "GIA frontend asset vendoring"})
+    request = Request(url, headers={"User-Agent": "Gather frontend asset vendoring"})
     with urlopen(request) as response:
         return response.read()
 
@@ -230,7 +230,9 @@ def markdown_report(entries: list[dict[str, Any]]) -> str:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Vendor pinned frontend assets into Django static files.")
+    parser = argparse.ArgumentParser(
+        description="Vendor pinned frontend assets into Django static files."
+    )
     parser.add_argument(
         "--manifest",
         default="tools/frontend_assets/asset-manifest.json",
@@ -258,7 +260,9 @@ def main() -> int:
     report_markdown_path = repo_root / manifest["report_markdown"]
     ensure_parent(report_json_path)
     ensure_parent(report_markdown_path)
-    report_json_path.write_text(json.dumps({"entries": entries}, indent=2) + "\n", encoding="utf-8")
+    report_json_path.write_text(
+        json.dumps({"entries": entries}, indent=2) + "\n", encoding="utf-8"
+    )
     report_markdown_path.write_text(markdown_report(entries), encoding="utf-8")
     return 0
 

@@ -483,7 +483,7 @@
     {% if engage_preview %}
       <article class="box {% if engage_preview_flash %}engage-preview-flash{% endif %}" style="margin-top: 0.6rem; padding: 0.65rem; border: 1px solid rgba(0, 0, 0, 0.14); box-shadow: none;">
         <p class="is-size-7 has-text-weight-semibold" style="margin-bottom: 0.35rem;">Preview</p>
-        <pre style="margin: 0; white-space: pre-wrap; font-size: 0.78rem; line-height: 1.36;">{{ engage_preview }}</pre>
+        <pre class="gia-readable-pre" style="margin: 0; font-size: 0.78rem; line-height: 1.36;">{{ engage_preview }}</pre>
       </article>
     {% else %}
       <article class="box" style="margin-top: 0.6rem; padding: 0.65rem; border: 1px dashed rgba(0, 0, 0, 0.2); box-shadow: none;">
@@ -661,7 +661,7 @@
           Protocol {{ latest_export.protocol_version }} |
           Meta {{ latest_export.meta }}
         </p>
-        <pre style="max-height: 14rem; overflow: auto; margin: 0; white-space: pre-wrap; font-size: 0.72rem; line-height: 1.28;">{{ latest_export.payload }}</pre>
+        <pre class="gia-readable-pre" style="max-height: 14rem; margin: 0; font-size: 0.72rem; line-height: 1.28;">{{ latest_export.payload }}</pre>
       </article>
     {% endif %}
 

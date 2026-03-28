@@ -41,10 +41,10 @@ notify() {
 }
 
 CONTAINERS=(
-  "$(name_with_stack "gia")"
-  "$(name_with_stack "asgi_gia")"
-  "$(name_with_stack "ur_gia")"
-  "$(name_with_stack "scheduling_gia")"
+  "$(name_with_stack "gather")"
+  "$(name_with_stack "asgi_gather")"
+  "$(name_with_stack "ur_gather")"
+  "$(name_with_stack "scheduling_gather")"
 )
 
 declare -A LAST_STATE
@@ -61,7 +61,7 @@ while true; do
 
     if [[ "$running" == "true" ]]; then
       if [[ "${LAST_STATE[$name]}" != "up" ]]; then
-        notify "GIA recovered: $name" "[$HOST_TAG] container $name is now running"
+        notify "Gather recovered: $name" "[$HOST_TAG] container $name is now running"
       fi
       LAST_STATE["$name"]="up"
       continue
@@ -70,10 +70,10 @@ while true; do
     restart_out=""
     if restart_out="$(podman restart "$name" 2>&1)"; then
       LAST_STATE["$name"]="recovering"
-      notify "GIA restarted: $name" "[$HOST_TAG] container $name was not running and restart succeeded"
+      notify "Gather restarted: $name" "[$HOST_TAG] container $name was not running and restart succeeded"
     else
       LAST_STATE["$name"]="down"
-      notify "GIA restart failed: $name" "[$HOST_TAG] restart failed for $name: $restart_out"
+      notify "Gather restart failed: $name" "[$HOST_TAG] restart failed for $name: $restart_out"
     fi
   done
 

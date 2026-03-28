@@ -29,6 +29,24 @@ from core.views.compose import (
 )
 
 
+def _allow_all_transport_features(user, *, feature: str, required_plan: str):
+    from core.lib.hub_billing import BillingFeatureGate
+
+    return BillingFeatureGate(
+        feature=feature,
+        required_plan=required_plan,
+        available=True,
+        entitled=True,
+        reason="",
+        plan_code="operator",
+        plan_name="Operator",
+        manage_url="https://hub.zm.is/settings/billing/?workspace=gia",
+        trial_active=True,
+        trial_ends_at="",
+        features=[feature],
+    )
+
+
 class PresenceQueryAndComposeContextTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user("ctx-user", "ctx@example.com", "x")
@@ -343,7 +361,9 @@ class PresenceQueryAndComposeContextTests(TestCase):
         self.assertTrue(bool(base["is_group"]))
         self.assertEqual("signal-group-123", str(base["identifier"]))
 
-    def test_context_base_prefers_explicit_signal_group_over_xmpp_identifier_match(self):
+    def test_context_base_prefers_explicit_signal_group_over_xmpp_identifier_match(
+        self,
+    ):
         PlatformChatLink.objects.create(
             user=self.user,
             service="signal",
@@ -370,7 +390,11 @@ class PresenceQueryAndComposeContextTests(TestCase):
         self.assertTrue(bool(base["is_group"]))
         self.assertIsNone(base["person_identifier"])
 
-    def test_manual_contact_rows_include_signal_groups(self):
+    @patch(
+        "core.views.compose.feature_gate_for_user",
+        side_effect=_allow_all_transport_features,
+    )
+    def test_manual_contact_rows_include_signal_groups(self, _feature_gate):
         PlatformChatLink.objects.create(
             user=self.user,
             service="signal",
@@ -393,7 +417,11 @@ class PresenceQueryAndComposeContextTests(TestCase):
         self.assertIsNotNone(match)
         self.assertEqual("Misinformation Club", str(match.get("detected_name") or ""))
 
-    def test_manual_contact_rows_collapse_signal_group_aliases(self):
+    @patch(
+        "core.views.compose.feature_gate_for_user",
+        side_effect=_allow_all_transport_features,
+    )
+    def test_manual_contact_rows_collapse_signal_group_aliases(self, _feature_gate):
         PlatformChatLink.objects.create(
             user=self.user,
             service="signal",
@@ -432,7 +460,79 @@ class PresenceQueryAndComposeContextTests(TestCase):
             rows[0].get("identifier_aliases"),
         )
 
-    def test_manual_contact_rows_fill_whatsapp_detected_name_for_linked_jid(self):
+    @patch(
+        "core.views.compose.feature_gate_for_user",
+        side_effect=_allow_all_transport_features,
+    )
+    def test_manual_contact_rows_exclude_unlinked_signal_runtime_contacts(
+        self, _feature_gate
+    ):
+        transport.update_runtime_state(
+            "signal",
+            accounts=["+447700900001"],
+            contacts=[
+                {
+                    "identifier": "+15551110000",
+                    "identifiers": [
+                        "+15551110000",
+                        "47a71f98-8c7e-45cc-bf4a-b12ff2f5db2d",
+                    ],
+                    "name": "Shared Contact",
+                    "number": "+15551110000",
+                    "uuid": "47a71f98-8c7e-45cc-bf4a-b12ff2f5db2d",
+                }
+            ],
+        )
+
+        rows = _manual_contact_rows(self.user)
+
+        self.assertFalse(
+            any(
+                str(row.get("service")) == "signal"
+                and str(row.get("identifier")) == "+15551110000"
+                for row in rows
+            )
+        )
+
+    @patch(
+        "core.views.compose.feature_gate_for_user",
+        side_effect=_allow_all_transport_features,
+    )
+    def test_manual_contact_rows_keep_linked_signal_contact_scoped(self, _feature_gate):
+        transport.update_runtime_state(
+            "signal",
+            accounts=["+447700900001"],
+            contacts=[
+                {
+                    "identifier": "+15551234567",
+                    "identifiers": [
+                        "+15551234567",
+                        "8be5ef52-c3af-4cb7-a415-e1ba9c368be2",
+                    ],
+                    "name": "Linked Runtime Contact",
+                    "number": "+15551234567",
+                    "uuid": "8be5ef52-c3af-4cb7-a415-e1ba9c368be2",
+                }
+            ],
+        )
+
+        rows = [
+            row
+            for row in _manual_contact_rows(self.user)
+            if str(row.get("service")) == "signal"
+            and str(row.get("linked_person_name")) == str(self.person.name)
+        ]
+
+        self.assertEqual(1, len(rows))
+        self.assertEqual("Ctx Person", str(rows[0].get("person_name") or ""))
+
+    @patch(
+        "core.views.compose.feature_gate_for_user",
+        side_effect=_allow_all_transport_features,
+    )
+    def test_manual_contact_rows_fill_whatsapp_detected_name_for_linked_jid(
+        self, _feature_gate
+    ):
         transport.update_runtime_state("whatsapp", accounts=[], contacts=[])
         whatsapp_person = Person.objects.create(
             user=self.user,
@@ -468,6 +568,36 @@ class PresenceQueryAndComposeContextTests(TestCase):
         self.assertTrue(bool(rows[0].get("linked_person")))
         self.assertEqual("Mapped Contact", str(rows[0].get("linked_person_name") or ""))
         self.assertEqual("Detected Contact", str(rows[0].get("detected_name") or ""))
+
+    @patch(
+        "core.views.compose.feature_gate_for_user",
+        side_effect=_allow_all_transport_features,
+    )
+    def test_manual_contact_rows_exclude_unlinked_whatsapp_runtime_contacts(
+        self, _feature_gate
+    ):
+        transport.update_runtime_state(
+            "whatsapp",
+            accounts=["155500000000@s.whatsapp.net"],
+            contacts=[
+                {
+                    "identifier": "447700999111",
+                    "jid": "447700999111@s.whatsapp.net",
+                    "name": "Shared WhatsApp Contact",
+                    "chat": "Shared WhatsApp Contact",
+                }
+            ],
+        )
+
+        rows = _manual_contact_rows(self.user)
+
+        self.assertFalse(
+            any(
+                str(row.get("service")) == "whatsapp"
+                and str(row.get("identifier")) == "447700999111@s.whatsapp.net"
+                for row in rows
+            )
+        )
 
 
 class ComposeWorkspaceContactsWidgetTests(TestCase):

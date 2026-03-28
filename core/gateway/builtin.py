@@ -782,7 +782,18 @@ async def dispatch_builtin_gateway_command(
 
     async def _model_handler(_ctx, out):
         args = resolved.args if resolved is not None else ()
-        selector = " ".join(str(item or "") for item in args).strip()
+        normalized = [
+            str(item or "").strip() for item in args if str(item or "").strip()
+        ]
+        selector = ""
+        if normalized:
+            first = normalized[0].lower()
+            if "list".startswith(first):
+                selector = ""
+            elif "set".startswith(first):
+                selector = " ".join(normalized[1:]).strip()
+            else:
+                selector = " ".join(normalized).strip()
         result = await data_entry.set_ai_model(user, selector)
         _emit_result(result, out)
         return result.handled

@@ -5,11 +5,11 @@ Simple file watcher using stat() instead of watchdog (no external deps).
 This lightweight watcher can be used when you don't want the `watchdog`
 dependency. Configure the directories to watch using the `WATCH_PATHS`
 environment variable (comma-separated). Configure which container to restart
-using `TARGET_CONTAINER` (defaults to `ur_gia`).
+using `TARGET_CONTAINER` (defaults to `ur_gather`).
 
 Example:
 
-    WATCH_PATHS=/code/core TARGET_CONTAINER=ur_gia
+    WATCH_PATHS=/code/core TARGET_CONTAINER=ur_gather
 
 Touching a file under the watched path will trigger a restart of the target
 container; e.g. `touch /code/core/__restart__` will cause the watcher to act.
@@ -39,15 +39,15 @@ def get_mtime(path):
 
 
 def restart_ur():
-    """Restart target container (defaults to `ur_gia`)."""
-    target = os.environ.get("TARGET_CONTAINER", "ur_gia")
-    print(f'[{time.strftime("%H:%M:%S")}] Restarting {target}...', flush=True)
+    """Restart target container (defaults to `ur_gather`)."""
+    target = os.environ.get("TARGET_CONTAINER", "ur_gather")
+    print(f"[{time.strftime('%H:%M:%S')}] Restarting {target}...", flush=True)
     cmd = f"podman restart {target} 2>/dev/null || docker restart {target} 2>/dev/null"
     result = subprocess.run(cmd, shell=True, capture_output=True)
     if result.returncode == 0:
-        print(f'[{time.strftime("%H:%M:%S")}] {target} restarted', flush=True)
+        print(f"[{time.strftime('%H:%M:%S')}] {target} restarted", flush=True)
     else:
-        print(f'[{time.strftime("%H:%M:%S")}] restart failed', flush=True)
+        print(f"[{time.strftime('%H:%M:%S')}] restart failed", flush=True)
 
 
 def main():
@@ -65,7 +65,7 @@ def main():
         else:
             print(f"Not found: {path}", flush=True)
 
-    print(f'[{time.strftime("%H:%M:%S")}] Watcher started', flush=True)
+    print(f"[{time.strftime('%H:%M:%S')}] Watcher started", flush=True)
     restart_debounce = 0
 
     try:
@@ -79,7 +79,7 @@ def main():
                 current_mtime = get_mtime(path)
                 if current_mtime > last_mtimes.get(path, 0):
                     print(
-                        f'[{time.strftime("%H:%M:%S")}] Changes in {path}', flush=True
+                        f"[{time.strftime('%H:%M:%S')}] Changes in {path}", flush=True
                     )
                     last_mtimes[path] = current_mtime
                     if restart_debounce <= 0:

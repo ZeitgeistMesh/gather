@@ -1,16 +1,16 @@
-# GIA
+# Gather
 
-GIA is a multi-transport communication workspace that unifies Signal, WhatsApp, Instagram, and XMPP into one operator interface with AI-assisted analysis, drafting, and mitigation workflows.
+Gather is a multi-transport communication workspace that unifies Signal, WhatsApp, Instagram, and XMPP into one operator interface with AI-assisted analysis, drafting, and mitigation workflows.
 
 > Start with `INSTALL.md` first. This README focuses on capabilities and operation modes.
 
 Deployment note:
 
-- GIA is normally served behind an external host nginx.
+- Gather is normally served behind an external host nginx.
 - Keep one consolidated `/ws/` proxy block to the ASGI socket for websocket features.
-- The websocket endpoints already use signed GIA tokens, so the `/ws/` block should not add a second host-level `auth_request` layer.
+- The websocket endpoints already use signed Gather tokens, so the `/ws/` block should not add a second host-level `auth_request` layer.
 
-## What GIA Does
+## What Gather Does
 
 - Unifies chats from multiple protocols in one interface.
 - Keeps conversation history in a shared model (`Person`, `PersonIdentifier`, `ChatSession`, `Message`).
@@ -157,7 +157,7 @@ Services in compose stack:
 
 Deployment note:
 
-- GIA is normally served behind an external host nginx. Keep one consolidated
+- Gather is normally served behind an external host nginx. Keep one consolidated
   `/ws/` proxy block to the ASGI socket for all websocket features.
 
 ## Interface Setup (Inside the App)

@@ -69,6 +69,7 @@ class DataEntrySettingsPageTests(TestCase):
         self.assertContains(response, "Persist")
         self.assertContains(response, "Use <code>0</code> for no limit.", html=True)
         self.assertContains(response, "String")
+        self.assertContains(response, "OpenCode adaptor")
 
     def test_save_defaults_supports_reusable_opencode_session_and_group(self):
         definition = DataEntryDefinition.objects.create(
@@ -169,7 +170,7 @@ class OpenCodeSettingsPageTests(TestCase):
         self.assertNotContains(response, "Gather Groups")
 
     @patch(
-        "core.views.opencode.opencode_adapter.list_sessions",
+        "core.views.opencode.opencode_adapter.list_sessions_deep",
         new_callable=AsyncMock,
     )
     def test_can_fetch_sessions_from_saved_server(self, mocked_list_sessions):
@@ -205,10 +206,87 @@ class OpenCodeSettingsPageTests(TestCase):
                 server=server,
                 remote_session_id="sess-2",
                 name="Conversation B",
+                remote_name="Conversation B",
             ).exists()
         )
         self.assertContains(response, "Conversation A")
         self.assertContains(response, "Conversation B")
+
+    @patch(
+        "core.views.opencode.opencode_adapter.list_sessions_deep",
+        new_callable=AsyncMock,
+    )
+    def test_fetch_sessions_handles_adapter_errors(self, mocked_list_sessions):
+        mocked_list_sessions.side_effect = RuntimeError("HTTP 401")
+        server = OpenCodeServer.objects.create(
+            user=self.user,
+            name="Local lab",
+            normalized_name="local lab",
+            base_url="http://127.0.0.1:4096",
+        )
+
+        response = self.client.post(
+            reverse("modules_agents_settings"),
+            {"action": "session_refresh", "server_id": str(server.id)},
+            follow=True,
+        )
+
+        self.assertEqual(200, response.status_code)
+        self.assertContains(response, "Could not fetch sessions from")
+        self.assertFalse(OpenCodeSessionLink.objects.filter(user=self.user).exists())
+
+    @patch(
+        "core.views.opencode.opencode_adapter.list_sessions_deep",
+        new_callable=AsyncMock,
+    )
+    def test_htmx_fetch_sessions_updates_agents_browser_inline(
+        self, mocked_list_sessions
+    ):
+        mocked_list_sessions.return_value = [
+            {"id": "sess-1", "name": "Conversation A"},
+        ]
+        server = OpenCodeServer.objects.create(
+            user=self.user,
+            name="Local lab",
+            normalized_name="local lab",
+            base_url="http://127.0.0.1:4096",
+        )
+
+        response = self.client.post(
+            reverse("modules_agents_settings"),
+            {"action": "session_refresh", "server_id": str(server.id)},
+            HTTP_HX_REQUEST="true",
+        )
+
+        self.assertEqual(200, response.status_code)
+        self.assertContains(response, 'id="modules-agents-browser"', html=False)
+        self.assertContains(response, 'hx-swap-oob="outerHTML"', html=False)
+        self.assertContains(response, "Fetched 1 session from")
+        self.assertContains(response, "Conversation A")
+
+    @patch(
+        "core.views.opencode.opencode_adapter.list_sessions_deep",
+        new_callable=AsyncMock,
+    )
+    def test_htmx_fetch_sessions_returns_inline_error(self, mocked_list_sessions):
+        mocked_list_sessions.side_effect = RuntimeError("HTTP 401")
+        server = OpenCodeServer.objects.create(
+            user=self.user,
+            name="Local lab",
+            normalized_name="local lab",
+            base_url="http://127.0.0.1:4096",
+        )
+
+        response = self.client.post(
+            reverse("modules_agents_settings"),
+            {"action": "session_refresh", "server_id": str(server.id)},
+            HTTP_HX_REQUEST="true",
+        )
+
+        self.assertEqual(200, response.status_code)
+        self.assertContains(response, 'id="modules-agents-browser"', html=False)
+        self.assertContains(response, 'hx-swap-oob="outerHTML"', html=False)
+        self.assertContains(response, "Could not fetch sessions from")
 
     def test_can_delete_session_and_empty_server_from_agents_page(self):
         server = OpenCodeServer.objects.create(
@@ -262,6 +340,96 @@ class OpenCodeSettingsPageTests(TestCase):
         self.assertEqual(200, response.status_code)
         self.assertTrue(OpenCodeServer.objects.filter(id=server.id).exists())
         self.assertContains(response, "Delete linked sessions first")
+
+    def test_htmx_session_delete_updates_agents_browser_inline(self):
+        server = OpenCodeServer.objects.create(
+            user=self.user,
+            name="Local lab",
+            normalized_name="local lab",
+            base_url="http://127.0.0.1:4096",
+        )
+        session = OpenCodeSessionLink.objects.create(
+            user=self.user,
+            server=server,
+            name="Fetched session",
+            remote_session_id="sess-1",
+        )
+
+        response = self.client.post(
+            reverse("modules_agents_settings"),
+            {"action": "session_delete", "session_id": str(session.id)},
+            HTTP_HX_REQUEST="true",
+        )
+
+        self.assertEqual(200, response.status_code)
+        self.assertFalse(OpenCodeSessionLink.objects.filter(id=session.id).exists())
+        self.assertContains(response, 'id="modules-agents-browser"', html=False)
+        self.assertContains(response, 'hx-swap-oob="outerHTML"', html=False)
+        self.assertContains(response, "Deleted session")
+        self.assertContains(response, "Fetched session")
+        self.assertContains(response, "No sessions linked yet.")
+        self.assertNotContains(
+            response,
+            f'id="modules-agents-session-{session.id}"',
+            html=False,
+        )
+
+    def test_htmx_server_delete_updates_agents_browser_inline(self):
+        server = OpenCodeServer.objects.create(
+            user=self.user,
+            name="Local lab",
+            normalized_name="local lab",
+            base_url="http://127.0.0.1:4096",
+        )
+
+        response = self.client.post(
+            reverse("modules_agents_settings"),
+            {"action": "server_delete", "server_id": str(server.id)},
+            HTTP_HX_REQUEST="true",
+        )
+
+        self.assertEqual(200, response.status_code)
+        self.assertFalse(OpenCodeServer.objects.filter(id=server.id).exists())
+        self.assertContains(response, 'id="modules-agents-browser"', html=False)
+        self.assertContains(response, 'hx-swap-oob="outerHTML"', html=False)
+        self.assertContains(response, "Deleted server")
+        self.assertContains(response, "Local lab")
+        self.assertContains(response, "No servers yet.")
+        self.assertNotContains(
+            response,
+            f'id="modules-agents-server-{server.id}"',
+            html=False,
+        )
+
+    def test_htmx_server_delete_with_sessions_returns_inline_error(self):
+        server = OpenCodeServer.objects.create(
+            user=self.user,
+            name="Local lab",
+            normalized_name="local lab",
+            base_url="http://127.0.0.1:4096",
+        )
+        OpenCodeSessionLink.objects.create(
+            user=self.user,
+            server=server,
+            name="Fetched session",
+            remote_session_id="sess-1",
+        )
+
+        response = self.client.post(
+            reverse("modules_agents_settings"),
+            {"action": "server_delete", "server_id": str(server.id)},
+            HTTP_HX_REQUEST="true",
+        )
+
+        self.assertEqual(200, response.status_code)
+        self.assertTrue(OpenCodeServer.objects.filter(id=server.id).exists())
+        self.assertContains(response, 'id="modules-agents-browser"', html=False)
+        self.assertContains(response, 'hx-swap-oob="outerHTML"', html=False)
+        self.assertContains(
+            response,
+            "Delete linked sessions first before deleting that server.",
+        )
+        self.assertContains(response, "Fetched session")
 
     def test_help_page_can_submit_feedback(self):
         response = self.client.post(
@@ -325,6 +493,318 @@ class OpenCodeSettingsPageTests(TestCase):
         self.assertContains(response, "Feedback from Users")
         self.assertContains(response, "Primary")
         self.assertNotContains(response, "Select server")
+
+    def test_admin_feedback_page_htmx_approve_updates_card_inline(self):
+        admin = User.objects.create_superuser("boss", "boss@example.com", "x")
+        self.client.force_login(admin)
+        owner = User.objects.create_user("owner", "owner@example.com", "x")
+        feedback = GatewayFeedback.objects.create(
+            user=owner,
+            status=GatewayFeedback.Status.SUBMITTED,
+            body="Investigate it",
+        )
+
+        response = self.client.post(
+            reverse("admin_feedback_settings"),
+            {"action": "approve", "feedback_id": str(feedback.id)},
+            HTTP_HX_REQUEST="true",
+        )
+
+        self.assertEqual(200, response.status_code)
+        feedback.refresh_from_db()
+        self.assertEqual(GatewayFeedback.Status.APPROVED, feedback.status)
+        self.assertContains(response, 'id="gateway-feedback-list"', html=False)
+        self.assertContains(response, 'hx-swap-oob="outerHTML"', html=False)
+        self.assertContains(response, f"Approved feedback #{feedback.id}.")
+        self.assertContains(response, "approved")
+
+    def test_admin_feedback_page_approve_only_enables_address_form_for_target_card(
+        self,
+    ):
+        admin = User.objects.create_superuser("boss", "boss@example.com", "x")
+        self.client.force_login(admin)
+        owner = User.objects.create_user("owner", "owner@example.com", "x")
+        server = OpenCodeServer.objects.create(
+            user=owner,
+            name="Lab",
+            normalized_name="lab",
+            base_url="http://127.0.0.1:4096",
+        )
+        OpenCodeSessionLink.objects.create(
+            user=owner,
+            server=server,
+            name="Primary",
+            remote_session_id="sess-1",
+        )
+        SystemAgentSettings.objects.create(opencode_server=server, updated_by=admin)
+        first = GatewayFeedback.objects.create(
+            user=owner,
+            status=GatewayFeedback.Status.SUBMITTED,
+            body="First",
+        )
+        GatewayFeedback.objects.create(
+            user=owner,
+            status=GatewayFeedback.Status.SUBMITTED,
+            body="Second",
+        )
+
+        response = self.client.post(
+            reverse("admin_feedback_settings"),
+            {"action": "approve", "feedback_id": str(first.id)},
+            HTTP_HX_REQUEST="true",
+        )
+
+        self.assertEqual(200, response.status_code)
+        html = response.content.decode("utf-8")
+        self.assertIn(f'id="gateway-feedback-card-{first.id}"', html)
+        self.assertEqual(1, html.count('name="submission_text" rows="8" disabled'))
+
+    def test_admin_feedback_page_focus_activates_single_approved_card(self):
+        admin = User.objects.create_superuser("boss", "boss@example.com", "x")
+        self.client.force_login(admin)
+        owner = User.objects.create_user("owner", "owner@example.com", "x")
+        server = OpenCodeServer.objects.create(
+            user=owner,
+            name="Lab",
+            normalized_name="lab",
+            base_url="http://127.0.0.1:4096",
+        )
+        OpenCodeSessionLink.objects.create(
+            user=owner,
+            server=server,
+            name="Primary",
+            remote_session_id="sess-1",
+        )
+        SystemAgentSettings.objects.create(opencode_server=server, updated_by=admin)
+        first = GatewayFeedback.objects.create(
+            user=owner,
+            status=GatewayFeedback.Status.APPROVED,
+            body="First",
+        )
+        second = GatewayFeedback.objects.create(
+            user=owner,
+            status=GatewayFeedback.Status.APPROVED,
+            body="Second",
+        )
+
+        initial = self.client.get(reverse("admin_feedback_settings"))
+
+        self.assertEqual(200, initial.status_code)
+        initial_html = initial.content.decode("utf-8")
+        self.assertEqual(
+            2, initial_html.count('name="submission_text" rows="8" disabled')
+        )
+
+        response = self.client.post(
+            reverse("admin_feedback_settings"),
+            {"action": "focus", "feedback_id": str(second.id)},
+            HTTP_HX_REQUEST="true",
+        )
+
+        self.assertEqual(200, response.status_code)
+        html = response.content.decode("utf-8")
+        self.assertIn(f'id="gateway-feedback-card-{first.id}"', html)
+        self.assertIn(f'id="gateway-feedback-card-{second.id}"', html)
+        self.assertEqual(1, html.count('name="submission_text" rows="8" disabled'))
+
+    def test_admin_feedback_page_uses_theme_aware_feedback_panels(self):
+        admin = User.objects.create_superuser("boss", "boss@example.com", "x")
+        self.client.force_login(admin)
+        owner = User.objects.create_user("owner", "owner@example.com", "x")
+        GatewayFeedback.objects.create(
+            user=owner,
+            status=GatewayFeedback.Status.SUBMITTED,
+            body="Theme check",
+            context={"source": "web"},
+        )
+
+        response = self.client.get(reverse("admin_feedback_settings"))
+
+        self.assertEqual(200, response.status_code)
+        self.assertContains(response, "gia-feedback-pre")
+        self.assertNotContains(response, "#f7f7f7")
+
+    @patch(
+        "core.gateway.feedback.opencode_adapter.submit_message",
+        new_callable=AsyncMock,
+    )
+    def test_admin_feedback_page_htmx_address_updates_card_inline(
+        self, mocked_submit_message
+    ):
+        mocked_submit_message.return_value = [
+            "Likely root cause: gateway feedback admin still posts full-page forms.",
+            "Files: core/views/feedback_admin.py",
+        ]
+        admin = User.objects.create_superuser("boss", "boss@example.com", "x")
+        self.client.force_login(admin)
+        owner = User.objects.create_user("owner", "owner@example.com", "x")
+        server = OpenCodeServer.objects.create(
+            user=owner,
+            name="Lab",
+            normalized_name="lab",
+            base_url="http://127.0.0.1:4096",
+        )
+        session = OpenCodeSessionLink.objects.create(
+            user=owner,
+            server=server,
+            name="Primary",
+            remote_session_id="sess-1",
+        )
+        SystemAgentSettings.objects.create(opencode_server=server, updated_by=admin)
+        feedback = GatewayFeedback.objects.create(
+            user=owner,
+            status=GatewayFeedback.Status.APPROVED,
+            body="Investigate it",
+        )
+
+        response = self.client.post(
+            reverse("admin_feedback_settings"),
+            {
+                "action": "address",
+                "feedback_id": str(feedback.id),
+                "session_id": str(session.id),
+                "submission_text": "Investigate it deeply and implement the HTMX fix.",
+            },
+            HTTP_HX_REQUEST="true",
+        )
+
+        self.assertEqual(200, response.status_code)
+        feedback.refresh_from_db()
+        self.assertEqual(GatewayFeedback.Status.ADDRESSED, feedback.status)
+        self.assertEqual(session.id, feedback.addressed_session_id)
+        _args, kwargs = mocked_submit_message.await_args
+        prompt = str(kwargs.get("prompt") or "")
+        self.assertIn("Implement the following:", prompt)
+        self.assertIn(
+            "Investigate it deeply and implement the HTMX fix.",
+            prompt,
+        )
+        self.assertNotIn("Captured context:", prompt)
+        self.assertContains(response, 'id="gateway-feedback-list"', html=False)
+        self.assertContains(response, 'hx-swap-oob="outerHTML"', html=False)
+        self.assertContains(response, "Addressed Output")
+        self.assertContains(
+            response,
+            "Likely root cause: gateway feedback admin still posts full-page forms.",
+        )
+        self.assertContains(
+            response,
+            f"Addressed feedback #{feedback.id} via Lab / Primary. Returned 2 line(s).",
+        )
+        feedback.refresh_from_db()
+        self.assertEqual(
+            "Investigate it deeply and implement the HTMX fix.",
+            feedback.address_meta.get("submitted_feedback_text"),
+        )
+
+    def test_admin_feedback_page_separates_rejected_feedback(self):
+        admin = User.objects.create_superuser("boss", "boss@example.com", "x")
+        self.client.force_login(admin)
+        owner = User.objects.create_user("owner", "owner@example.com", "x")
+        GatewayFeedback.objects.create(
+            user=owner,
+            status=GatewayFeedback.Status.SUBMITTED,
+            body="Queue item",
+        )
+        GatewayFeedback.objects.create(
+            user=owner,
+            status=GatewayFeedback.Status.REJECTED,
+            body="Rejected item",
+        )
+
+        response = self.client.get(reverse("admin_feedback_settings"))
+
+        self.assertEqual(200, response.status_code)
+        self.assertContains(response, "Review Queue")
+        self.assertContains(response, "Rejected")
+        self.assertContains(response, "Remove Rejected")
+
+    def test_admin_feedback_page_shows_remove_for_addressed_feedback(self):
+        admin = User.objects.create_superuser("boss", "boss@example.com", "x")
+        self.client.force_login(admin)
+        owner = User.objects.create_user("owner", "owner@example.com", "x")
+        GatewayFeedback.objects.create(
+            user=owner,
+            status=GatewayFeedback.Status.ADDRESSED,
+            body="Done item",
+            addressed_output="Implemented.",
+        )
+
+        response = self.client.get(reverse("admin_feedback_settings"))
+
+        self.assertEqual(200, response.status_code)
+        self.assertContains(response, "Remove Addressed")
+
+    def test_admin_feedback_page_htmx_reject_moves_feedback_to_rejected_section(self):
+        admin = User.objects.create_superuser("boss", "boss@example.com", "x")
+        self.client.force_login(admin)
+        owner = User.objects.create_user("owner", "owner@example.com", "x")
+        feedback = GatewayFeedback.objects.create(
+            user=owner,
+            status=GatewayFeedback.Status.SUBMITTED,
+            body="Investigate it",
+        )
+
+        response = self.client.post(
+            reverse("admin_feedback_settings"),
+            {"action": "reject", "feedback_id": str(feedback.id)},
+            HTTP_HX_REQUEST="true",
+        )
+
+        self.assertEqual(200, response.status_code)
+        feedback.refresh_from_db()
+        self.assertEqual(GatewayFeedback.Status.REJECTED, feedback.status)
+        self.assertContains(response, 'id="gateway-feedback-list"', html=False)
+        self.assertContains(response, "Rejected")
+        self.assertContains(response, "Remove Rejected")
+        self.assertContains(response, f"Rejected feedback #{feedback.id}.")
+
+    def test_admin_feedback_page_htmx_delete_removes_rejected_feedback(self):
+        admin = User.objects.create_superuser("boss", "boss@example.com", "x")
+        self.client.force_login(admin)
+        owner = User.objects.create_user("owner", "owner@example.com", "x")
+        feedback = GatewayFeedback.objects.create(
+            user=owner,
+            status=GatewayFeedback.Status.REJECTED,
+            body="Rejected item",
+        )
+
+        response = self.client.post(
+            reverse("admin_feedback_settings"),
+            {"action": "delete", "feedback_id": str(feedback.id)},
+            HTTP_HX_REQUEST="true",
+        )
+
+        self.assertEqual(200, response.status_code)
+        self.assertFalse(GatewayFeedback.objects.filter(id=feedback.id).exists())
+        self.assertContains(response, 'id="gateway-feedback-list"', html=False)
+        self.assertContains(response, 'hx-swap-oob="outerHTML"', html=False)
+        self.assertContains(response, "Removed rejected feedback")
+        self.assertNotContains(response, "Rejected item")
+
+    def test_admin_feedback_page_htmx_delete_removes_addressed_feedback(self):
+        admin = User.objects.create_superuser("boss", "boss@example.com", "x")
+        self.client.force_login(admin)
+        owner = User.objects.create_user("owner", "owner@example.com", "x")
+        feedback = GatewayFeedback.objects.create(
+            user=owner,
+            status=GatewayFeedback.Status.ADDRESSED,
+            body="Done item",
+            addressed_output="Implemented.",
+        )
+
+        response = self.client.post(
+            reverse("admin_feedback_settings"),
+            {"action": "delete", "feedback_id": str(feedback.id)},
+            HTTP_HX_REQUEST="true",
+        )
+
+        self.assertEqual(200, response.status_code)
+        self.assertFalse(GatewayFeedback.objects.filter(id=feedback.id).exists())
+        self.assertContains(response, 'id="gateway-feedback-list"', html=False)
+        self.assertContains(response, 'hx-swap-oob="outerHTML"', html=False)
+        self.assertContains(response, "Removed addressed feedback")
+        self.assertNotContains(response, "Done item")
 
     def test_post_create_definition(self):
         response = self.client.post(
@@ -664,6 +1144,37 @@ class OpenCodeSettingsPageTests(TestCase):
         self.assertContains(response, "raw text")
         self.assertContains(response, "ai text")
 
+    def test_group_data_page_uses_theme_aware_content_blocks(self):
+        group = self._default_group()
+        definition = DataEntryDefinition.objects.create(
+            user=self.user,
+            group=group,
+            name="manual",
+            normalized_name="manual",
+            entry_type=DataEntryDefinition.EntryType.MANUAL_TEXT,
+        )
+        run = DataEntryRun.objects.create(
+            user=self.user,
+            definition=definition,
+            status=DataEntryRun.Status.SUBMITTED,
+        )
+        DataEntryEntry.objects.create(
+            user=self.user,
+            definition=definition,
+            run=run,
+            original_text="raw text",
+            transformed_text="ai text",
+        )
+
+        response = self.client.get(
+            reverse("data_entry_group_data", kwargs={"group_id": group.id})
+        )
+
+        self.assertEqual(200, response.status_code)
+        self.assertContains(response, "gia-readable-surface")
+        self.assertContains(response, "gia-readable-pre")
+        self.assertNotContains(response, "#f7f7f7")
+
     def test_can_tag_data_entry_from_group_data_page(self):
         group = self._default_group()
         definition = DataEntryDefinition.objects.create(
@@ -799,6 +1310,7 @@ class OpenCodeSettingsPageTests(TestCase):
         self.assertEqual(200, response.status_code)
         self.assertContains(response, "Add gatherer")
         self.assertContains(response, "Manage gatherers")
+        self.assertContains(response, "data-gather-graphs-setup", html=False)
 
     def test_graph_create_widget_renders_form(self):
         response = self.client.get(reverse("gather_graphs_create_widget"))
@@ -808,6 +1320,17 @@ class OpenCodeSettingsPageTests(TestCase):
         self.assertContains(response, "Default prompt")
         self.assertContains(response, "Finish with AI")
         self.assertContains(response, "String")
+
+    def test_graph_create_widget_spawn_returns_widget_shell(self):
+        response = self.client.get(
+            reverse("gather_graphs_create_widget"),
+            {"spawn": "1"},
+            HTTP_HX_REQUEST="true",
+        )
+
+        self.assertEqual(200, response.status_code)
+        self.assertContains(response, 'class="js-gia-widget-shell"')
+        self.assertContains(response, "Create gatherer")
 
     def test_graph_manage_widget_renders_existing_definitions(self):
         definition = DataEntryDefinition.objects.create(
@@ -850,6 +1373,25 @@ class OpenCodeSettingsPageTests(TestCase):
         self.assertContains(response, 'class="gia-gather-manage-widget"')
         self.assertNotContains(response, 'class="gia-window"')
         self.assertNotContains(response, 'gs-id="widget-gather-manage')
+
+    def test_graph_manage_widget_spawn_returns_widget_shell(self):
+        definition = DataEntryDefinition.objects.create(
+            user=self.user,
+            name="pushups",
+            normalized_name="pushups",
+            entry_type=DataEntryDefinition.EntryType.INTEGER,
+            schedule_expression="1d",
+        )
+
+        response = self.client.get(
+            reverse("gather_graphs_manage_widget"),
+            {"spawn": "1"},
+            HTTP_HX_REQUEST="true",
+        )
+
+        self.assertEqual(200, response.status_code)
+        self.assertContains(response, 'class="js-gia-widget-shell"')
+        self.assertContains(response, definition.name)
 
     def test_graph_chart_widget_renders_numeric_payload(self):
         definition = DataEntryDefinition.objects.create(

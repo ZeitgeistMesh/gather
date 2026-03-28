@@ -355,8 +355,8 @@ async def apply_read_receipts(
     # WhatsApp batch receipts carry only a Timestamp and no MessageIDs — this
     # means "all outbound messages in this session up to Timestamp are acked".
     # Match unacknowledged outbound messages in the ts window.
-    # For read_receipt: skip if the reader is GIA's own linked device (@lid JID)
-    # so that Delay B reflects when the contact reads the message, not when GIA
+    # For read_receipt: skip if the reader is Gather's own linked device (@lid JID)
+    # so that Delay B reflects when the contact reads the message, not when Gather
     # views the thread on another device.
     reader = str(read_by_identifier or "").strip().lower()
     batch_is_own_device = reader.endswith("@lid")

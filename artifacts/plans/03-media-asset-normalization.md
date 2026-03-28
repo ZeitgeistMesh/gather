@@ -3,8 +3,8 @@
 ## Goal
 Normalize media into reusable assets so messages reference media IDs rather than duplicate transport blobs.
 
-## Why This Fits GIA
-- GIA already has shared media prep and cross-transport relay.
+## Why This Fits Gather
+- Gather already has shared media prep and cross-transport relay.
 - Normalized assets reduce duplicate downloads/uploads and improve traceability.
 
 ## Scope

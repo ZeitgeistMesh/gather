@@ -311,7 +311,28 @@
         + "&range=" + encodeURIComponent(rangeKey);
     }
 
+    function withSpawnFlag(url) {
+      if (!url) {
+        return "";
+      }
+      var separator = url.indexOf("?") === -1 ? "?" : "&";
+      return url + separator + "spawn=1";
+    }
+
     root.addEventListener("click", function (event) {
+      var spawnButton = event.target.closest(".js-widget-spawn-trigger[data-widget-url]");
+      if (spawnButton && !spawnButton.hasAttribute("data-gather-chart-kind")) {
+        var target = document.getElementById("widgets-here");
+        var widgetUrl = String(spawnButton.getAttribute("data-widget-url") || spawnButton.getAttribute("hx-get") || "").trim();
+        if (!widgetUrl || !target || !window.htmx) {
+          return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+        window.htmx.ajax("GET", withSpawnFlag(widgetUrl), { target: target, swap: "beforeend" });
+        return;
+      }
+
       var button = event.target.closest("[data-gather-chart-kind]");
       if (!button) {
         return;
@@ -353,15 +374,46 @@
     syncLauncherButtons();
   }
 
+  function bindSetupWidget(root) {
+    if (!root || root.dataset.gatherGraphsSetupBound === "1") {
+      return;
+    }
+    root.dataset.gatherGraphsSetupBound = "1";
+
+    function withSpawnFlag(url) {
+      if (!url) {
+        return "";
+      }
+      var separator = url.indexOf("?") === -1 ? "?" : "&";
+      return url + separator + "spawn=1";
+    }
+
+    root.addEventListener("click", function (event) {
+      var button = event.target.closest(".js-widget-spawn-trigger[data-widget-url]");
+      var target = document.getElementById("widgets-here");
+      var widgetUrl = String(button && (button.getAttribute("data-widget-url") || button.getAttribute("hx-get") || "") || "").trim();
+      if (!button || !widgetUrl || !target || !window.htmx) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      window.htmx.ajax("GET", withSpawnFlag(widgetUrl), { target: target, swap: "beforeend" });
+    });
+  }
+
   function scan(scope) {
     var root = scope && scope.querySelectorAll ? scope : document;
     root.querySelectorAll("[data-gather-chart-widget]").forEach(bindChartWidget);
     root.querySelectorAll("[data-gather-graphs-launcher]").forEach(bindLauncherWidget);
+    root.querySelectorAll("[data-gather-graphs-setup]").forEach(bindSetupWidget);
     if (root.matches && root.matches("[data-gather-chart-widget]")) {
       bindChartWidget(root);
     }
     if (root.matches && root.matches("[data-gather-graphs-launcher]")) {
       bindLauncherWidget(root);
+    }
+    if (root.matches && root.matches("[data-gather-graphs-setup]")) {
+      bindSetupWidget(root);
     }
   }
 

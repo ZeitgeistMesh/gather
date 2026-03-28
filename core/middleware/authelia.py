@@ -4,6 +4,11 @@ from typing import Any
 
 from django.conf import settings
 from django.contrib.auth import get_user_model, login, logout
+from django.db.models import Q
+from django.shortcuts import render
+from django.urls import reverse
+
+from core.lib import hub_billing
 
 SESSION_SOURCE_KEY = "_auth_source"
 SESSION_SOURCE_AUTHELIA = "authelia"
@@ -23,6 +28,94 @@ def _groups(value: Any) -> list[str]:
     if not raw:
         return []
     return [item.strip() for item in raw.split(",") if item.strip()]
+
+
+def _name_parts(value: str) -> tuple[str, str]:
+    cleaned = _clean(value)
+    if not cleaned:
+        return "", ""
+    parts = cleaned.split()
+    if len(parts) == 1:
+        return parts[0], ""
+    return parts[0], " ".join(parts[1:])
+
+
+def _access_denied_state(
+    *,
+    remote_user: str,
+    remote_email: str,
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    error = _clean(payload.get("error"))
+    project = dict(payload.get("project") or {})
+    app_name = _clean(project.get("name")) or str(
+        getattr(settings, "APP_NAME", "this project") or "this project"
+    )
+    message = {
+        "project_access_denied": f"You are signed in as {remote_user}, but you do not have access to {app_name} yet. Ask an administrator to grant {app_name} access from Hub -> Users.",
+        "user_not_found": f"You are signed in as {remote_user}, but Hub does not have a linked local account for {app_name} yet. Ask an administrator to grant access from Hub -> Users.",
+        "billing_bridge_unconfigured": f"You are signed in as {remote_user}, but {app_name} cannot verify your project access right now.",
+    }.get(
+        error,
+        f"You are signed in as {remote_user}, but {app_name} could not verify your project access.",
+    )
+    return {
+        "username": remote_user,
+        "email": remote_email,
+        "error": error or "project_access_denied",
+        "message": message,
+        "app_name": app_name,
+        "app_url": _clean(project.get("url"))
+        or str(getattr(settings, "URL", "") or "").strip(),
+    }
+
+
+def _resolve_user(remote_user: str, remote_email: str, remote_name: str):
+    User = get_user_model()
+    query = Q(username=remote_user)
+    if remote_email:
+        query |= Q(email=remote_email)
+    user = User.objects.filter(query).order_by("id").first()
+    if user is None:
+        payload = hub_billing.fetch_entitlements_for_identity(
+            username=remote_user,
+            email=remote_email,
+        )
+        if not payload.get("ok"):
+            return None, _access_denied_state(
+                remote_user=remote_user,
+                remote_email=remote_email,
+                payload=payload,
+            )
+        first_name, last_name = _name_parts(remote_name)
+        user = User.objects.create(
+            username=remote_user,
+            email=remote_email or f"{remote_user}@users.invalid",
+            first_name=first_name,
+            last_name=last_name,
+            is_active=True,
+        )
+        user.set_unusable_password()
+        user.save(update_fields=["password"])
+        return user, None
+
+    changed_fields: list[str] = []
+    if remote_email and getattr(user, "email", "") != remote_email:
+        user.email = remote_email
+        changed_fields.append("email")
+    if getattr(user, "username", "") != remote_user:
+        user.username = remote_user
+        changed_fields.append("username")
+    first_name, last_name = _name_parts(remote_name)
+    if first_name and getattr(user, "first_name", "") != first_name:
+        user.first_name = first_name
+        changed_fields.append("first_name")
+    if last_name and getattr(user, "last_name", "") != last_name:
+        user.last_name = last_name
+        changed_fields.append("last_name")
+    if changed_fields:
+        user.save(update_fields=changed_fields)
+    return user, None
 
 
 def _meta_value(request, setting_name: str, *fallback_keys: str) -> str:
@@ -90,6 +183,7 @@ class AutheliaHeaderMiddleware:
         request.authelia_remote_groups = []
         request.authelia_remote_name = ""
         request.authelia_remote_email = ""
+        request.authelia_access_denied = None
 
         if not getattr(settings, "AUTHELIA_TRUST_HEADERS", True):
             request.authelia_state = get_authelia_state(request)
@@ -123,8 +217,25 @@ class AutheliaHeaderMiddleware:
             request.authelia_state = get_authelia_state(request)
             return self.get_response(request)
 
-        User = get_user_model()
-        user = User.objects.filter(username=remote_user).first()
+        user, access_denied = _resolve_user(remote_user, remote_email, remote_name)
+        request.authelia_access_denied = access_denied
+        if access_denied is not None:
+            if (
+                request.user.is_authenticated
+                and request.session.get(SESSION_SOURCE_KEY) == SESSION_SOURCE_AUTHELIA
+            ):
+                logout(request)
+                clear_authelia_session_state(request)
+            request.authelia_state = get_authelia_state(request)
+            if request.path != reverse("logout"):
+                return render(
+                    request,
+                    "pages/project-access-denied.html",
+                    {"project_access": access_denied},
+                    status=403,
+                )
+            return self.get_response(request)
+
         if user is not None and (
             not request.user.is_authenticated or request.user.pk != user.pk
         ):

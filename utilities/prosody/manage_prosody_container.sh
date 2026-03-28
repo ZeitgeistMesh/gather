@@ -41,20 +41,20 @@ name_with_stack() {
   fi
 }
 
-POD_NAME="$(name_with_stack "gia")"
-PROSODY_CONTAINER="$(name_with_stack "prosody_gia")"
+POD_NAME="$(name_with_stack "gather")"
+PROSODY_CONTAINER="$(name_with_stack "prosody_gather")"
 
 resolve_runtime_names() {
   local candidates
   candidates="$(
     podman_cmd pod ps --format '{{.Name}}' 2>/dev/null \
-      | grep -E '^((pod_)?gia)($|_[a-zA-Z0-9._-]+$)' || true
+      | grep -E '^((pod_)?gather)($|_[a-zA-Z0-9._-]+$)' || true
   )"
   local expected=()
   if [[ -n "$STACK_ID" ]]; then
-    expected+=("gia_${STACK_ID}" "pod_gia_${STACK_ID}")
+      expected+=("gather_${STACK_ID}" "pod_gather_${STACK_ID}")
   else
-    expected+=("gia" "pod_gia")
+      expected+=("gather" "pod_gather")
   fi
   local name
   for name in "${expected[@]}"; do
@@ -64,29 +64,29 @@ resolve_runtime_names() {
     fi
   done
 
-  if [[ "$POD_NAME" != "gia" ]] && [[ "$POD_NAME" != "pod_gia" ]] && ! podman_cmd pod exists "$POD_NAME" >/dev/null 2>&1; then
-    POD_NAME="$(name_with_stack "gia")"
+  if [[ "$POD_NAME" != "gather" ]] && [[ "$POD_NAME" != "pod_gather" ]] && ! podman_cmd pod exists "$POD_NAME" >/dev/null 2>&1; then
+    POD_NAME="$(name_with_stack "gather")"
   fi
 
   if podman_cmd pod exists "$POD_NAME" >/dev/null 2>&1; then
-    if [[ "$POD_NAME" == pod_gia* ]]; then
-      local suffix="${POD_NAME#pod_gia}"
+    if [[ "$POD_NAME" == pod_gather* ]]; then
+      local suffix="${POD_NAME#pod_gather}"
       suffix="${suffix#_}"
       if [[ -n "$suffix" ]]; then
-        PROSODY_CONTAINER="prosody_gia_${suffix}"
+        PROSODY_CONTAINER="prosody_gather_${suffix}"
       else
-        PROSODY_CONTAINER="prosody_gia"
+        PROSODY_CONTAINER="prosody_gather"
       fi
-    elif [[ "$POD_NAME" == gia_* ]]; then
-      local suffix="${POD_NAME#gia_}"
-      PROSODY_CONTAINER="prosody_gia_${suffix}"
+    elif [[ "$POD_NAME" == gather_* ]]; then
+      local suffix="${POD_NAME#gather_}"
+      PROSODY_CONTAINER="prosody_gather_${suffix}"
     else
-      PROSODY_CONTAINER="prosody_gia"
+      PROSODY_CONTAINER="prosody_gather"
     fi
     return
   fi
 
-  # Fallback: if only one gia-like pod exists, use it.
+  # Fallback: if only one gather-like pod exists, use it.
   local count
   count="$(printf '%s\n' "$candidates" | sed '/^$/d' | wc -l | tr -d ' ')"
   if [[ "$count" != "1" ]]; then
@@ -98,24 +98,24 @@ resolve_runtime_names() {
   [[ -z "$detected" ]] && return
 
   POD_NAME="$detected"
-  if [[ "$POD_NAME" == pod_gia_* ]]; then
-    local suffix="${POD_NAME#pod_gia_}"
-    PROSODY_CONTAINER="prosody_gia_${suffix}"
-  elif [[ "$POD_NAME" == pod_gia ]]; then
-    PROSODY_CONTAINER="prosody_gia"
-  elif [[ "$POD_NAME" == gia_* ]]; then
-    local suffix="${POD_NAME#gia_}"
-    PROSODY_CONTAINER="prosody_gia_${suffix}"
+  if [[ "$POD_NAME" == pod_gather_* ]]; then
+    local suffix="${POD_NAME#pod_gather_}"
+    PROSODY_CONTAINER="prosody_gather_${suffix}"
+  elif [[ "$POD_NAME" == pod_gather ]]; then
+    PROSODY_CONTAINER="prosody_gather"
+  elif [[ "$POD_NAME" == gather_* ]]; then
+    local suffix="${POD_NAME#gather_}"
+    PROSODY_CONTAINER="prosody_gather_${suffix}"
   else
-    PROSODY_CONTAINER="prosody_gia"
+    PROSODY_CONTAINER="prosody_gather"
   fi
   echo "Info: auto-detected pod '$POD_NAME' and Prosody container '$PROSODY_CONTAINER'." >&2
 }
 
 PROSODY_CONFIG_FILE="${QUADLET_PROSODY_CONFIG_FILE:-$ROOT_DIR/utilities/prosody/prosody.cfg.lua}"
-PROSODY_CERTS_DIR="${QUADLET_PROSODY_CERTS_DIR:-$ROOT_DIR/.podman/gia_prosody_certs}"
-PROSODY_DATA_DIR="${QUADLET_PROSODY_DATA_DIR:-$ROOT_DIR/.podman/gia_prosody_data}"
-PROSODY_LOGS_DIR="${QUADLET_PROSODY_LOGS_DIR:-$ROOT_DIR/.podman/gia_prosody_logs}"
+PROSODY_CERTS_DIR="${QUADLET_PROSODY_CERTS_DIR:-$ROOT_DIR/.podman/gather_prosody_certs}"
+PROSODY_DATA_DIR="${QUADLET_PROSODY_DATA_DIR:-$ROOT_DIR/.podman/gather_prosody_data}"
+PROSODY_LOGS_DIR="${QUADLET_PROSODY_LOGS_DIR:-$ROOT_DIR/.podman/gather_prosody_logs}"
 PROSODY_IMAGE="${PROSODY_IMAGE:-docker.io/prosody/prosody:latest}"
 if id code >/dev/null 2>&1; then
   PROSODY_RUN_USER_DEFAULT="$(id -u code):$(id -g code)"

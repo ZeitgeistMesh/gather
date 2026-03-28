@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 from asgiref.sync import async_to_sync
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
@@ -29,6 +31,8 @@ def system_agent_settings_row():
 
 class OpenCodeSettingsPage(LoginRequiredMixin, View):
     template_name = "pages/modules-agents-settings.html"
+    browser_partial_template_name = "partials/modules-agents-browser.html"
+    browser_response_template_name = "partials/modules-agents-browser-response.html"
 
     @classmethod
     def build_context_for_user(cls, user):
@@ -58,6 +62,24 @@ class OpenCodeSettingsPage(LoginRequiredMixin, View):
         return render(
             request, self.template_name, self.build_context_for_user(request.user)
         )
+
+    def _toast_context(self, message_text: str, *, level: int):
+        return {
+            "toast_messages": [
+                {
+                    "message": str(message_text or "").strip(),
+                    "tags": messages.DEFAULT_TAGS.get(level, "info"),
+                }
+            ],
+            "oob": True,
+        }
+
+    def _render_htmx_browser_response(self, request, *, message_text: str, level: int):
+        context = self.build_context_for_user(request.user)
+        context.update(self._toast_context(message_text, level=level))
+        response = render(request, self.browser_response_template_name, context)
+        response["HX-Trigger"] = json.dumps({"agentsChanged": True})
+        return response
 
     def post(self, request):
         action = str(request.POST.get("action") or "").strip()
@@ -129,13 +151,24 @@ class OpenCodeSettingsPage(LoginRequiredMixin, View):
                 id=request.POST.get("server_id"),
                 user=request.user,
             )
-            rows = async_to_sync(opencode_adapter.list_sessions)(
-                config={
-                    "base_url": str(server.base_url or "").strip(),
-                    "username": str(server.username or "").strip(),
-                    "password": str(server.password or "").strip(),
-                }
-            )
+            try:
+                rows = async_to_sync(opencode_adapter.list_sessions_deep)(
+                    config={
+                        "base_url": str(server.base_url or "").strip(),
+                        "username": str(server.username or "").strip(),
+                        "password": str(server.password or "").strip(),
+                    }
+                )
+            except Exception as exc:
+                message_text = f"Could not fetch sessions from '{server.name}': {exc}"
+                if getattr(request, "htmx", False):
+                    return self._render_htmx_browser_response(
+                        request,
+                        message_text=message_text,
+                        level=messages.ERROR,
+                    )
+                messages.error(request, message_text)
+                return redirect("modules_agents_settings")
             saved = 0
             for row in rows:
                 remote_session_id = str(
@@ -154,16 +187,23 @@ class OpenCodeSettingsPage(LoginRequiredMixin, View):
                     remote_session_id=remote_session_id,
                     defaults={
                         "name": resolved_name,
-                        "remote_name": str(row.get("name") or "").strip(),
+                        "remote_name": (
+                            str(row.get("name") or "").strip()
+                            or str(row.get("title") or "").strip()
+                        ),
                         "metadata": dict(row or {}),
                         "active": True,
                     },
                 )
                 saved += 1
-            messages.success(
-                request,
-                f"Fetched {saved} session{'s' if saved != 1 else ''} from '{server.name}'.",
-            )
+            message_text = f"Fetched {saved} session{'s' if saved != 1 else ''} from '{server.name}'."
+            if getattr(request, "htmx", False):
+                return self._render_htmx_browser_response(
+                    request,
+                    message_text=message_text,
+                    level=messages.SUCCESS,
+                )
+            messages.success(request, message_text)
             return redirect("modules_agents_settings")
 
         if action == "session_delete":
@@ -174,7 +214,14 @@ class OpenCodeSettingsPage(LoginRequiredMixin, View):
             )
             session_name = str(session.name or "").strip()
             session.delete()
-            messages.success(request, f"Deleted session '{session_name}'.")
+            message_text = f"Deleted session '{session_name}'."
+            if getattr(request, "htmx", False):
+                return self._render_htmx_browser_response(
+                    request,
+                    message_text=message_text,
+                    level=messages.SUCCESS,
+                )
+            messages.success(request, message_text)
             return redirect("modules_agents_settings")
 
         if action == "server_delete":
@@ -184,14 +231,27 @@ class OpenCodeSettingsPage(LoginRequiredMixin, View):
                 user=request.user,
             )
             if server.sessions.exists():
-                messages.error(
-                    request,
-                    "Delete linked sessions first before deleting that server.",
+                message_text = (
+                    "Delete linked sessions first before deleting that server."
                 )
+                if getattr(request, "htmx", False):
+                    return self._render_htmx_browser_response(
+                        request,
+                        message_text=message_text,
+                        level=messages.ERROR,
+                    )
+                messages.error(request, message_text)
                 return redirect("modules_agents_settings")
             server_name = str(server.name or "").strip()
             server.delete()
-            messages.success(request, f"Deleted server '{server_name}'.")
+            message_text = f"Deleted server '{server_name}'."
+            if getattr(request, "htmx", False):
+                return self._render_htmx_browser_response(
+                    request,
+                    message_text=message_text,
+                    level=messages.SUCCESS,
+                )
+            messages.success(request, message_text)
             return redirect("modules_agents_settings")
 
         messages.error(request, "Unknown action.")

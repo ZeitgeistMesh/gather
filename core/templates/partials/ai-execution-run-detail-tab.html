@@ -1,6 +1,6 @@
 {% if tab_slug == "error" %}
   {% if run.error %}
-    <pre style="white-space: pre-wrap; margin: 0;">{{ run.error }}</pre>
+    <pre class="gia-readable-pre" style="margin: 0;">{{ run.error }}</pre>
   {% else %}
     <p class="has-text-grey">No error recorded for this run.</p>
   {% endif %}

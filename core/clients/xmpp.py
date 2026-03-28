@@ -430,14 +430,14 @@ if _OMEMO_AVAILABLE:
             self._save()
 
     class _GiaOmemoPlugin(_XEP_0384Base):
-        """Concrete XEP-0384 OMEMO plugin for the GIA XMPP gateway component.
+        """Concrete XEP-0384 OMEMO plugin for the Gather XMPP gateway component.
 
         Uses BTBV (blind trust before verification) – appropriate for a
         server-side bridge that processes messages on behalf of users.
         """
 
         name = "xep_0384"
-        description = "OMEMO Encryption (GIA gateway)"
+        description = "OMEMO Encryption (Gather gateway)"
         dependencies = {
             "xep_0004",
             "xep_0030",
@@ -790,7 +790,7 @@ class XMPPComponent(ComponentXMPP):
     ) -> str:
         """Resolve the Prosody MAM stanza-id for a previously sent message.
 
-        Sends a custom IQ query to the local Prosody host via the GIA
+        Sends a custom IQ query to the local Prosody host via the Gather
         module ``mod_mam_stanzaid_lookup`` (``urn:xf:gia:mam-lookup:0``).
 
         Returns the stanza-id string if found, or ``xmpp_message_id`` as a
@@ -2967,7 +2967,7 @@ class XMPPComponent(ComponentXMPP):
                     payload={"reason": "message_sent"},
                 )
                 sent_carbon_xmpp_id = await self.send_sent_carbon_copy(
-                    user_jid=str(sender_jid or ""),
+                    user_jid=str(sender_bare_jid or sender_jid or ""),
                     contact_jid=str(recipient_jid or ""),
                     body_text=str(body or ""),
                     reply_xmpp_id=parsed_reply_target or None,

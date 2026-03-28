@@ -1,6 +1,6 @@
 # INSTALL
 
-This guide covers installation, environment configuration, and operational startup for GIA.
+This guide covers installation, environment configuration, and operational startup for Gather.
 
 Use this first. Then read `README.md` for feature and operation-mode details.
 
@@ -13,8 +13,8 @@ Use this first. Then read `README.md` for feature and operation-mode details.
 ## 2) Clone and initialize
 
 ```bash
-git clone <repo-url> GIA
-cd GIA
+git clone <repo-url> gather
+cd gather
 cp stack.env.example stack.env
 ```
 
@@ -81,7 +81,7 @@ make run
 
 ## 4.1) External nginx on the host
 
-GIA expects an external nginx on the host in front of the app stack.
+Gather expects an external nginx on the host in front of the app stack.
 
 Use one block for normal HTTP traffic and one consolidated `/ws/` block for every
 current and future websocket feature. Do not add one nginx location per websocket
@@ -100,13 +100,13 @@ upstream gia_asgi {
 
 server {
     listen 443 ssl http2;
-    server_name gia.zm.is;
+    server_name gather.zm.is;
 
     ssl_certificate     /root/.acme.sh/zm.is/fullchain.cer;
     ssl_certificate_key /root/.acme.sh/zm.is/zm.is.key;
 
     location /static/ {
-        alias /code/xf/GIA/static/;
+        alias /code/xf/gather/static/;
     }
 
     location /ws/ {
@@ -138,7 +138,7 @@ This single `/ws/` block covers:
 - `/ws/gather/graphs/`
 - any future websocket endpoints added under `/ws/`
 
-These websocket endpoints already authenticate with short-lived signed GIA
+These websocket endpoints already authenticate with short-lived signed Gather
 tokens, so the host `/ws/` block should not add a second `auth_request` layer.
 
 If websocket features show `404` during the handshake, check the host nginx first.
@@ -304,7 +304,7 @@ Run memory hygiene (expiry decay + contradiction queueing):
 podman exec ur_gia /venv/bin/python manage.py memory_hygiene --user-id 1
 ```
 
-Performance defaults now applied in GIA:
+Performance defaults now applied in Gather:
 
 - Batched Manticore reindex writes (`REPLACE ... VALUES (...)` in chunks) for lower ingest latency.
 - Cached table-ensure checks to avoid `CREATE TABLE IF NOT EXISTS` overhead on every query.
@@ -332,7 +332,7 @@ make run
 
 Then approve/enable the `manticore` MCP server in VS Code when prompted.
 
-The MCP task surface now supports canonical task creation/completion in GIA:
+The MCP task surface now supports canonical task creation/completion in Gather:
 
 - `tasks.create`
 - `tasks.complete`
@@ -342,7 +342,7 @@ The MCP task surface now supports canonical task creation/completion in GIA:
 Optional ultra-light Rust MCP worker:
 
 ```bash
-cd /code/xf/GIA
+cd /code/xf/gather
 make mcp-rust-build
 ```
 
@@ -351,12 +351,12 @@ It is intentionally `disabled: true` by default so the existing Python MCP serve
 
 ### H) Optional browser MCP for visual validation
 
-To validate compose/tasks/settings flows visually, add a browser-capable MCP server in your editor workspace alongside `manticore`. A Playwright-style browser MCP is the intended integration point for GIA UI checks.
+To validate compose/tasks/settings flows visually, add a browser-capable MCP server in your editor workspace alongside `manticore`. A Playwright-style browser MCP is the intended integration point for Gather UI checks.
 
 Recommended usage:
 
 - keep browser MCP outside host-network mode
-- point it at the local GIA app URL/port from the running stack
+- point it at the local Gather app URL/port from the running stack
 - use it for page-load, form-flow, and visual regression checks on compose/tasks/settings pages
 
 ### I) Task command shortcuts

@@ -18,6 +18,9 @@
           {% if billing_gate.trial_active %}
             <span class="tag is-success is-light">Trial active{% if billing_gate.trial_ends_at %} until {{ billing_gate.trial_ends_at }}{% endif %}</span>
           {% endif %}
+          {% if billing_gate.available_addon.code %}
+            <span class="tag is-info is-light">Available add-on: {{ billing_gate.available_addon.name }}</span>
+          {% endif %}
         </div>
 
         {% if billing_gate.reason %}
@@ -26,21 +29,34 @@
               {% if billing_gate.reason == "feature_not_in_plan" %}
                 This workspace is authenticated, but the current Hub subscription does not include <strong>{{ feature_title }}</strong>.
               {% elif billing_gate.reason == "billing_bridge_unconfigured" %}
-                GIA cannot currently reach Hub billing because the internal billing bridge is not configured.
+                Gather cannot currently reach Hub billing because the internal billing bridge is not configured.
               {% else %}
-                GIA could not confirm billing access right now: <code>{{ billing_gate.reason }}</code>.
+                Gather could not confirm billing access right now: <code>{{ billing_gate.reason }}</code>.
               {% endif %}
             </div>
           </article>
         {% endif %}
 
         <div class="content is-size-6">
-          <p>Manage the GIA workspace subscription in Hub, then return here when the required plan or trial is active.</p>
+          <p>Manage the Gather workspace subscription in Hub, then return here when the required plan or add-on is active.</p>
+          {% if billing_gate.available_addon.code %}
+            <p>
+              <strong>{{ feature_title }}</strong> is currently sold as the
+              <strong>{{ billing_gate.available_addon.name }}</strong>
+              add-on for
+              {% if billing_gate.available_addon.amount_dollars %}
+                <strong>${{ billing_gate.available_addon.amount_dollars }}</strong>
+                {{ billing_gate.available_addon.currency|default:"USD" }}/mo, billed through Hub and Lago.
+              {% else %}
+                this workspace.
+              {% endif %}
+            </p>
+          {% endif %}
         </div>
 
         <div class="buttons mt-4">
           <a class="button is-link" href="{{ billing_gate.manage_url }}">Open Hub Billing</a>
-          <a class="button is-light" href="{% url 'home' %}">Back to GIA</a>
+          <a class="button is-light" href="{% url 'home' %}">Back to Gather</a>
         </div>
       </article>
     </div>

@@ -22,7 +22,7 @@ name_with_stack() {
   fi
 }
 
-MANTICORE_CONTAINER="$(name_with_stack "manticore_gia")"
+MANTICORE_CONTAINER="$(name_with_stack "manticore_gather")"
 MANTICORE_CONFIG_FILE="${MANTICORE_CONFIG_FILE:-$ROOT_DIR/utilities/memory/manticore.conf}"
 MANTICORE_DATA_DIR="${MANTICORE_DATA_DIR:-$ROOT_DIR/.podman/gia_manticore_data}"
 MANTICORE_LOG_DIR="${MANTICORE_LOG_DIR:-$ROOT_DIR/.podman/gia_manticore_log}"

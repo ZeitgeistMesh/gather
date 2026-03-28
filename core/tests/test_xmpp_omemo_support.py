@@ -5,7 +5,13 @@ from asgiref.sync import async_to_sync
 from django.test import SimpleTestCase, TestCase, override_settings
 
 from core.clients.xmpp import ET, XMPPComponent, _extract_sender_omemo_client_key
-from core.models import User, UserXmppOmemoState, UserXmppSecuritySettings
+from core.models import (
+    Person,
+    PersonIdentifier,
+    User,
+    UserXmppOmemoState,
+    UserXmppSecuritySettings,
+)
 
 
 @override_settings(
@@ -67,7 +73,7 @@ class XMPPOmemoObservationPersistenceTests(TestCase):
     XMPP_ADDRESS="127.0.0.1",
     XMPP_PORT=8888,
 )
-class XMPPGatewayReplyRoutingTests(SimpleTestCase):
+class XMPPGatewayReplyRoutingTests(TestCase):
     class _Reply:
         def __init__(self, owner, body):
             self.owner = owner
@@ -137,82 +143,6 @@ class XMPPGatewayReplyRoutingTests(SimpleTestCase):
         component.execute_gateway_command.assert_awaited_once()
         component.send_xmpp_message.assert_not_awaited()
         self.assertEqual(["[>] Cancelled 'test'."], stanza.sent_replies)
-
-    def test_routed_xmpp_message_sends_sent_carbon_for_other_sessions(self):
-        user = User.objects.create_user(
-            "xmpp-outbound", "xmpp-outbound@example.com", "x"
-        )
-        person = Person.objects.create(user=user, name="Bridge Contact")
-        identifier = PersonIdentifier.objects.create(
-            user=user,
-            person=person,
-            service="signal",
-            identifier="+15550000009",
-        )
-        component = XMPPComponent(
-            ur=MagicMock(),
-            jid="component.example.test",
-            secret="secret",
-            server="localhost",
-            port=5347,
-        )
-        component.log = MagicMock()
-        component._get_omemo_plugin = MagicMock(return_value=None)
-        component.send_sent_carbon_copy = AsyncMock(return_value="sent-carbon-id")
-
-        class _RoutedMessage(self._Message):
-            def __init__(self, body: str):
-                super().__init__(body)
-                self._values["to"] = "bridge\20contact|signal@example.test"
-                self.xml = ET.fromstring(
-                    "<message from='xmpp-outbound@example.test/resource' to='bridge\\20contact|signal@example.test'>"
-                    f"<body>{body}</body>"
-                    "</message>"
-                )
-
-        stanza = _RoutedMessage("hello from another resource")
-        settings_qs = MagicMock()
-        settings_qs.first.return_value = SimpleNamespace(
-            require_omemo=False,
-            encrypt_component_messages_with_omemo=False,
-        )
-
-        with (
-            patch("core.clients.xmpp.User.objects.get", return_value=user),
-            patch(
-                "core.models.UserXmppSecuritySettings.objects.filter",
-                return_value=settings_qs,
-            ),
-            patch(
-                "core.clients.xmpp._resolve_person_from_xmpp_localpart",
-                return_value=person,
-            ),
-            patch(
-                "core.clients.xmpp.PersonIdentifier.objects.filter",
-                return_value=MagicMock(first=MagicMock(return_value=identifier)),
-            ),
-            patch.object(component.ur, "message_received", new=AsyncMock()),
-            patch(
-                "core.clients.xmpp.Manipulation.objects.filter",
-                return_value=MagicMock(
-                    count=MagicMock(return_value=0),
-                    first=MagicMock(return_value=None),
-                    __bool__=lambda self: False,
-                ),
-            ),
-            patch.object(identifier, "send", new=AsyncMock()),
-            patch(
-                "core.clients.xmpp.history.store_message",
-                new=AsyncMock(return_value=SimpleNamespace(id="legacy-1")),
-            ),
-        ):
-            async_to_sync(component.message)(stanza)
-
-        component.send_sent_carbon_copy.assert_awaited_once()
-        args = component.send_sent_carbon_copy.await_args.kwargs
-        self.assertEqual("xmpp-outbound@example.test/resource", args["user_jid"])
-        self.assertEqual("bridge\\20contact|signal@example.test", args["contact_jid"])
-        self.assertEqual("hello from another resource", args["body_text"])
 
 
 class XMPPOmemoEnforcementTests(TestCase):

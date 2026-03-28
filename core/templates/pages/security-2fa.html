@@ -11,7 +11,17 @@
     {% if auth_state.headers_present and auth_state.known_user %}
     <article class="message is-success" style="margin-bottom: 1.5rem;">
       <div class="message-body" style="font-size: 0.875rem;">
-        <strong>Session protected.</strong> Identity matched and second-factor requirement satisfied.
+        <strong>Session protected.</strong>
+        Identity matched.
+        {% if auth_state.second_factor_required %}
+          {% if auth_state.second_factor_satisfied %}
+            Second-factor requirement satisfied.
+          {% else %}
+            A second factor is required but this session is not marked as having completed it.
+          {% endif %}
+        {% else %}
+          This app does not currently require a second factor.
+        {% endif %}
       </div>
     </article>
     {% elif auth_state.headers_present %}

@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import json
-
 from asgiref.sync import sync_to_async
 from django.utils import timezone
 
@@ -213,19 +211,18 @@ async def cancel_feedback(user):
     )
 
 
-def _address_prompt(feedback: GatewayFeedback) -> str:
-    context_text = json.dumps(dict(feedback.context or {}), indent=2, ensure_ascii=True)
+def _address_prompt(
+    feedback: GatewayFeedback, *, submission_text: str | None = None
+) -> str:
+    effective_text = str(submission_text or feedback.body or "").strip()
     return "\n".join(
         [
-            "Approved gateway feedback needs an implementation plan or direct fix.",
+            "Implement the following:",
             "",
-            "Feedback:",
-            str(feedback.body or "").strip(),
+            "Feedback from the user:",
+            effective_text,
             "",
-            "Captured context:",
-            context_text,
-            "",
-            "Respond with the next concrete engineering action, including the likely root cause and the files to inspect or change.",
+            "If available, use the MCP browser to verify functionality if you made UI changes.",
         ]
     ).strip()
 
@@ -236,6 +233,7 @@ async def address_feedback(
     operator,
     server: OpenCodeServer,
     session: OpenCodeSessionLink,
+    submission_text: str | None = None,
 ) -> list[str]:
     config = {
         "base_url": str(server.base_url or "").strip(),
@@ -245,7 +243,7 @@ async def address_feedback(
     }
     rows = await opencode_adapter.submit_message(
         config=config,
-        prompt=_address_prompt(feedback),
+        prompt=_address_prompt(feedback, submission_text=submission_text),
     )
 
     def _save():
@@ -261,6 +259,9 @@ async def address_feedback(
             "server_name": str(server.name or "").strip(),
             "session_name": str(session.name or "").strip(),
             "remote_session_id": str(session.remote_session_id or "").strip(),
+            "submitted_feedback_text": str(
+                submission_text if submission_text is not None else feedback.body or ""
+            ).strip(),
         }
         feedback.save(
             update_fields=[

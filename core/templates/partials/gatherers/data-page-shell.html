@@ -1,4 +1,4 @@
-<section id="gia-gather-data-shell" class="section" hx-get="{{ page_url }}" hx-trigger="dataChanged from:body" hx-swap="outerHTML show:none">
+<section id="gia-gather-data-shell" class="section gia-readable-surface" hx-get="{{ page_url }}" hx-trigger="dataChanged from:body" hx-swap="outerHTML show:none">
   <div class="container gia-page-shell">
     <section class="box">
       <div class="gia-section-header">
@@ -43,12 +43,12 @@
             <div class="columns is-multiline">
               <div class="column is-12-tablet {% if entry.has_ai_output %}is-6-desktop{% else %}is-8-desktop{% endif %}">
                 <h3 class="title is-7">Original</h3>
-                <pre class="is-size-7" style="white-space: pre-wrap; overflow-wrap:anywhere; background:#f7f7f7; padding:0.75rem; border-radius:8px;">{{ entry.original_text }}</pre>
+                <pre class="is-size-7 gia-readable-pre gia-readable-pre-anywhere">{{ entry.original_text }}</pre>
               </div>
               {% if entry.has_ai_output %}
                 <div class="column is-12-tablet is-6-desktop">
                   <h3 class="title is-7">AI</h3>
-                  <pre class="is-size-7" style="white-space: pre-wrap; overflow-wrap:anywhere; background:#f7f7f7; padding:0.75rem; border-radius:8px;">{{ entry.transformed_text }}</pre>
+                  <pre class="is-size-7 gia-readable-pre gia-readable-pre-anywhere">{{ entry.transformed_text }}</pre>
                 </div>
               {% endif %}
               <div class="column is-12-tablet is-4-desktop">

@@ -137,7 +137,8 @@ class ObjectList(RestrictedViewMixin, ObjectNameMixin, ListView):
 
         # Return partials for HTMX
         if self.request.htmx:
-            if request.headers["HX-Target"] == self.context_object_name + "-table":
+            hx_target = str(request.headers.get("HX-Target") or "").strip()
+            if hx_target == self.context_object_name + "-table":
                 self.template_name = self.list_template
             elif orig_type == "page":
                 self.template_name = self.list_template

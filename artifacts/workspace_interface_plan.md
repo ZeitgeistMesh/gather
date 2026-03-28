@@ -1,4 +1,4 @@
-# GIA Workspace Interface Plan
+# Gather Workspace Interface Plan
 
 ## Goals
 

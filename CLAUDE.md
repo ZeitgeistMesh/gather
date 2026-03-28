@@ -1,4 +1,4 @@
-# GIA — Claude Code Rules
+# Gather — Claude Code Rules
 
 ## Privacy: No Real Contact Data in Code
 
@@ -30,10 +30,10 @@ Before committing test files, verify no identifier matches a real person:
 
 **Never use "User", "Bot", "Us", or "Them" as role labels without qualification — these terms are context-dependent and misleading in this codebase.**
 
-GIA acts in multiple roles simultaneously:
+Gather acts in multiple roles simultaneously:
 - It is a Django **User** (account holder) from the perspective of external services (XMPP, WhatsApp, Signal).
 - It is a **component** (gateway/bot) from the perspective of contacts.
-- The human who owns and operates the GIA instance is the **account holder** or **operator** (not "user", which collides with `User` model).
+- The human who owns and operates the Gather instance is the **account holder** or **operator** (not "user", which collides with `User` model).
 - Remote people the system communicates with are **contacts**.
 
 Preferred terms:
@@ -42,7 +42,7 @@ Preferred terms:
 | ------------------ | --------------------------------------------------------------- |
 | "User" (ambiguous) | "account holder" or "operator" (for the Django `User`)         |
 | "Bot"              | "component" or "gateway" (for the XMPP/transport layer)        |
-| "Us"               | name the specific actor: "GIA", "the component", "the operator" |
+| "Us"               | name the specific actor: "Gather", "the component", "the operator" |
 | "Them"             | "contact" or "remote party"                                     |
 
 Apply this in: comments, template labels, log messages, and variable names.
@@ -52,7 +52,7 @@ Apply this in: comments, template labels, log messages, and variable names.
 The app container uses uWSGI with a single touch-based reload sentinel:
 
 - Reload file: `/code/.uwsgi-reload`
-- Config: [docker/uwsgi.ini](/code/xf/GIA/docker/uwsgi.ini)
+- Config: [docker/uwsgi.ini](/code/xf/gather/docker/uwsgi.ini)
 
 Rules:
 

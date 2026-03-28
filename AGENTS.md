@@ -1,13 +1,13 @@
-# GIA — Agent Knowledge Base
+# Gather — Agent Knowledge Base
 
 ## Overview
 
-GIA is a multi-transport communication platform bridging Signal, WhatsApp, XMPP, and Instagram through a Django web interface. It provides message relay, AI-powered workspace analysis, compose UX, and OSINT search. Stack: Python 3.11, Django 4.x, HTMX, Bulma CSS, SQLite, Redis, Podman. Async runtime uses asyncio + uvloop.
+Gather is a multi-transport communication platform bridging Signal, WhatsApp, XMPP, and Instagram through a Django web interface. It provides message relay, AI-powered workspace analysis, compose UX, and OSINT search. Stack: Python 3.11, Django 4.x, HTMX, Bulma CSS, SQLite, Redis, Podman. Async runtime uses asyncio + uvloop.
 
 ## Structure
 
 ```
-GIA/
+gather/
 ├── app/                  # Django project config (settings, urls, asgi, wsgi)
 │   ├── settings.py       # Main settings (imports local_settings.py at bottom)
 │   ├── local_settings.py # Env-driven overrides (secrets, feature flags)

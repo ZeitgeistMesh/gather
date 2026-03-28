@@ -1,6 +1,6 @@
 # Frontend Asset Vendoring Playbook
 
-This is the repeatable process used in GIA to self-host third-party frontend assets, pin versions, record provenance, and keep template SRI hashes maintainable.
+This is the repeatable process used in Gather to self-host third-party frontend assets, pin versions, record provenance, and keep template SRI hashes maintainable.
 
 ## Goals
 
@@ -50,10 +50,10 @@ This is the repeatable process used in GIA to self-host third-party frontend ass
 - If a library is not safely available from npm, vendor it from the official upstream URL as a `url_bundle`.
 - Do not silently substitute a “free” or differently-scoped package if the templates rely on another asset family.
 
-## GIA Decisions
+## Gather Decisions
 
 - Font Awesome:
-  - GIA templates use icon classes that are not safely replaceable with `@fortawesome/fontawesome-free`.
+  - Gather templates use icon classes that are not safely replaceable with `@fortawesome/fontawesome-free`.
   - The existing Font Awesome Pro `site-assets` v6.1.1 bundle is self-hosted under `core/static/vendor/fontawesome/` instead.
 - Bulma extensions:
   - Former extensions were matched against Bulma's official extensions page before pinning.
@@ -68,10 +68,10 @@ This is the repeatable process used in GIA to self-host third-party frontend ass
 ## Commands
 
 ```bash
-cd /code/xf/GIA/tools/frontend_assets
+cd /code/xf/gather/tools/frontend_assets
 npm install --ignore-scripts
 
-cd /code/xf/GIA
+cd /code/xf/gather
 ./genv/bin/python scripts/vendor_frontend_assets.py
 bash ./scripts/quadlet/manage.sh restart
 ./genv/bin/python manage.py check

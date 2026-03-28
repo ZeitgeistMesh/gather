@@ -3,8 +3,8 @@
 ## Goal
 Expose one-person-many-identifiers graph in UI so users work per person, not per transport fragment.
 
-## Why This Fits GIA
-- GIA already models `Person` + `PersonIdentifier`; this surfaces it clearly.
+## Why This Fits Gather
+- Gather already models `Person` + `PersonIdentifier`; this surfaces it clearly.
 
 ## Scope
 - Person profile panel with linked identifiers and active sessions.

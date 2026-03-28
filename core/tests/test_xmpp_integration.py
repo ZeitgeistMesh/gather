@@ -1,7 +1,7 @@
 """
 Integration tests for XMPP connectivity.
 
-These tests require the GIA stack to be running (Prosody + gia app). They probe
+These tests require the Gather stack to be running (Prosody + gia app). They probe
 both the XEP-0114 component port and the c2s (client-to-server) port on 5222,
 mirroring exactly the flow a phone XMPP client uses:
 

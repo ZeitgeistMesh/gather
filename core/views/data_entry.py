@@ -45,7 +45,7 @@ def _format_adherence(seconds) -> str | None:
 
 
 GATHER_GRAPH_WS_TOKEN_SALT = "gather-graphs-ws-v1"
-GATHER_ASSET_VERSION = "20260321c"
+GATHER_ASSET_VERSION = "20260328a"
 DEFAULT_GATHER_GROUP_NAME = "Default"
 DEFAULT_GATHER_GROUP_SLUG = "default"
 
@@ -736,6 +736,11 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
             row.persist_enabled = data_entry_gateway.definition_persist_enabled(row)
             row.persist_amount = data_entry_gateway.definition_persist_amount(row)
             row.opencode = data_entry_gateway.definition_opencode_config(row)
+            row.opencode_supported = (
+                data_entry_gateway.entry_type_supports_opencode_attachment_ingest(
+                    row.entry_type
+                )
+            )
             row.opencode_enabled = bool(row.opencode)
             row.opencode_mode = str(
                 (row.opencode or {}).get("mode") or data_entry_gateway.ADAPTER_MODE_LIVE
@@ -1478,6 +1483,25 @@ class GatherGraphsSetupWidget(LoginRequiredMixin, View):
 class GatherGraphsCreateWidget(LoginRequiredMixin, View):
     def get(self, request):
         context = DataEntrySettingsPage.build_context_for_user(request.user)
+        if request.GET.get("spawn"):
+            return render(
+                request,
+                "mixins/wm/widget.html",
+                {
+                    "title": "Add gatherer",
+                    "unique": f"gather-create-{request.user.id}-{uuid.uuid4().hex[:8]}",
+                    "window_content": "partials/gather-graphs-create-widget.html",
+                    "widget_icon": "fa-solid fa-plus",
+                    "widget_options": 'gs-w="6" gs-h="8" gs-x="0" gs-y="10"',
+                    "entry_type_choices": context["entry_type_choices"],
+                    "prompt_help_text": context["prompt_help_text"],
+                    "schedule_suggestions": context["schedule_suggestions"],
+                    "schedule_units": context["schedule_units"],
+                    "widget_script_srcs": [
+                        _versioned_gather_asset("js/gather-setup-widgets.js")
+                    ],
+                },
+            )
         return render(
             request,
             "mixins/wm/widget.html",
@@ -1506,6 +1530,19 @@ class GatherGraphsManageWidget(LoginRequiredMixin, View):
             "active_run": context["active_run"],
             "gather_page_url": reverse("data_entry_settings"),
         }
+        if request.GET.get("spawn"):
+            return render(
+                request,
+                "mixins/wm/widget.html",
+                {
+                    **ctx,
+                    "title": "Manage gatherers",
+                    "unique": f"gather-manage-{request.user.id}-{uuid.uuid4().hex[:8]}",
+                    "window_content": "partials/gather-graphs-manage-widget.html",
+                    "widget_icon": "fa-solid fa-list-check",
+                    "widget_options": 'gs-w="6" gs-h="8" gs-x="6" gs-y="10"',
+                },
+            )
         if getattr(request, "htmx", False) or request.GET.get("fragment"):
             return render(request, "partials/gather-graphs-manage-widget.html", ctx)
         return render(

@@ -315,8 +315,8 @@ BUILTIN_COMMAND_DEFINITIONS: tuple[CommandDefinition, ...] = (
         aliases=("models",),
         min_args=0,
         max_args=None,
-        summary="List or set the AI model for the active gather",
-        usage=".model [id|name]",
+        summary="List or set the active model",
+        usage=".model [list|set <number>]",
         category="data_entry",
         scope_key="gateway.data_entry.model",
         arguments=(
@@ -324,7 +324,7 @@ BUILTIN_COMMAND_DEFINITIONS: tuple[CommandDefinition, ...] = (
                 "selector",
                 required=False,
                 variadic=True,
-                help_text="model id or name",
+                help_text="list or set <number>",
             ),
         ),
     ),
@@ -1061,7 +1061,7 @@ def help_lines_from_definitions() -> list[str]:
 
 def all_help_lines() -> list[str]:
     """Return the complete manual — every command's detailed help."""
-    lines = ["=== GIA Gateway Manual ===", ""]
+    lines = ["=== Gather Gateway Manual ===", ""]
     for cmd_name, cmd_lines in COMMAND_HELP_PAGES.items():
         if cmd_name == "session_log":
             continue  # included as a topic, not a command

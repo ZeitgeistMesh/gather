@@ -14,9 +14,9 @@ STACK_ID="${GIA_STACK_ID:-${STACK_ID:-}}"
 STACK_ID="$(echo "$STACK_ID" | tr -cs 'a-zA-Z0-9._-' '-' | sed 's/^-*//; s/-*$//')"
 
 if [[ -n "$STACK_ID" ]]; then
-  PROSODY_CONTAINER_DEFAULT="prosody_gia_${STACK_ID}"
+  PROSODY_CONTAINER_DEFAULT="prosody_gather_${STACK_ID}"
 else
-  PROSODY_CONTAINER_DEFAULT="prosody_gia"
+  PROSODY_CONTAINER_DEFAULT="prosody_gather"
 fi
 PROSODY_CONTAINER="${PROSODY_CONTAINER:-$PROSODY_CONTAINER_DEFAULT}"
 MANAGE_SCRIPT="${MANAGE_SCRIPT:-$ROOT_DIR/utilities/prosody/manage_prosody_container.sh}"

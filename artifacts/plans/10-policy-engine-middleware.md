@@ -3,7 +3,7 @@
 ## Goal
 Implement deterministic middleware policies for inbound/outbound message transforms and automations.
 
-## Why This Fits GIA
+## Why This Fits Gather
 - Existing command/task/approval flows provide natural control points.
 
 ## Scope

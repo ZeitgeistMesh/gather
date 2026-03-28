@@ -16,18 +16,18 @@ name_with_stack() {
   fi
 }
 
-POD_NAME="$(name_with_stack "gia")"
+POD_NAME="$(name_with_stack "gather")"
 
-REDIS_CONTAINER="$(name_with_stack "redis_gia")"
+REDIS_CONTAINER="$(name_with_stack "redis_gather")"
 SIGNAL_CONTAINER="$(name_with_stack "signal")"
-MANTICORE_CONTAINER="$(name_with_stack "manticore_gia")"
-MIGRATION_CONTAINER="$(name_with_stack "migration_gia")"
-COLLECTSTATIC_CONTAINER="$(name_with_stack "collectstatic_gia")"
-APP_CONTAINER="$(name_with_stack "gia")"
-ASGI_CONTAINER="$(name_with_stack "asgi_gia")"
-UR_CONTAINER="$(name_with_stack "ur_gia")"
-SCHED_CONTAINER="$(name_with_stack "scheduling_gia")"
-PROSODY_CONTAINER="$(name_with_stack "prosody_gia")"
+MANTICORE_CONTAINER="$(name_with_stack "manticore_gather")"
+MIGRATION_CONTAINER="$(name_with_stack "migration_gather")"
+COLLECTSTATIC_CONTAINER="$(name_with_stack "collectstatic_gather")"
+APP_CONTAINER="$(name_with_stack "gather")"
+ASGI_CONTAINER="$(name_with_stack "asgi_gather")"
+UR_CONTAINER="$(name_with_stack "ur_gather")"
+SCHED_CONTAINER="$(name_with_stack "scheduling_gather")"
+PROSODY_CONTAINER="$(name_with_stack "prosody_gather")"
 
 REDIS_DATA_DIR="${QUADLET_REDIS_DATA_DIR:-$ROOT_DIR/.podman/gia_redis_data}"
 MANTICORE_DATA_DIR="${QUADLET_MANTICORE_DATA_DIR:-$ROOT_DIR/.podman/gia_manticore_data}"
@@ -107,7 +107,7 @@ rm_if_exists() {
 }
 
 wait_for_redis_socket() {
-  local sock="$VRUN_DIR/gia-redis.sock"
+  local sock="$VRUN_DIR/gather-redis.sock"
   local i
   for i in $(seq 1 60); do
     [[ -S "$sock" ]] && return 0
@@ -288,7 +288,7 @@ start_stack() {
   run_oneshot_container "$COLLECTSTATIC_CONTAINER" ". /venv/bin/activate && python manage.py collectstatic --noinput"
 
   run_worker_container "$APP_CONTAINER" "if [ \"\$OPERATION\" = \"uwsgi\" ] ; then . /venv/bin/activate && uwsgi --ini /conf/uwsgi.ini ; else . /venv/bin/activate && exec python manage.py runserver 0.0.0.0:8000; fi" 1 1 0.5
-  run_worker_container "$ASGI_CONTAINER" "rm -f /var/run/asgi-gia.sock && . /venv/bin/activate && python -m uvicorn app.asgi:application --uds /var/run/asgi-gia.sock --workers 1" 0 1 0.3
+  run_worker_container "$ASGI_CONTAINER" "rm -f /var/run/asgi-gather.sock && . /venv/bin/activate && python -m uvicorn app.asgi:application --uds /var/run/asgi-gather.sock --workers 1" 0 1 0.3
   run_worker_container "$UR_CONTAINER" ". /venv/bin/activate && python manage.py ur" 1 1 0.5
   run_worker_container "$SCHED_CONTAINER" ". /venv/bin/activate && python manage.py scheduling" 1 0 0.3
 }
@@ -314,7 +314,7 @@ case "${1:-}" in
     fi
     nohup bash "$ROOT_DIR/scripts/quadlet/watchdog.sh" >> "$WATCHDOG_LOG" 2>&1 &
     echo $! > "$WATCHDOG_PID_FILE"
-    echo "GIA stack started (watchdog PID $(cat "$WATCHDOG_PID_FILE")). Use 'make log' to follow logs."
+    echo "Gather stack started (watchdog PID $(cat "$WATCHDOG_PID_FILE")). Use 'make log' to follow logs."
     ;;
   down)
     require_podman

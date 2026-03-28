@@ -60,8 +60,8 @@ class ProsodyAuthBridge(View):
                 "username": str(username),
                 "password": str(password),
                 "targetURL": str(
-                    getattr(settings, "URL", "https://gia.zm.is/")
-                    or "https://gia.zm.is/"
+                    getattr(settings, "URL", "https://gather.zm.is/")
+                    or "https://gather.zm.is/"
                 ),
             }
         ).encode("utf-8")

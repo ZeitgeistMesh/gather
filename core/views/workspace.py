@@ -3350,7 +3350,7 @@ def _run_auto_analysis_for_plan(
 
     notified = False
     if auto_settings.auto_notify_enabled and violations:
-        title = f"[GIA] Auto pattern alerts for {person.name}"
+        title = f"[Gather] Auto pattern alerts for {person.name}"
         preview = "\n".join(
             [f"- {item['title']}: {item['clarification']}" for item in violations[:3]]
         )

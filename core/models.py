@@ -3349,6 +3349,7 @@ class UserGatewayProfile(models.Model):
         blank=True,
         help_text="Timestamp until which full help is shown (set by .help invocations).",
     )
+    settings = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

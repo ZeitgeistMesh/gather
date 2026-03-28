@@ -3,7 +3,7 @@
 ## Goal
 Add actionable conversation analytics and AI-assisted summaries with transparent outputs.
 
-## Why This Fits GIA
+## Why This Fits Gather
 - AI workspace already exists; this extends it with communication-specific signals.
 
 ## Scope

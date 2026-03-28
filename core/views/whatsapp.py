@@ -476,7 +476,7 @@ class WhatsAppAccountAdd(SuperUserRequiredMixin, ObjectRead):
 
     def _device_name(self) -> str:
         form_args = self.request.POST.dict()
-        return form_args.get("device", "GIA Device")
+        return form_args.get("device", "Gather Device")
 
     def _refresh_only(self) -> bool:
         form_args = self.request.POST.dict()

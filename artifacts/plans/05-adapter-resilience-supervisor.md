@@ -3,7 +3,7 @@
 ## Goal
 Make adapters self-healing and observable under disconnects, API drift, and transient faults.
 
-## Why This Fits GIA
+## Why This Fits Gather
 - Bridge reliability is a product requirement for multi-network ops.
 
 ## Scope

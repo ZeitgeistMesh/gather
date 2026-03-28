@@ -1,10 +1,10 @@
-# LLM Coding Standards (GIA)
+# LLM Coding Standards (Gather)
 
 This document defines implementation standards for coding LLM agents working in this repository.
 
 ## 1) Repository Context
 
-GIA is a multi-transport communication workspace with these major domains:
+Gather is a multi-transport communication workspace with these major domains:
 
 - Transport runtime and relay (`core/modules/router.py`, `core/clients/*`)
 - Shared transport abstraction (`core/clients/transport.py`)

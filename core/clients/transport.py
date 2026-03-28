@@ -241,7 +241,11 @@ def record_bridge_mapping(
             str(current.get("upstream_message_id") or "").strip()
             == entry["upstream_message_id"]
         )
-        if same_xmpp or same_upstream or _is_complementary_partial(current, merged_entry):
+        if (
+            same_xmpp
+            or same_upstream
+            or _is_complementary_partial(current, merged_entry)
+        ):
             merged_entry = _merge_bridge_rows(current, merged_entry)
             continue
         deduped.append(current)
@@ -339,9 +343,10 @@ def resolve_bridge_from_upstream(
         hydrated = dict(row or {})
         if not hydrated:
             return None
-        if str(hydrated.get("xmpp_message_id") or "").strip() and str(
-            hydrated.get("upstream_message_id") or ""
-        ).strip():
+        if (
+            str(hydrated.get("xmpp_message_id") or "").strip()
+            and str(hydrated.get("upstream_message_id") or "").strip()
+        ):
             return hydrated
         local_id = str(hydrated.get("local_message_id") or "").strip()
         if not local_id or not _is_partial_bridge_row(hydrated):
@@ -758,7 +763,7 @@ def request_pairing(service: str, device_name: str = ""):
             pair_qr="",
         )
         return
-    device = str(device_name or "GIA Device").strip() or "GIA Device"
+    device = str(device_name or "Gather Device").strip() or "Gather Device"
     update_runtime_state(
         service_key,
         pair_device=device,
@@ -925,12 +930,14 @@ async def send_message_raw(
             from core.models import PersonIdentifier
 
             identifier_row = await sync_to_async(
-                lambda: PersonIdentifier.objects.filter(
-                    service="signal",
-                    identifier=recipient,
+                lambda: (
+                    PersonIdentifier.objects.filter(
+                        service="signal",
+                        identifier=recipient,
+                    )
+                    .select_related("user", "person")
+                    .first()
                 )
-                .select_related("user", "person")
-                .first()
             )()
             if identifier_row is not None:
                 record_bridge_mapping(
@@ -977,7 +984,7 @@ async def send_message_raw(
         # Web/UI process cannot access UR in-process runtime client directly.
         # Hand off send to UR via shared cache command queue.
         command_attachments = []
-        for att in (attachments or []):
+        for att in attachments or []:
             row = dict(att or {})
             # Keep payload cache-friendly and avoid embedding raw bytes.
             for key in ("content",):
@@ -1305,7 +1312,7 @@ def get_link_qr(service: str, device_name: str):
       Falls back to local pairing token QR in development.
     """
     service_key = _service_key(service)
-    device = (device_name or "GIA Device").strip()
+    device = (device_name or "Gather Device").strip()
 
     if service_key == "signal":
         import requests

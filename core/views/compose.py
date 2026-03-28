@@ -35,6 +35,7 @@ from core.commands.base import CommandContext
 from core.commands.engine import process_inbound_message
 from core.commands.policies import ensure_variant_policies_for_profile
 from core.events.ledger import append_event_sync
+from core.lib import hub_billing
 from core.messaging import ai as ai_runner
 from core.messaging import history, media_bridge
 from core.messaging.utils import messages_to_string
@@ -62,6 +63,7 @@ from core.tasks.chat_defaults import (
     ensure_default_source_for_chat,
     normalize_channel_identifier,
 )
+from core.lib.hub_billing import BillingFeatureGate, feature_gate_for_user
 from core.translation.engine import process_inbound_translation
 from core.transports.capabilities import supports, unsupported_reason
 from core.views.workspace import _build_engage_payload, _parse_draft_options
@@ -107,6 +109,21 @@ EMPTY_TEXT_VALUES = {
     "(no text)",
 }
 BP_COMMAND_PREFIX_RE = re.compile(r"^\s*(?:\.bp\b|#bp#?)", re.IGNORECASE)
+COMPOSE_LOCKED_TEMPLATE_NAME = "pages/billing-feature-locked.html"
+TRANSPORT_FEATURE_GATES = {
+    "signal": {
+        "feature": "signal",
+        "required_plan": "Operator",
+        "title": "Signal messaging",
+        "summary": "Signal messaging in Gather is controlled by Hub billing features for this workspace.",
+    },
+    "whatsapp": {
+        "feature": "whatsapp",
+        "required_plan": "Operator",
+        "title": "WhatsApp messaging",
+        "summary": "WhatsApp messaging in Gather is controlled by Hub billing features for this workspace.",
+    },
+}
 
 
 def _uniq_ordered(values):
@@ -126,6 +143,83 @@ def _default_service(service: str | None) -> str:
     if value in {"signal", "whatsapp", "instagram", "xmpp"}:
         return value
     return "signal"
+
+
+def _transport_gate(service: str, user) -> BillingFeatureGate | None:
+    config = TRANSPORT_FEATURE_GATES.get(_default_service(service))
+    if config is None:
+        return None
+    return feature_gate_for_user(
+        user,
+        feature=str(config.get("feature") or "").strip(),
+        required_plan=str(config.get("required_plan") or "Operator").strip(),
+    )
+
+
+def _transport_enabled_for_user(user, service: str) -> bool:
+    gate = _transport_gate(service, user)
+    if gate is None:
+        return True
+    return bool(gate.available and gate.entitled)
+
+
+def _allowed_compose_services_for_user(user) -> set[str]:
+    services = {"signal", "whatsapp", "instagram", "xmpp"}
+    return {
+        service for service in services if _transport_enabled_for_user(user, service)
+    }
+
+
+def _transport_gate_context(
+    service: str, gate: BillingFeatureGate
+) -> dict[str, object]:
+    config = TRANSPORT_FEATURE_GATES.get(_default_service(service), {})
+    title = str(
+        config.get("title") or f"{_default_service(service).title()} messaging"
+    ).strip()
+    summary = str(
+        config.get("summary")
+        or f"{_default_service(service).title()} access in Gather is controlled by Hub billing features for this workspace."
+    ).strip()
+    return {
+        "page_title": title,
+        "feature_title": title,
+        "feature_summary": summary,
+        "billing_gate": gate,
+    }
+
+
+def _render_transport_locked(request, service: str, *, status: int = 403):
+    gate = _transport_gate(service, request.user)
+    if gate is None:
+        return None
+    return render(
+        request,
+        COMPOSE_LOCKED_TEMPLATE_NAME,
+        _transport_gate_context(service, gate),
+        status=status,
+    )
+
+
+def _json_transport_locked(user, service: str, *, status: int = 403):
+    gate = _transport_gate(service, user)
+    config = TRANSPORT_FEATURE_GATES.get(_default_service(service), {})
+    return JsonResponse(
+        {
+            "ok": False,
+            "error": "feature_locked",
+            "service": _default_service(service),
+            "feature": str(config.get("feature") or "").strip(),
+            "gate": {
+                "required_plan": getattr(gate, "required_plan", ""),
+                "available": bool(getattr(gate, "available", False)),
+                "entitled": bool(getattr(gate, "entitled", False)),
+                "reason": str(getattr(gate, "reason", "") or "").strip(),
+                "manage_url": str(getattr(gate, "manage_url", "") or "").strip(),
+            },
+        },
+        status=status,
+    )
 
 
 def _identifier_variants(service: str, identifier: str) -> list[str]:
@@ -2127,9 +2221,16 @@ def _preferred_signal_identifier(identifiers: list[str], *, is_group: bool) -> s
     return cleaned[0]
 
 
-def _signal_runtime_alias_map() -> dict[str, set[str]]:
+def _signal_runtime_alias_map(
+    *, allowed_identifiers: set[str] | None = None
+) -> dict[str, set[str]]:
     state = transport.get_runtime_state("signal") or {}
     alias_map: dict[str, set[str]] = {}
+    allowed = {
+        str(value or "").strip()
+        for value in (allowed_identifiers or set())
+        if str(value or "").strip()
+    }
     for bucket_name in ("contacts", "groups"):
         rows = state.get(bucket_name) or []
         if not isinstance(rows, list):
@@ -2157,6 +2258,8 @@ def _signal_runtime_alias_map() -> dict[str, set[str]]:
                     unique.append(candidate)
             if len(unique) < 2:
                 continue
+            if allowed and not any(identifier in allowed for identifier in unique):
+                continue
             for identifier in unique:
                 alias_map[identifier] = {
                     value for value in unique if value != identifier
@@ -2167,6 +2270,7 @@ def _signal_runtime_alias_map() -> dict[str, set[str]]:
 def _manual_contact_rows(user):
     rows = []
     row_index_by_key = {}
+    allowed_services = _allowed_compose_services_for_user(user)
     identifier_rows = list(
         PersonIdentifier.objects.filter(user=user)
         .select_related("person")
@@ -2191,6 +2295,8 @@ def _manual_contact_rows(user):
         detected_name="",
     ):
         service_key = _default_service(service)
+        if service_key not in allowed_services:
+            return
         identifier_value = str(identifier or "").strip()
         if not identifier_value:
             return
@@ -2403,6 +2509,7 @@ def _manual_contact_rows(user):
             source="signal_group",
         )
 
+    linked_signal_identifiers = set(signal_links.keys())
     signal_contacts = signal_state.get("contacts") or []
     if isinstance(signal_contacts, list):
         for item in signal_contacts:
@@ -2423,6 +2530,8 @@ def _manual_contact_rows(user):
                 linked = signal_links.get(cleaned)
                 if linked is not None:
                     break
+            if linked is None:
+                continue
             _register_signal_entity(
                 identifiers_list=candidate_identifiers,
                 is_group=False,
@@ -2443,39 +2552,17 @@ def _manual_contact_rows(user):
                     item.get("id"),
                     item.get("internal_id"),
                 ]
+            if not any(
+                str(candidate or "").strip() in signal_alias_index
+                or str(candidate or "").strip() in linked_signal_identifiers
+                for candidate in candidate_identifiers
+            ):
+                continue
             _register_signal_entity(
                 identifiers_list=candidate_identifiers,
                 is_group=True,
                 detected_name=str(item.get("name") or "").strip(),
                 source="signal_group_raw",
-            )
-
-    if not signal_contacts and not signal_groups:
-        signal_chats = Chat.objects.only(
-            "source_uuid", "source_number", "source_name", "account"
-        ).order_by("-id")[:250]
-        for chat in signal_chats:
-            uuid_candidate = str(chat.source_uuid or "").strip()
-            number_candidate = str(chat.source_number or "").strip()
-            fallback_linked = None
-            if uuid_candidate:
-                fallback_linked = signal_links.get(uuid_candidate)
-            if fallback_linked is None and number_candidate:
-                fallback_linked = signal_links.get(number_candidate)
-            linked = fallback_linked
-            if linked is None:
-                for candidate in (uuid_candidate, number_candidate):
-                    linked = signal_links.get(candidate)
-                    if linked is not None:
-                        break
-            _register_signal_entity(
-                identifiers_list=[uuid_candidate, number_candidate],
-                is_group=False,
-                detected_name=_clean_detected_name(
-                    chat.source_name or chat.account or ""
-                ),
-                person=(linked.person if linked else None),
-                source="signal_chat",
             )
 
     for entity in signal_entities.values():
@@ -2554,6 +2641,8 @@ def _manual_contact_rows(user):
                 linked = whatsapp_links.get(lookup_key)
                 if linked is not None:
                     break
+            if linked is None:
+                continue
             add_row(
                 service="whatsapp",
                 identifier=candidate,
@@ -3090,6 +3179,8 @@ class ComposeWorkspace(LoginRequiredMixin, View):
         history_widget_query = {"limit": limit}
         if identifier or person is not None:
             base = _context_base(request.user, service, identifier, person)
+            if not _transport_enabled_for_user(request.user, base["service"]):
+                return _render_transport_locked(request, base["service"])
             if base["identifier"]:
                 urls = _compose_urls(
                     base["service"],
@@ -3199,6 +3290,24 @@ class ComposeWorkspaceHistoryWidget(LoginRequiredMixin, View):
         service = str(request.GET.get("service") or "").strip().lower()
         if service not in {"signal", "whatsapp", "instagram", "xmpp"}:
             service = ""
+        allowed_services = _allowed_compose_services_for_user(request.user)
+        blocked_services = {"signal", "whatsapp"} - allowed_services
+        if service and service not in allowed_services:
+            return {
+                "page": page,
+                "limit": limit,
+                "search_query": search_query,
+                "service": service,
+                "direction": "",
+                "days": "30",
+                "person_scope": None,
+                "person_scope_id": "",
+                "history_rows": [],
+                "has_more": False,
+                "next_page": page + 1,
+                "result_start": 0,
+                "result_end": 0,
+            }
         direction = _safe_history_direction(request.GET.get("direction"))
         days = _safe_history_days(request.GET.get("days"))
         person_scope = None
@@ -3217,6 +3326,10 @@ class ComposeWorkspaceHistoryWidget(LoginRequiredMixin, View):
             .select_related("session__identifier__person")
             .order_by("-ts", "-id")
         )
+        if blocked_services:
+            queryset = queryset.exclude(
+                session__identifier__service__in=blocked_services
+            )
         if service:
             queryset = queryset.filter(session__identifier__service=service)
         if person_id:
@@ -3350,10 +3463,14 @@ class ComposeContactMatch(LoginRequiredMixin, View):
 
     def _service_choices(self):
         return [
-            ("signal", "Signal"),
-            ("whatsapp", "WhatsApp"),
-            ("instagram", "Instagram"),
-            ("xmpp", "XMPP"),
+            (service, label)
+            for service, label in (
+                ("signal", "Signal"),
+                ("whatsapp", "WhatsApp"),
+                ("instagram", "Instagram"),
+                ("xmpp", "XMPP"),
+            )
+            if _transport_enabled_for_user(self.request.user, service)
         ]
 
     def _context(self, request, notice="", level="info"):
@@ -3376,6 +3493,7 @@ class ComposeContactMatch(LoginRequiredMixin, View):
         }
 
     def get(self, request):
+        self.request = request
         widget_url = reverse("compose_contact_match_widget")
         qs = request.GET.urlencode()
         if qs:
@@ -3387,30 +3505,23 @@ class ComposeContactMatch(LoginRequiredMixin, View):
         if not value:
             return set()
         companions = set()
-        runtime_aliases = _signal_runtime_alias_map()
+        allowed = {
+            variant
+            for variant in _identifier_variants("signal", value)
+            if str(variant or "").strip()
+        }
+        runtime_aliases = _signal_runtime_alias_map(allowed_identifiers=allowed)
         for variant in _identifier_variants("signal", value):
             companions.update(runtime_aliases.get(variant) or set())
-        source_shape = _signal_identifier_shape(value)
-        signal_rows = Chat.objects.filter(source_uuid=value) | Chat.objects.filter(
-            source_number=value
-        )
-        for chat in signal_rows.order_by("-id")[:1000]:
-            for candidate in (chat.source_uuid, chat.source_number):
-                cleaned = str(candidate or "").strip()
-                if not cleaned or cleaned == value:
-                    continue
-                # Keep auto-linking conservative: only same-shape companions.
-                if source_shape != "other":
-                    candidate_shape = _signal_identifier_shape(cleaned)
-                    if candidate_shape != source_shape:
-                        continue
-                companions.add(cleaned)
         return companions
 
     def post(self, request):
+        self.request = request
         person_id = str(request.POST.get("person_id") or "").strip()
         person_name = str(request.POST.get("person_name") or "").strip()
         service = _default_service(request.POST.get("service"))
+        if not _transport_enabled_for_user(request.user, service):
+            return _render_transport_locked(request, service)
         identifier = str(request.POST.get("identifier") or "").strip()
         if not identifier:
             return render(
@@ -3508,13 +3619,17 @@ class ComposeContactMatchWidget(ComposeContactMatch):
         return ctx
 
     def get(self, request):
+        self.request = request
         return render(request, self.widget_template, self._widget_context(request))
 
     def post(self, request):
+        self.request = request
         # Reuse parent post logic but capture and re-render as widget.
         person_id = str(request.POST.get("person_id") or "").strip()
         person_name = str(request.POST.get("person_name") or "").strip()
         service = _default_service(request.POST.get("service"))
+        if not _transport_enabled_for_user(request.user, service):
+            return _render_transport_locked(request, service)
         identifier = str(request.POST.get("identifier") or "").strip()
         if not identifier:
             return render(
@@ -3591,6 +3706,8 @@ class ComposeContactMatchWidget(ComposeContactMatch):
 class ComposeContactCreate(LoginRequiredMixin, View):
     def post(self, request):
         service = _default_service(request.POST.get("service"))
+        if not _transport_enabled_for_user(request.user, service):
+            return _render_transport_locked(request, service)
         identifier = str(request.POST.get("identifier") or "").strip()
         person_name = str(request.POST.get("person_name") or "").strip()
         match_url = reverse("compose_contact_match")
@@ -3699,6 +3816,13 @@ class ComposePage(LoginRequiredMixin, View):
             person=person,
             render_mode="page",
         )
+        if not _transport_enabled_for_user(
+            request.user, context.get("service") or service
+        ):
+            return _render_transport_locked(
+                request,
+                context.get("service") or service,
+            )
         context["compose_asset_version"] = COMPOSE_ASSET_VERSION
         return render(request, self.template_name, context)
 
@@ -3716,6 +3840,14 @@ class ComposeWidget(LoginRequiredMixin, View):
             person=person,
             render_mode="widget",
         )
+        if not _transport_enabled_for_user(
+            request.user,
+            panel_context.get("service") or service,
+        ):
+            return _render_transport_locked(
+                request,
+                panel_context.get("service") or service,
+            )
         title_name = (
             panel_context["person"].name
             if panel_context["person"] is not None
@@ -3754,6 +3886,8 @@ class ComposeThread(LoginRequiredMixin, View):
         after_ts = _safe_after_ts(request.GET.get("after_ts"))
         before_ts = _safe_before_ts(request.GET.get("before_ts"))
         base = _context_base(request.user, service, identifier, person)
+        if not _transport_enabled_for_user(request.user, base["service"]):
+            return _json_transport_locked(request.user, base["service"])
         latest_ts = after_ts
         messages = []
         seed_previous = None
@@ -3958,6 +4092,8 @@ class ComposeHistorySync(LoginRequiredMixin, View):
             )
 
         base = _context_base(request.user, service, identifier, person)
+        if not _transport_enabled_for_user(request.user, base["service"]):
+            return _json_transport_locked(request.user, base["service"])
         if base["person_identifier"] is None:
             return JsonResponse(
                 {
@@ -4115,6 +4251,8 @@ class ComposeHistorySync(LoginRequiredMixin, View):
 class ComposeCancelSend(LoginRequiredMixin, View):
     def post(self, request):
         service, identifier, _ = _request_scope(request, "POST")
+        if not _transport_enabled_for_user(request.user, service):
+            return _json_transport_locked(request.user, service)
         command_id = str(request.POST.get("command_id") or "").strip()
         if not identifier:
             return JsonResponse({"ok": False, "error": "missing_identifier"})
@@ -4196,6 +4334,8 @@ class ComposeCommandResult(LoginRequiredMixin, View):
 class ComposeToggleCommand(LoginRequiredMixin, View):
     def post(self, request):
         service, identifier, _ = _request_scope(request, "POST")
+        if not _transport_enabled_for_user(request.user, service):
+            return _json_transport_locked(request.user, service)
         channel_identifier = _canonical_command_channel_identifier(
             service, str(identifier or "")
         )
@@ -4303,6 +4443,8 @@ class ComposeToggleCommand(LoginRequiredMixin, View):
 class ComposeBindBP(ComposeToggleCommand):
     def post(self, request):
         service, identifier, _ = _request_scope(request, "POST")
+        if not _transport_enabled_for_user(request.user, service):
+            return _json_transport_locked(request.user, service)
         ok, error = _toggle_command_for_channel(
             user=request.user,
             service=service,
@@ -4356,6 +4498,8 @@ class ComposeDrafts(LoginRequiredMixin, View):
             return JsonResponse({"ok": False, "error": "Missing contact identifier."})
 
         base = _context_base(request.user, service, identifier, person)
+        if not _transport_enabled_for_user(request.user, base["service"]):
+            return _json_transport_locked(request.user, base["service"])
         limit = _safe_limit(request.GET.get("limit") or 60)
         messages = _messages_for_ai(request.user, base["person_identifier"], limit)
         if not messages:
@@ -4449,6 +4593,8 @@ class ComposeSummary(LoginRequiredMixin, View):
             return JsonResponse({"ok": False, "error": "Missing contact identifier."})
 
         base = _context_base(request.user, service, identifier, person)
+        if not _transport_enabled_for_user(request.user, base["service"]):
+            return _json_transport_locked(request.user, base["service"])
         limit = _safe_limit(request.GET.get("limit") or 60)
         messages = _messages_for_ai(request.user, base["person_identifier"], limit)
         if not messages:
@@ -4513,6 +4659,8 @@ class ComposeEngagePreview(LoginRequiredMixin, View):
             return JsonResponse({"ok": False, "error": "Missing contact identifier."})
 
         base = _context_base(request.user, service, identifier, person)
+        if not _transport_enabled_for_user(request.user, base["service"]):
+            return _json_transport_locked(request.user, base["service"])
         limit = _safe_limit(request.GET.get("limit") or 60)
         messages = _messages_for_ai(request.user, base["person_identifier"], limit)
         transcript = messages_to_string(
@@ -4663,6 +4811,8 @@ class ComposeEngageSend(LoginRequiredMixin, View):
             return JsonResponse({"ok": False, "error": "Empty engage payload."})
 
         base = _context_base(request.user, service, identifier, person)
+        if not _transport_enabled_for_user(request.user, base["service"]):
+            return _json_transport_locked(request.user, base["service"])
         ts = async_to_sync(transport.send_message_raw)(
             base["service"],
             base["identifier"],
@@ -4770,6 +4920,14 @@ class ComposeSend(LoginRequiredMixin, View):
             )
 
         base = _context_base(request.user, service, identifier, person)
+        if not _transport_enabled_for_user(request.user, base["service"]):
+            return self._response(
+                request,
+                ok=False,
+                message="This transport is not enabled for your workspace plan.",
+                level="warning",
+                panel_id=panel_id,
+            )
         from core.util import logs as util_logs
 
         logger = util_logs.get_logger("compose")
@@ -4804,11 +4962,12 @@ class ComposeSend(LoginRequiredMixin, View):
         command_id = None
         created_message = None
         session = None
+        session_created = False
         reply_to = None
         reply_source_service = None
         reply_source_message_id = None
         if base["person_identifier"] is not None:
-            session, _ = ChatSession.objects.get_or_create(
+            session, session_created = ChatSession.objects.get_or_create(
                 user=request.user,
                 identifier=base["person_identifier"],
             )
@@ -4985,6 +5144,30 @@ class ComposeSend(LoginRequiredMixin, View):
         command_notice = ""
         command_level = "success"
         if created_message is not None:
+            hub_billing.record_usage_for_user(
+                request.user,
+                meter_code="chat_messages",
+                quantity=1,
+                properties={
+                    "source": "gia",
+                    "service": str(base["service"] or "").strip(),
+                    "chat_identifier": str(base["identifier"] or "").strip(),
+                    "chat_session_id": session.id if session is not None else "",
+                    "message_id": created_message.id,
+                },
+            )
+            if session_created:
+                hub_billing.record_usage_for_user(
+                    request.user,
+                    meter_code="chat_threads",
+                    quantity=1,
+                    properties={
+                        "source": "gia",
+                        "service": str(base["service"] or "").strip(),
+                        "chat_identifier": str(base["identifier"] or "").strip(),
+                        "chat_session_id": session.id if session is not None else "",
+                    },
+                )
             command_results = async_to_sync(process_inbound_message)(
                 CommandContext(
                     service="web",
@@ -5041,6 +5224,8 @@ class ComposeReact(LoginRequiredMixin, View):
     def post(self, request):
         service, identifier, person = _request_scope(request, "POST")
         service_key = _default_service(service)
+        if not _transport_enabled_for_user(request.user, service_key):
+            return _json_transport_locked(request.user, service_key)
         if service_key not in {"signal", "whatsapp"}:
             return JsonResponse({"ok": False, "error": "service_not_supported"})
         if bool(

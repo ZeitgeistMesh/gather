@@ -16,87 +16,46 @@
         </article>
       {% endif %}
 
-      <div class="columns is-multiline">
-        {% for row in feedback_rows %}
-          <div class="column is-12">
-            <article class="box">
-              <div class="level is-mobile mb-3">
-                <div class="level-left">
-                  <div>
-                    <h2 class="title is-6 mb-1">Feedback #{{ row.id }} - {{ row.user.username }}</h2>
-                    <p class="help mb-0">{{ row.get_status_display }} | {{ row.source_service }} | {{ row.channel_identifier|default:"-" }} | {{ row.updated_at }}</p>
-                  </div>
-                </div>
-                <div class="level-right">
-                  <span class="tag is-light">{{ row.status }}</span>
-                </div>
-              </div>
-
-              <div class="columns is-multiline">
-                <div class="column is-12-tablet is-5-desktop">
-                  <h3 class="title is-7">Feedback</h3>
-                  <pre class="is-size-7" style="white-space: pre-wrap; max-height: 18rem; overflow:auto; background:#f7f7f7; padding:0.75rem; border-radius:8px;">{{ row.body }}</pre>
-                </div>
-                <div class="column is-12-tablet is-4-desktop">
-                  <h3 class="title is-7">Context</h3>
-                  <pre class="is-size-7" style="white-space: pre-wrap; max-height: 18rem; overflow:auto; background:#f7f7f7; padding:0.75rem; border-radius:8px;">{{ row.context }}</pre>
-                </div>
-                <div class="column is-12-tablet is-3-desktop">
-                  <h3 class="title is-7">Actions</h3>
-                  <div class="buttons are-small mb-3">
-                    <form method="post">
-                      {% csrf_token %}
-                      <input type="hidden" name="action" value="approve">
-                      <input type="hidden" name="feedback_id" value="{{ row.id }}">
-                      <button class="button is-success is-light" type="submit">Approve</button>
-                    </form>
-                    <form method="post">
-                      {% csrf_token %}
-                      <input type="hidden" name="action" value="reject">
-                      <input type="hidden" name="feedback_id" value="{{ row.id }}">
-                      <button class="button is-warning is-light" type="submit">Reject</button>
-                    </form>
-                  </div>
-
-                  <form method="post">
-                    {% csrf_token %}
-                    <input type="hidden" name="action" value="address">
-                    <input type="hidden" name="feedback_id" value="{{ row.id }}">
-                    <div class="field">
-                      <label class="label is-size-7">Configured server</label>
-                      <p class="help mb-0">{% if configured_server %}{{ configured_server.user.username }} / {{ configured_server.name }}{% else %}-{% endif %}</p>
-                    </div>
-                    <div class="field">
-                      <label class="label is-size-7">OpenCode session</label>
-                      <div class="control">
-                        <div class="select is-fullwidth">
-                          <select name="session_id" required {% if not configured_server %}disabled{% endif %}>
-                            <option value="">Select session</option>
-                            {% for session in sessions %}
-                              <option value="{{ session.id }}"{% if row.addressed_session_id == session.id %} selected{% endif %}>{{ session.name }}</option>
-                            {% endfor %}
-                          </select>
-                        </div>
-                      </div>
-                    </div>
-                    <button class="button is-link is-light" type="submit" {% if not configured_server %}disabled{% endif %}>Address Approved Feedback</button>
-                  </form>
-                </div>
-              </div>
-
-              {% if row.addressed_output %}
-                <hr>
-                <h3 class="title is-7">Addressed Output</h3>
-                <pre class="is-size-7" style="white-space: pre-wrap; max-height: 16rem; overflow:auto; background:#f7f7f7; padding:0.75rem; border-radius:8px;">{{ row.addressed_output }}</pre>
-              {% endif %}
-            </article>
-          </div>
-        {% empty %}
-          <div class="column is-12">
-            <article class="box"><p class="has-text-grey">No feedback yet.</p></article>
-          </div>
-        {% endfor %}
-      </div>
+      {% include "partials/gateway-feedback-admin-list.html" with feedback_rows=feedback_rows configured_server=configured_server sessions=sessions active_feedback_id=active_feedback_id %}
     </div>
   </section>
+
+  <script>
+    (function () {
+      var activeFeedbackId = null;
+
+      function nearestCard(feedbackId) {
+        if (!feedbackId) {
+          return null;
+        }
+        return document.querySelector('#gateway-feedback-card-' + feedbackId);
+      }
+
+      function keepCardInView(feedbackId) {
+        var card = nearestCard(feedbackId);
+        if (!card) {
+          return;
+        }
+        card.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
+      }
+
+      document.body.addEventListener('htmx:beforeRequest', function (event) {
+        var trigger = event && event.detail ? event.detail.elt : null;
+        var form = trigger && trigger.closest ? trigger.closest('form[data-feedback-action-form="1"]') : null;
+        if (!form) {
+          return;
+        }
+        var field = form.querySelector('input[name="feedback_id"]');
+        activeFeedbackId = field && field.value ? field.value : null;
+      });
+
+      document.body.addEventListener('htmx:afterSwap', function (event) {
+        var target = event && event.detail ? event.detail.target : null;
+        if (!target || target.id !== 'gateway-feedback-list') {
+          return;
+        }
+        keepCardInView(activeFeedbackId);
+      });
+    })();
+  </script>
 {% endblock %}

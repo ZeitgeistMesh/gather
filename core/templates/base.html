@@ -34,7 +34,7 @@
     </script>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>{% block browser_title %}{% firstof page_browser_title page_title as explicit_title %}{% if explicit_title %}{{ explicit_title }} · GIA{% else %}{% with route_value=request.resolver_match.url_name|default:request.path_info|humanize_route %}{% if route_value %}{{ route_value }} · GIA{% else %}GIA{% endif %}{% endwith %}{% endif %}{% endblock %}</title>
+    <title>{% block browser_title %}{% firstof page_browser_title page_title as explicit_title %}{% if explicit_title %}{{ explicit_title }} · {{ settings.APP_NAME }}{% else %}{% with route_value=request.resolver_match.url_name|default:request.path_info|humanize_route %}{% if route_value %}{{ route_value }} · {{ settings.APP_NAME }}{% else %}{{ settings.APP_NAME }}{% endif %}{% endwith %}{% endif %}{% endblock %}</title>
     <link rel="icon" type="image/png" href="{% static 'favicon.png' %}?v=g20260319b" data-gia-favicon="icon">
     <link rel="shortcut icon" href="{% static 'favicon.png' %}?v=g20260319b" data-gia-favicon="shortcut">
     <link rel="manifest" href="{% static 'manifest.webmanifest' %}">
@@ -308,7 +308,7 @@
       <div class="container gia-navbar-shell">
         <div class="navbar-brand">
           <div class="navbar-item gia-brand-row">
-            <a href="{% url 'home' %}" class="gia-brand-pill" aria-label="GIA home">
+            <a href="{% url 'home' %}" class="gia-brand-pill" aria-label="{{ settings.APP_NAME }} home">
               <span class="gia-brand-mark" aria-hidden="true">
                 <svg class="brand-theme-logo" viewBox="0 0 213.35 150.85" xmlns="http://www.w3.org/2000/svg" focusable="false">
                   <g transform="translate(38.831 -7.4316)">
@@ -321,7 +321,7 @@
                 </svg>
               </span>
               <span class="gia-brand-copy">
-                <span class="gia-brand-name">GIA</span>
+                <span class="gia-brand-name">{{ settings.APP_NAME }}</span>
               </span>
             </a>
             {% if user.is_authenticated and settings.PROJECT_SWITCHER_ITEMS %}
@@ -489,6 +489,11 @@
           {% if not user.is_authenticated %}
             <div class="navbar-item">
               <div class="buttons">
+                {% if request.authelia_access_denied %}
+                  <span class="button is-light is-static">
+                    Access requires approval
+                  </span>
+                {% else %}
                 {% if settings.REGISTRATION_OPEN|default:False %}
                   <a class="button is-info" href="{% url 'signup' %}">
                     <strong>Sign up</strong>
@@ -497,6 +502,7 @@
                 <a class="button" href="{% url 'auth_login' %}">
                   Continue with Passkey
                 </a>
+                {% endif %}
               </div>
             </div>
           {% endif %}
