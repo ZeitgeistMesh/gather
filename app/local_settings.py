@@ -160,12 +160,19 @@ PROJECT_SWITCHER_ITEMS = _project_switcher_items(
     },
     default_other_items=[
         {
+            "key": "intel",
+            "label": "Intel",
+            "url": "https://intel.zm.is/",
+            "detail": "Monitoring, signals, alerts",
+            "legacy_label": "Intel",
+        },
+        {
             "key": "hub",
             "label": "Hub",
             "url": "https://hub.zm.is/",
             "detail": "Identity, switching, billing",
             "legacy_label": "Hub",
-        }
+        },
     ],
 )
 

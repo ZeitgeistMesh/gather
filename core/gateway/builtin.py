@@ -19,8 +19,8 @@ from core.gateway.definitions import (
     all_help_lines,
     ambiguous_command_candidates,
     command_definitions,
+    find_help_command,
     find_help_section,
-    help_lines_for_command,
     help_lines_from_definitions,
     resolve_command,
     suggest_command,
@@ -501,9 +501,15 @@ async def dispatch_builtin_gateway_command(
         args = resolved.args if resolved is not None else ()
         if args:
             cmd_key = " ".join(str(a) for a in args).strip().lower()
-            lines = help_lines_for_command(cmd_key)
-            if lines:
+            command_help = find_help_command(cmd_key)
+            if isinstance(command_help, tuple):
+                _primary_name, lines = command_help
                 out("\n".join(lines))
+                await _boost_help(user)
+                return True
+            if isinstance(command_help, list):
+                options = ", ".join(f".{name}" for name in command_help)
+                out(f"Ambiguous command help: {options}.")
                 await _boost_help(user)
                 return True
             # Try section prefix lookup (e.g. .h g / .h ga / .h gath → gather section)
@@ -640,6 +646,12 @@ async def dispatch_builtin_gateway_command(
             out(line)
         return True
 
+    async def _output_handler(_ctx, out):
+        args = resolved.args if resolved is not None else ()
+        result = await data_entry.set_opencode_output_mode(user, list(args))
+        _emit_result(result, out)
+        return result.handled
+
     async def _approve_handler(_ctx, out):
         args = resolved.args if resolved is not None else ()
         mode = str(args[0] if args else "once").strip().lower() or "once"
@@ -767,8 +779,10 @@ async def dispatch_builtin_gateway_command(
             return handled
         if args and args[0] in {"gather", "gathers", "gatherer", "gatherers"}:
             result = await data_entry.list_definitions(user)
-        elif args and args[0] in {"model", "models", "ai", "ais"}:
-            result = await data_entry.list_ai_models(user)
+        elif args and args[0] in {"provider", "providers", "ai", "ais"}:
+            result = await data_entry.list_ai_providers(user)
+        elif args and args[0] in {"model", "models"}:
+            result = await data_entry.list_provider_models(user)
         elif (
             active_run is not None
             and not args
@@ -780,7 +794,7 @@ async def dispatch_builtin_gateway_command(
         _emit_result(result, out)
         return result.handled
 
-    async def _model_handler(_ctx, out):
+    async def _provider_handler(_ctx, out):
         args = resolved.args if resolved is not None else ()
         normalized = [
             str(item or "").strip() for item in args if str(item or "").strip()
@@ -794,7 +808,16 @@ async def dispatch_builtin_gateway_command(
                 selector = " ".join(normalized[1:]).strip()
             else:
                 selector = " ".join(normalized).strip()
-        result = await data_entry.set_ai_model(user, selector)
+        result = await data_entry.set_ai_provider(user, selector)
+        _emit_result(result, out)
+        return result.handled
+
+    async def _model_handler(_ctx, out):
+        args = resolved.args if resolved is not None else ()
+        normalized = [
+            str(item or "").strip() for item in args if str(item or "").strip()
+        ]
+        result = await data_entry.manage_provider_model(user, normalized)
         _emit_result(result, out)
         return result.handled
 
@@ -922,6 +945,7 @@ async def dispatch_builtin_gateway_command(
                 channel_identifier=channel_identifier,
                 sender_identifier=sender_identifier,
                 source_message=source_message,
+                message_meta=message_meta,
             )
             _emit_result(result)
             await _flush_elitist()
@@ -959,6 +983,7 @@ async def dispatch_builtin_gateway_command(
         "start": _start_handler,
         "feedback": _feedback_handler,
         "run": _run_handler,
+        "output": _output_handler,
         "pending": _pending_handler,
         "approve": _approve_handler,
         "reject": _reject_handler,
@@ -974,6 +999,7 @@ async def dispatch_builtin_gateway_command(
         "tags": _tags_handler,
         "set": _set_handler,
         "list": _list_handler,
+        "provider": _provider_handler,
         "model": _model_handler,
         "single": _single_handler,
         "convert": _convert_handler,

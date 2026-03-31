@@ -735,6 +735,10 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
             ) = cls._split_schedule(row.schedule_expression)
             row.persist_enabled = data_entry_gateway.definition_persist_enabled(row)
             row.persist_amount = data_entry_gateway.definition_persist_amount(row)
+            row.ocr_supported = data_entry_gateway.entry_type_supports_ocr(
+                row.entry_type
+            )
+            row.ocr_enabled = data_entry_gateway.definition_ocr_enabled(row)
             row.opencode = data_entry_gateway.definition_opencode_config(row)
             row.opencode_supported = (
                 data_entry_gateway.entry_type_supports_opencode_attachment_ingest(
@@ -980,6 +984,7 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
                 default_ai_enabled=bool(request.POST.get("default_ai_enabled") or ""),
                 persist_enabled=persist_enabled,
                 persist_amount=persist_amount,
+                ocr_enabled=bool(request.POST.get("ocr_enabled") or ""),
             )
             return self._emit_result(request, result)
 
@@ -1097,6 +1102,15 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
                 persist_enabled=persist_enabled,
                 persist_amount=persist_amount,
             )
+            definition.settings = data_entry_gateway.definition_settings_with_ocr(
+                definition.settings,
+                enabled=(
+                    bool(request.POST.get("ocr_enabled") or "")
+                    and data_entry_gateway.entry_type_supports_ocr(
+                        definition.entry_type
+                    )
+                ),
+            )
             definition.settings = data_entry_gateway.definition_settings_with_opencode(
                 definition.settings,
                 enabled=(
@@ -1135,6 +1149,38 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
                 data_entry_gateway.DataEntryActionResult(
                     handled=True,
                     responses=[f"Updated defaults for '{definition.name}'."],
+                ),
+            )
+
+        if action == "definition_clear_context":
+            definition = get_object_or_404(
+                DataEntryDefinition,
+                id=request.POST.get("definition_id"),
+                user=request.user,
+            )
+            try:
+                session_link, session_id = async_to_sync(
+                    data_entry_gateway.clear_definition_opencode_context
+                )(definition)
+            except Exception as exc:
+                if getattr(request, "htmx", False):
+                    return self._notify_response(
+                        request,
+                        [f"Could not clear OpenCode context: {exc}"],
+                        level=messages.ERROR,
+                    )
+                messages.error(request, f"Could not clear OpenCode context: {exc}")
+                return self._redirect_for_group(current_group)
+            link_name = str(getattr(session_link, "name", "") or "").strip()
+            session_label = link_name or session_id
+            return self._emit_result(
+                request,
+                data_entry_gateway.DataEntryActionResult(
+                    handled=True,
+                    responses=[
+                        f"Cleared OpenCode context for '{definition.name}'.",
+                        f"Now linked to fresh session '{session_label}'.",
+                    ],
                 ),
             )
 

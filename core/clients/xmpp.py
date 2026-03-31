@@ -2695,6 +2695,17 @@ class XMPPComponent(ComponentXMPP):
                         "omemo_client_key": str(
                             omemo_observation.get("client_key") or ""
                         ),
+                        "attachments": [
+                            {
+                                "url": str(item.get("url") or ""),
+                                "filename": str(item.get("filename") or ""),
+                                "content_type": str(
+                                    item.get("content_type")
+                                    or "application/octet-stream"
+                                ),
+                            }
+                            for item in attachments
+                        ],
                     }
                 },
             )

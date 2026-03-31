@@ -164,6 +164,39 @@
         </div>
       </div>
 
+      <div class="columns">
+        <div class="column is-12">
+          <article class="card">
+            <header class="card-header">
+              <p class="card-header-title is-size-6">By API</p>
+            </header>
+            <div class="card-content">
+              <div class="table-container">
+                <table class="table is-fullwidth is-size-7 is-striped is-hoverable">
+                  <thead>
+                    <tr><th>API</th><th>Total</th><th>OK</th><th>Failed</th><th>Prompt</th><th>Response</th></tr>
+                  </thead>
+                  <tbody>
+                    {% for row in api_breakdown %}
+                      <tr>
+                        <td>{{ row.base_url|default:"(default OpenAI)" }}</td>
+                        <td>{{ row.total }}</td>
+                        <td class="has-text-success">{{ row.ok }}</td>
+                        <td class="has-text-danger">{{ row.failed }}</td>
+                        <td>{{ row.prompt_chars|default:0 }}</td>
+                        <td>{{ row.response_chars|default:0 }}</td>
+                      </tr>
+                    {% empty %}
+                      <tr><td colspan="6">No runs yet.</td></tr>
+                    {% endfor %}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </article>
+        </div>
+      </div>
+
       <article class="card">
         <header class="card-header">
           <p class="card-header-title is-size-6">Recent Runs</p>
@@ -178,6 +211,7 @@
                   <th>Status</th>
                   <th>Operation</th>
                   <th>Model</th>
+                  <th>API</th>
                   <th>Messages</th>
                   <th>Prompt</th>
                   <th>Response</th>
@@ -216,6 +250,7 @@
                     </td>
                     <td>{{ run.operation|default:"-" }}</td>
                     <td>{{ run.model|default:"-" }}</td>
+                    <td>{{ run.base_url|default:"(default OpenAI)" }}</td>
                     <td>{{ run.message_count }}</td>
                     <td>{{ run.prompt_chars }}</td>
                     <td>{{ run.response_chars }}</td>
@@ -229,14 +264,14 @@
                     </td>
                   </tr>
                   <tr id="trace-run-detail-{{ run.id }}" class="is-hidden">
-                    <td colspan="10">
+                    <td colspan="11">
                       <div id="trace-run-detail-content-{{ run.id }}" class="trace-run-detail-shell is-size-7 has-text-grey">
                         Click Show to load run details.
                       </div>
                     </td>
                   </tr>
                 {% empty %}
-                  <tr><td colspan="10">No runs yet.</td></tr>
+                  <tr><td colspan="11">No runs yet.</td></tr>
                 {% endfor %}
               </tbody>
             </table>

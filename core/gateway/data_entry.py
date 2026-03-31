@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import re
+import subprocess
 import tempfile
 import time
 from dataclasses import dataclass
@@ -31,6 +32,7 @@ from core.models import (
     DataEntryFragment,
     DataEntryRun,
     Message,
+    OpenCodeSessionLink,
     UserGatewayProfile,
     User,
 )
@@ -133,6 +135,7 @@ OPENCODE_IMAGE_SUFFIXES = {
 
 DEFINITION_PERSIST_ENABLED_KEY = "persist_enabled"
 DEFINITION_PERSIST_AMOUNT_KEY = "persist_amount"
+DEFINITION_OCR_ENABLED_KEY = "ocr_enabled"
 DEFINITION_SESSION_LOG_SINGLE_KEY = "session_log_single"
 DEFINITION_SESSION_LOG_DEFAULT_LEVEL_KEY = "session_log_default_level"
 RUN_PERSIST_ENABLED_KEY = "persist_enabled"
@@ -147,6 +150,7 @@ RUN_PENDING_OUTPUTS_KEY = "pending_outputs"
 RUN_PENDING_PERMISSIONS_KEY = "pending_permissions"
 RUN_OPENCODE_BUSY_KEY = "opencode_busy"
 RUN_OPENCODE_RECENT_PROMPTS_KEY = "opencode_recent_prompts"
+RUN_OPENCODE_OUTPUT_SETTINGS_KEY = "opencode_output_settings"
 DEFINITION_ADAPTER_KIND_KEY = "adapter_kind"
 DEFINITION_ADAPTER_BASE_URL_KEY = "adapter_opencode_base_url"
 DEFINITION_ADAPTER_SESSION_ID_KEY = "adapter_opencode_session_id"
@@ -174,6 +178,77 @@ ADAPTER_MODE_CHOICES = (
     (ADAPTER_MODE_QUEUE, "Queue"),
     (ADAPTER_MODE_APPROVAL, "Approval"),
 )
+
+OPENCODE_OUTPUT_FLAG_ALIASES = {
+    "output": ("output",),
+    "text": ("output",),
+    "thinking": ("thinking",),
+    "thoughts": ("thinking",),
+    "reasoning": ("thinking",),
+    "tools": ("tools",),
+    "tool": ("tools",),
+    "toolcall": ("tools",),
+    "toolcalls": ("tools",),
+    "toolchain": ("tools", "accounting", "permissions", "progress"),
+    "accounting": ("accounting",),
+    "stats": ("accounting",),
+    "cost": ("accounting",),
+    "permissions": ("permissions",),
+    "permission": ("permissions",),
+    "approval": ("permissions",),
+    "progress": ("progress",),
+    "status": ("progress",),
+    "stream": ("stream",),
+    "delta": ("stream",),
+    "live": ("stream",),
+}
+
+OPENCODE_OUTPUT_PRESETS = {
+    "all": {
+        "output": True,
+        "thinking": True,
+        "tools": True,
+        "accounting": True,
+        "permissions": True,
+        "progress": True,
+        "stream": True,
+        "output_max_lines": 0,
+        "tool_output_max_lines": 3,
+    },
+    "normal": {
+        "output": True,
+        "thinking": True,
+        "tools": True,
+        "accounting": True,
+        "permissions": True,
+        "progress": True,
+        "stream": False,
+        "output_max_lines": 0,
+        "tool_output_max_lines": 3,
+    },
+    "short": {
+        "output": True,
+        "thinking": False,
+        "tools": False,
+        "accounting": False,
+        "permissions": False,
+        "progress": False,
+        "stream": False,
+        "output_max_lines": 0,
+        "tool_output_max_lines": 3,
+    },
+    "xshort": {
+        "output": True,
+        "thinking": False,
+        "tools": False,
+        "accounting": False,
+        "permissions": False,
+        "progress": False,
+        "stream": False,
+        "output_max_lines": 3,
+        "tool_output_max_lines": 3,
+    },
+}
 
 
 @dataclass(slots=True)
@@ -313,6 +388,23 @@ def definition_settings_with_persist(
     return settings
 
 
+def entry_type_supports_ocr(entry_type: str) -> bool:
+    return str(entry_type or "") != DataEntryDefinition.EntryType.IMAGE
+
+
+def definition_ocr_enabled(definition: DataEntryDefinition) -> bool:
+    settings = dict(getattr(definition, "settings", {}) or {})
+    return bool(settings.get(DEFINITION_OCR_ENABLED_KEY)) and entry_type_supports_ocr(
+        getattr(definition, "entry_type", "")
+    )
+
+
+def definition_settings_with_ocr(base_settings, *, enabled: bool):
+    settings = dict(base_settings or {})
+    settings[DEFINITION_OCR_ENABLED_KEY] = bool(enabled)
+    return settings
+
+
 def definition_opencode_config(definition: DataEntryDefinition) -> dict:
     linked_session = getattr(definition, "opencode_session", None)
     group_session = getattr(
@@ -407,6 +499,150 @@ def run_opencode_config(run: DataEntryRun | None) -> dict:
 
 def settings_value(payload, key: str):
     return dict(payload or {}).get(key)
+
+
+def _default_opencode_output_settings() -> dict[str, object]:
+    return dict(OPENCODE_OUTPUT_PRESETS["all"])
+
+
+def _normalize_opencode_output_settings(payload) -> dict[str, object]:
+    normalized = _default_opencode_output_settings()
+    data = dict(payload or {})
+    for key in (
+        "output",
+        "thinking",
+        "tools",
+        "accounting",
+        "permissions",
+        "progress",
+        "stream",
+    ):
+        if key in data:
+            normalized[key] = bool(data.get(key))
+    for key in ("output_max_lines", "tool_output_max_lines"):
+        try:
+            value = int(data.get(key) or 0)
+        except (TypeError, ValueError):
+            value = 0
+        normalized[key] = max(0, value)
+    return normalized
+
+
+def opencode_output_settings_for_run(run: DataEntryRun | None) -> dict[str, object]:
+    if run is None:
+        return _default_opencode_output_settings()
+    settings_payload = dict(getattr(run, "settings", {}) or {})
+    return _normalize_opencode_output_settings(
+        settings_payload.get(RUN_OPENCODE_OUTPUT_SETTINGS_KEY) or {}
+    )
+
+
+def _opencode_output_enabled(run: DataEntryRun | None, key: str) -> bool:
+    return bool(opencode_output_settings_for_run(run).get(key))
+
+
+def _collapse_lines_for_mode(text: str, *, max_lines: int) -> str:
+    if int(max_lines or 0) <= 0:
+        return str(text or "")
+    collapsed, _collapsed = _collapse_output_text(text, max_lines=max_lines)
+    return collapsed
+
+
+def _format_run_output_text(run: DataEntryRun | None, text: str) -> str:
+    settings_payload = opencode_output_settings_for_run(run)
+    return _collapse_lines_for_mode(
+        str(text or ""),
+        max_lines=int(settings_payload.get("output_max_lines") or 0),
+    )
+
+
+def _tool_output_max_lines_for_run(run: DataEntryRun | None) -> int:
+    settings_payload = opencode_output_settings_for_run(run)
+    try:
+        return max(0, int(settings_payload.get("tool_output_max_lines") or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _set_run_opencode_output_settings(
+    run: DataEntryRun, *, settings_payload: dict[str, object]
+) -> None:
+    payload = dict(getattr(run, "settings", {}) or {})
+    payload[RUN_OPENCODE_OUTPUT_SETTINGS_KEY] = _normalize_opencode_output_settings(
+        settings_payload
+    )
+    run.settings = payload
+    run.save(update_fields=["settings", "updated_at"])
+
+
+def _parse_bool_token(value: str) -> bool | None:
+    normalized = str(value or "").strip().lower()
+    if normalized in {"1", "true", "on", "yes", "y"}:
+        return True
+    if normalized in {"0", "false", "off", "no", "n"}:
+        return False
+    return None
+
+
+def _apply_output_flag_token(settings_payload: dict[str, object], token: str) -> bool:
+    value = str(token or "").strip().lower()
+    if not value:
+        return False
+    if "=" in value:
+        left, right = value.split("=", 1)
+        if left == "truncate":
+            if right in {"full", "0", "off", "none"}:
+                settings_payload["output_max_lines"] = 0
+                return True
+            try:
+                settings_payload["output_max_lines"] = max(0, int(right))
+                return True
+            except ValueError:
+                return False
+        bool_value = _parse_bool_token(right)
+        if bool_value is None:
+            return False
+        keys = OPENCODE_OUTPUT_FLAG_ALIASES.get(left)
+        if not keys:
+            return False
+        for key in keys:
+            settings_payload[key] = bool_value
+        return True
+    if value.startswith("no-"):
+        keys = OPENCODE_OUTPUT_FLAG_ALIASES.get(value[3:])
+        if not keys:
+            return False
+        for key in keys:
+            settings_payload[key] = False
+        return True
+    if value == "full":
+        settings_payload["output_max_lines"] = 0
+        return True
+    keys = OPENCODE_OUTPUT_FLAG_ALIASES.get(value)
+    if not keys:
+        return False
+    for key in keys:
+        settings_payload[key] = True
+    return True
+
+
+def _format_opencode_output_settings_summary(
+    settings_payload: dict[str, object],
+) -> str:
+    normalized = _normalize_opencode_output_settings(settings_payload)
+    ordered = (
+        "output",
+        "thinking",
+        "tools",
+        "accounting",
+        "permissions",
+        "progress",
+        "stream",
+    )
+    bits = [f"{key}={'on' if normalized[key] else 'off'}" for key in ordered]
+    max_lines = int(normalized.get("output_max_lines") or 0)
+    bits.append(f"truncate={'full' if max_lines <= 0 else max_lines}")
+    return " ".join(bits)
 
 
 async def _rotate_opencode_session(run: DataEntryRun) -> dict:
@@ -799,7 +1035,11 @@ async def _relay_opencode_session_messages_once():
         if not state.get("initialized"):
             run_started_ms = 0
             try:
-                run_started_ms = int(run.updated_at.timestamp() * 1000)
+                anchor_dt = getattr(run, "started_at", None) or getattr(
+                    run, "created_at", None
+                )
+                if anchor_dt is not None:
+                    run_started_ms = int(anchor_dt.timestamp() * 1000)
             except Exception:
                 run_started_ms = 0
             for message in messages:
@@ -846,11 +1086,13 @@ async def _relay_opencode_session_messages_once():
                         delta_text = str(event.get("text") or "")
                         if not delta_text:
                             continue
+                        if not _opencode_output_enabled(run, "stream"):
+                            continue
                         active = await get_active_run(run.user)
                         if active is not None and str(active.id) == str(run.id):
-                            await _send_run_xmpp_message(run, delta_text)
+                            await _send_run_output_if_enabled(run, delta_text)
                         else:
-                            await _queue_run_output(
+                            await _queue_run_output_if_enabled(
                                 run, text=delta_text, quoted=False
                             )
                         continue
@@ -862,9 +1104,9 @@ async def _relay_opencode_session_messages_once():
                             joined = "\n".join(texts)
                             active = await get_active_run(run.user)
                             if active is not None and str(active.id) == str(run.id):
-                                await _send_run_xmpp_message(run, joined)
+                                await _send_run_output_if_enabled(run, joined)
                             else:
-                                await _queue_run_output(
+                                await _queue_run_output_if_enabled(
                                     run, text=joined, quoted=False
                                 )
             message_state[message_id] = body
@@ -920,9 +1162,10 @@ async def _watch_pending_permissions(run: DataEntryRun, seen_ids: set[str]):
             if not permission_id or permission_id in seen_ids:
                 continue
             seen_ids.add(permission_id)
-            await _notify_run_xmpp_quote(
+            await _notify_run_xmpp_quote_if_enabled(
                 run,
                 _format_permission_request(dict(row or {})),
+                setting_key="permissions",
             )
 
 
@@ -980,6 +1223,36 @@ async def reply_pending_permission(user, response_value: str) -> DataEntryAction
 
 async def _notify_run_xmpp_quote(run: DataEntryRun, text: str) -> bool:
     return bool(await _send_run_xmpp_message(run, text, quoted=True))
+
+
+async def _notify_run_xmpp_quote_if_enabled(
+    run: DataEntryRun, text: str, *, setting_key: str
+) -> bool:
+    if not _opencode_output_enabled(run, setting_key):
+        return False
+    return await _notify_run_xmpp_quote(run, text)
+
+
+async def _send_run_output_if_enabled(
+    run: DataEntryRun, text: str, *, replace_id: str = ""
+) -> str:
+    if not _opencode_output_enabled(run, "output"):
+        return ""
+    formatted = _format_run_output_text(run, text)
+    if not formatted:
+        return ""
+    return await _send_run_xmpp_message(run, formatted, replace_id=replace_id)
+
+
+async def _queue_run_output_if_enabled(
+    run: DataEntryRun, *, text: str, quoted: bool
+) -> None:
+    if not _opencode_output_enabled(run, "output"):
+        return
+    formatted = _format_run_output_text(run, text)
+    if not formatted:
+        return
+    await _queue_run_output(run, text=formatted, quoted=quoted)
 
 
 def _collapse_output_text(text: str, *, max_lines: int = 3) -> tuple[str, bool]:
@@ -1094,7 +1367,7 @@ def _json_or_empty(payload) -> str:
     return json.dumps(data, ensure_ascii=True)
 
 
-def _format_tool_part_message(part: dict) -> str:
+def _format_tool_part_message(part: dict, *, run: DataEntryRun | None = None) -> str:
     state = dict(part.get("state") or {})
     tool_name = str(part.get("tool") or "").strip() or "tool"
     status = str(state.get("status") or "").strip() or "unknown"
@@ -1127,7 +1400,7 @@ def _format_tool_part_message(part: dict) -> str:
     if output_source:
         output_text, _collapsed = _collapse_output_text(
             output_source,
-            max_lines=3,
+            max_lines=max(1, _tool_output_max_lines_for_run(run) or 3),
         )
         lines.append(f"output: {output_text}")
     meta_bits = []
@@ -1276,11 +1549,14 @@ async def _relay_assistant_parts(
             ):
                 pending_permissions = await _refresh_pending_permissions(run)
                 if pending_permissions:
-                    await _notify_run_xmpp_quote(
+                    await _notify_run_xmpp_quote_if_enabled(
                         run,
                         _format_permission_request(dict(pending_permissions[0] or {})),
+                        setting_key="permissions",
                     )
-            preview_text = _format_tool_part_message(part_payload)
+            if not _opencode_output_enabled(run, "tools"):
+                continue
+            preview_text = _format_tool_part_message(part_payload, run=run)
             full_text = _full_tool_part_message(part_payload)
             message_id = await _send_run_xmpp_message(run, preview_text, quoted=True)
             if message_id and preview_text.strip() != full_text.strip():
@@ -1295,27 +1571,34 @@ async def _relay_assistant_parts(
                     emoji="➕",
                 )
         elif part_type == "step-start":
-            await _notify_run_xmpp_quote(run, "step-start")
+            await _notify_run_xmpp_quote_if_enabled(
+                run, "step-start", setting_key="progress"
+            )
         elif part_type == "step-finish":
             session_totals = await _accumulate_opencode_accounting(
                 run, dict(part or {})
             )
-            await _notify_run_xmpp_quote(
+            await _notify_run_xmpp_quote_if_enabled(
                 run,
                 _format_opencode_accounting(
                     dict(part or {}), session_totals, elapsed_ms=elapsed_ms
                 ),
+                setting_key="accounting",
             )
         elif part_type == "reasoning":
             reasoning_text = str(dict(part).get("text") or "").strip()
             if reasoning_text:
-                await _notify_run_xmpp_quote(run, reasoning_text)
+                await _notify_run_xmpp_quote_if_enabled(
+                    run, reasoning_text, setting_key="thinking"
+                )
         elif part_type:
             raw = str(
                 opencode_adapter._part_to_raw_text(dict(part or {})) or ""
             ).strip()
             if raw:
-                await _notify_run_xmpp_quote(run, raw)
+                await _notify_run_xmpp_quote_if_enabled(
+                    run, raw, setting_key="progress"
+                )
     return text_parts
 
 
@@ -1407,8 +1690,11 @@ async def _submit_run_to_opencode(
     streamed_text = ""
     pending_text = ""
 
-    if _run_uses_xmpp_gateway_channel(run):
+    if _run_uses_xmpp_gateway_channel(run) and _opencode_output_enabled(
+        run, "progress"
+    ):
         progress_message_id = await _send_xmpp_progress_message(run, ".")
+    if _run_uses_xmpp_gateway_channel(run):
         permission_task = asyncio.create_task(
             _watch_pending_permissions(run, seen_permission_ids)
         )
@@ -1428,6 +1714,7 @@ async def _submit_run_to_opencode(
                             progress_message_id
                             and not second_dot_sent
                             and item_type in {"status", "part", "final"}
+                            and _opencode_output_enabled(run, "progress")
                         ):
                             progress_message_id = (
                                 await _advance_xmpp_progress_message(
@@ -1443,7 +1730,7 @@ async def _submit_run_to_opencode(
                                 session_totals = await _accumulate_opencode_accounting(
                                     run, dict(item.get("part") or {})
                                 )
-                                await _notify_run_xmpp_quote(
+                                await _notify_run_xmpp_quote_if_enabled(
                                     run,
                                     _format_opencode_accounting(
                                         dict(item.get("part") or {}),
@@ -1453,6 +1740,7 @@ async def _submit_run_to_opencode(
                                             * 1000
                                         ),
                                     ),
+                                    setting_key="accounting",
                                 )
                             elif part_type == "tool":
                                 part_payload = dict(item.get("part") or {})
@@ -1469,13 +1757,19 @@ async def _submit_run_to_opencode(
                                         await _refresh_pending_permissions(run)
                                     )
                                     if pending_permissions:
-                                        await _notify_run_xmpp_quote(
+                                        await _notify_run_xmpp_quote_if_enabled(
                                             run,
                                             _format_permission_request(
                                                 dict(pending_permissions[0] or {})
                                             ),
+                                            setting_key="permissions",
                                         )
-                                preview_text = _format_tool_part_message(part_payload)
+                                if not _opencode_output_enabled(run, "tools"):
+                                    continue
+                                preview_text = _format_tool_part_message(
+                                    part_payload,
+                                    run=run,
+                                )
                                 full_text = _full_tool_part_message(part_payload)
                                 message_id = await _send_run_xmpp_message(
                                     run, preview_text, quoted=True
@@ -1495,14 +1789,20 @@ async def _submit_run_to_opencode(
                                         emoji="➕",
                                     )
                             elif part_type == "step-start":
-                                await _notify_run_xmpp_quote(run, "step-start")
+                                await _notify_run_xmpp_quote_if_enabled(
+                                    run, "step-start", setting_key="progress"
+                                )
                             elif part_type == "reasoning":
                                 reasoning_text = str(item.get("text") or "").strip()
                                 if reasoning_text:
-                                    await _notify_run_xmpp_quote(run, reasoning_text)
+                                    await _notify_run_xmpp_quote_if_enabled(
+                                        run, reasoning_text, setting_key="thinking"
+                                    )
                             elif part_type and part_type != "text":
-                                await _notify_run_xmpp_quote(
-                                    run, str(item.get("text") or "")
+                                await _notify_run_xmpp_quote_if_enabled(
+                                    run,
+                                    str(item.get("text") or ""),
+                                    setting_key="progress",
                                 )
                         elif item_type == "final":
                             final_texts = [
@@ -1512,7 +1812,9 @@ async def _submit_run_to_opencode(
                             ]
                             final_joined = "\n".join(final_texts).strip()
                             if pending_text.strip():
-                                await _send_run_xmpp_message(run, pending_text.strip())
+                                await _send_run_output_if_enabled(
+                                    run, pending_text.strip()
+                                )
                                 streamed_text += pending_text.strip()
                                 pending_text = ""
                             if final_joined:
@@ -1529,13 +1831,13 @@ async def _submit_run_to_opencode(
                             continue
                         elif item_type == "delta":
                             delta_text = str(item.get("text") or "")
-                            if delta_text:
+                            if delta_text and _opencode_output_enabled(run, "stream"):
                                 pending_text += delta_text
                                 while True:
                                     chunk, pending_text = _next_text_chunk(pending_text)
                                     if not chunk:
                                         break
-                                    await _send_run_xmpp_message(run, chunk)
+                                    await _send_run_output_if_enabled(run, chunk)
                                     streamed_text += chunk
                         elif item_type == "error":
                             stream_error = str(
@@ -1558,7 +1860,7 @@ async def _submit_run_to_opencode(
                                 session_totals = await _accumulate_opencode_accounting(
                                     run, dict(part or {})
                                 )
-                                await _notify_run_xmpp_quote(
+                                await _notify_run_xmpp_quote_if_enabled(
                                     run,
                                     _format_opencode_accounting(
                                         dict(part or {}),
@@ -1568,6 +1870,7 @@ async def _submit_run_to_opencode(
                                             * 1000
                                         ),
                                     ),
+                                    setting_key="accounting",
                                 )
                         break
                     except Exception as exc:
@@ -1578,9 +1881,10 @@ async def _submit_run_to_opencode(
                             attempted_rotation = True
                             await _rotate_opencode_session(run)
                             config = run_opencode_config(run)
-                            await _notify_run_xmpp_quote(
+                            await _notify_run_xmpp_quote_if_enabled(
                                 run,
                                 "OpenCode session rotated after upstream failure; retrying on a fresh session.",
+                                setting_key="progress",
                             )
                             continue
                         if stream_error:
@@ -1601,7 +1905,7 @@ async def _submit_run_to_opencode(
             except asyncio.CancelledError:
                 pass
     if _run_uses_xmpp_gateway_channel(run) and pending_text.strip():
-        await _send_run_xmpp_message(run, pending_text.strip())
+        await _send_run_output_if_enabled(run, pending_text.strip())
         streamed_text += pending_text.strip()
         pending_text = ""
     if _run_uses_xmpp_gateway_channel(run) and streamed_text and not responses:
@@ -1632,6 +1936,131 @@ async def run_active_adapter(user) -> DataEntryActionResult:
     return DataEntryActionResult(
         handled=True, responses=responses or ["OpenCode returned no text output."]
     )
+
+
+async def set_opencode_output_mode(
+    user, args: list[str] | tuple[str, ...]
+) -> DataEntryActionResult:
+    run = await get_active_run(user)
+    if run is None:
+        return DataEntryActionResult(
+            handled=True, responses=[inactive_feedback(attempted_command=True)]
+        )
+    config = run_opencode_config(run)
+    if not config:
+        return DataEntryActionResult(
+            handled=True,
+            responses=[
+                ".output is only available for an active OpenCode-linked gather."
+            ],
+            response_kinds=["error"],
+        )
+    normalized_args = [
+        str(item or "").strip().lower()
+        for item in (args or [])
+        if str(item or "").strip()
+    ]
+    preset_name = "short"
+    if normalized_args and normalized_args[0] in OPENCODE_OUTPUT_PRESETS:
+        preset_name = normalized_args[0]
+        normalized_args = normalized_args[1:]
+    settings_payload = dict(OPENCODE_OUTPUT_PRESETS[preset_name])
+    invalid_tokens: list[str] = []
+    for token in normalized_args:
+        if not _apply_output_flag_token(settings_payload, token):
+            invalid_tokens.append(token)
+    if invalid_tokens:
+        return DataEntryActionResult(
+            handled=True,
+            responses=[
+                "Unknown .output option: " + ", ".join(invalid_tokens),
+                "Try .output, .output normal, .output xshort, .output all, or flags like thinking=off tools=off.",
+            ],
+            response_kinds=["error", "info"],
+        )
+
+    def _apply():
+        row = DataEntryRun.objects.get(id=run.id)
+        _set_run_opencode_output_settings(row, settings_payload=settings_payload)
+
+    await sync_to_async(_apply)()
+    return DataEntryActionResult(
+        handled=True,
+        responses=[
+            f"OpenCode output mode set to {preset_name}.",
+            _format_opencode_output_settings_summary(settings_payload),
+        ],
+        response_kinds=["info", "value"],
+    )
+
+
+async def clear_definition_opencode_context(
+    definition: DataEntryDefinition,
+) -> tuple[OpenCodeSessionLink | None, str]:
+    config = definition_opencode_config(definition)
+    if not config:
+        raise opencode_adapter.OpenCodeAdapterError(
+            "This gatherer is not linked to an OpenCode session."
+        )
+    created = await opencode_adapter.create_session(config=config)
+    new_session_id = str(created.get("id") or "").strip()
+    if not new_session_id:
+        raise opencode_adapter.OpenCodeAdapterError(
+            "OpenCode did not return a new session id."
+        )
+    try:
+        detail = await opencode_adapter.fetch_session_detail(
+            config=config,
+            session_id=new_session_id,
+        )
+    except Exception:
+        detail = dict(created or {})
+
+    def _apply():
+        row = DataEntryDefinition.objects.select_related(
+            "opencode_session",
+            "group",
+            "group__opencode_session",
+        ).get(id=definition.id)
+        resolved = definition_opencode_config(row)
+        session_link = None
+        session_link_id = int(resolved.get("session_link_id") or 0)
+        if session_link_id > 0:
+            previous_link = OpenCodeSessionLink.objects.select_related("server").get(
+                id=session_link_id,
+                user=row.user,
+            )
+            resolved_name = (
+                str(detail.get("name") or "").strip()
+                or str(detail.get("title") or "").strip()
+                or f"{row.name} context {new_session_id[-8:]}"
+            )
+            session_link, _ = OpenCodeSessionLink.objects.update_or_create(
+                user=row.user,
+                server=previous_link.server,
+                remote_session_id=new_session_id,
+                defaults={
+                    "name": resolved_name,
+                    "remote_name": (
+                        str(detail.get("name") or "").strip()
+                        or str(detail.get("title") or "").strip()
+                    ),
+                    "metadata": dict(detail or created or {}),
+                    "active": True,
+                },
+            )
+            row.opencode_session = session_link
+            row.save(update_fields=["opencode_session", "updated_at"])
+            return session_link, new_session_id
+
+        settings_payload = dict(getattr(row, "settings", {}) or {})
+        settings_payload[DEFINITION_ADAPTER_SESSION_ID_KEY] = new_session_id
+        row.settings = settings_payload
+        row.save(update_fields=["settings", "updated_at"])
+        return None, new_session_id
+
+    session_link, session_id = await sync_to_async(_apply)()
+    return session_link, session_id
 
 
 def _definition_session_log_single(definition: DataEntryDefinition) -> bool:
@@ -1721,15 +2150,84 @@ def _persist_status_line(run: DataEntryRun) -> str:
 
 def _candidate_ai_model_labels(ai_row: AI) -> list[str]:
     model = str(getattr(ai_row, "model", "") or "").strip()
+    name = str(getattr(ai_row, "name", "") or "").strip()
     base_url = str(getattr(ai_row, "base_url", "") or "").strip()
     labels = [f"#{ai_row.id}"]
+    if name:
+        labels.append(name)
     if model:
         labels.append(model)
+    if name and model:
+        labels.append(f"{name}@{model}")
     if model and base_url:
         labels.append(f"{model}@{base_url}")
     elif base_url:
         labels.append(base_url)
     return labels
+
+
+def _provider_display_name(ai_row: AI) -> str:
+    name = str(getattr(ai_row, "name", "") or "").strip()
+    if name:
+        return name
+    base_url = str(getattr(ai_row, "base_url", "") or "").strip()
+    if base_url:
+        return base_url
+    model = str(getattr(ai_row, "model", "") or "").strip()
+    if model:
+        return model
+    return f"Provider #{ai_row.id}"
+
+
+def _normalize_available_ai_models(raw_rows, *, current_model: str = "") -> list[dict]:
+    rows: list[dict] = []
+    seen: set[tuple[str, str]] = set()
+    for item in list(raw_rows or []):
+        if isinstance(item, str):
+            name = str(item or "").strip()
+            provider_model = name
+        elif isinstance(item, dict):
+            name = str(item.get("name") or item.get("provider_model") or "").strip()
+            provider_model = str(
+                item.get("provider_model") or item.get("model") or name
+            ).strip()
+        else:
+            continue
+        if not provider_model:
+            continue
+        if not name:
+            name = provider_model
+        key = (name.lower(), provider_model.lower())
+        if key in seen:
+            continue
+        seen.add(key)
+        rows.append({"name": name, "provider_model": provider_model})
+    current = str(current_model or "").strip()
+    if current and current.lower() not in {
+        str(row.get("provider_model") or "").strip().lower() for row in rows
+    }:
+        rows.insert(0, {"name": current, "provider_model": current})
+    return rows
+
+
+def _saved_provider_models(ai_row: AI) -> list[dict]:
+    return _normalize_available_ai_models(
+        getattr(ai_row, "available_models", []),
+        current_model=str(getattr(ai_row, "model", "") or "").strip(),
+    )
+
+
+def _provider_model_labels(row: dict, *, index: int) -> list[str]:
+    name = str(row.get("name") or "").strip()
+    provider_model = str(row.get("provider_model") or "").strip()
+    labels = [str(index), f"#{index}"]
+    if name:
+        labels.append(name)
+    if provider_model:
+        labels.append(provider_model)
+    if name and provider_model:
+        labels.append(f"{name}@{provider_model}")
+    return [label for label in labels if label]
 
 
 def _gateway_profile_settings(user) -> dict:
@@ -2488,6 +2986,69 @@ def _opencode_attachment_staging_dir() -> Path:
         return fallback_dir
 
 
+def _image_attachment_suffix(filename: str, *, index: int) -> str:
+    safe_name = _sanitize_opencode_attachment_filename(filename, index=index)
+    suffix = Path(safe_name).suffix.lower()
+    if suffix == ".bin":
+        return ".png"
+    return suffix or ".png"
+
+
+def _run_tesseract_ocr(*, content: bytes, filename: str, index: int) -> str:
+    suffix = _image_attachment_suffix(filename, index=index)
+    temp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as temp_file:
+            temp_file.write(content)
+            temp_path = temp_file.name
+        completed = subprocess.run(
+            ["tesseract", temp_path, "stdout"],
+            capture_output=True,
+            text=True,
+            timeout=45,
+            check=False,
+        )
+    except FileNotFoundError:
+        logger.warning("tesseract binary not available; skipping OCR image ingest")
+        return ""
+    except subprocess.TimeoutExpired:
+        logger.warning("tesseract OCR timed out for %s", filename)
+        return ""
+    except Exception as exc:
+        logger.warning("tesseract OCR failed for %s: %s", filename, exc)
+        return ""
+    finally:
+        if temp_path:
+            try:
+                Path(temp_path).unlink(missing_ok=True)
+            except Exception:
+                pass
+    if completed.returncode != 0:
+        logger.warning(
+            "tesseract OCR returned %s for %s: %s",
+            completed.returncode,
+            filename,
+            str(completed.stderr or "").strip()[:300],
+        )
+        return ""
+    lines = [
+        line.strip()
+        for line in str(completed.stdout or "").splitlines()
+        if line.strip()
+    ]
+    return "\n".join(lines).strip()
+
+
+async def _extract_attachment_ocr_text(
+    *, content: bytes, filename: str, index: int
+) -> str:
+    return await sync_to_async(_run_tesseract_ocr)(
+        content=content,
+        filename=filename,
+        index=index,
+    )
+
+
 def _collect_attachment_refs(payload) -> list[dict]:
     refs: list[dict] = []
 
@@ -2549,16 +3110,30 @@ def _run_supports_opencode_attachment_ingest(run: DataEntryRun) -> bool:
     return entry_type_supports_opencode_attachment_ingest(run.definition.entry_type)
 
 
+def _attachment_payloads(source_message=None, *, message_meta=None) -> list[dict]:
+    payloads: list[dict] = []
+    source_payload = dict(getattr(source_message, "message_meta", {}) or {})
+    if source_payload:
+        payloads.append(source_payload)
+    meta_payload = dict(message_meta or {})
+    if meta_payload:
+        payloads.append(meta_payload)
+    return payloads
+
+
 async def _opencode_attachment_lines_for_message(
     run: DataEntryRun,
     *,
     service: str,
     source_message,
+    message_meta=None,
 ) -> list[str]:
-    if source_message is None or not _run_supports_opencode_attachment_ingest(run):
+    payloads = _attachment_payloads(source_message, message_meta=message_meta)
+    if not payloads:
         return []
-    payload = dict(getattr(source_message, "message_meta", {}) or {})
-    attachment_refs = _collect_attachment_refs(payload)
+    attachment_refs: list[dict] = []
+    for payload in payloads:
+        attachment_refs.extend(_collect_attachment_refs(payload))
     if not attachment_refs:
         return []
     source_service = str(
@@ -2568,6 +3143,10 @@ async def _opencode_attachment_lines_for_message(
         or "xmpp"
     ).strip()
     lines: list[str] = []
+    ocr_enabled = definition_ocr_enabled(run.definition)
+    allow_opencode_staging = bool(
+        run_opencode_config(run)
+    ) and _run_supports_opencode_attachment_ingest(run)
     for index, attachment_ref in enumerate(attachment_refs, start=1):
         fetched = await transport.fetch_attachment(source_service, dict(attachment_ref))
         if not fetched:
@@ -2583,13 +3162,24 @@ async def _opencode_attachment_lines_for_message(
             or attachment_ref.get("filename")
             or f"image-{index}"
         ).strip()
-        path = _store_opencode_attachment_file(
-            run,
-            content=bytes(content),
-            filename=filename,
-            index=index,
-        )
-        lines.append(f"{OPENCODE_ATTACHMENT_LINE_PREFIX} {path}")
+        content_bytes = bytes(content)
+        if ocr_enabled:
+            ocr_text = await _extract_attachment_ocr_text(
+                content=content_bytes,
+                filename=filename,
+                index=index,
+            )
+            if ocr_text:
+                lines.append(ocr_text)
+            continue
+        if allow_opencode_staging:
+            path = _store_opencode_attachment_file(
+                run,
+                content=content_bytes,
+                filename=filename,
+                index=index,
+            )
+            lines.append(f"{OPENCODE_ATTACHMENT_LINE_PREFIX} {path}")
     return lines
 
 
@@ -2599,13 +3189,15 @@ async def _merge_opencode_attachment_text(
     body: str,
     service: str,
     source_message,
+    message_meta=None,
 ) -> str:
-    if not run_opencode_config(run):
+    if not definition_ocr_enabled(run.definition) and not run_opencode_config(run):
         return str(body or "")
     attachment_lines = await _opencode_attachment_lines_for_message(
         run,
         service=service,
         source_message=source_message,
+        message_meta=message_meta,
     )
     if not attachment_lines:
         return str(body or "")
@@ -2636,6 +3228,7 @@ async def create_definition(
     default_ai_enabled: bool = False,
     persist_enabled: bool = False,
     persist_amount=1,
+    ocr_enabled: bool = False,
 ):
     resolved_type = _resolve_entry_type(entry_type)
     if not resolved_type:
@@ -2695,7 +3288,12 @@ async def create_definition(
                 or bool(default_ai_enabled and entry_type_supports_ai(resolved_type))
             ),
             settings=definition_settings_with_persist(
-                {},
+                definition_settings_with_ocr(
+                    {},
+                    enabled=bool(
+                        ocr_enabled and entry_type_supports_ocr(resolved_type)
+                    ),
+                ),
                 persist_enabled=bool(persist_enabled),
                 persist_amount=int(resolved_persist_amount),
             ),
@@ -2837,6 +3435,7 @@ async def append_fragment(
     channel_identifier: str,
     sender_identifier: str,
     source_message=None,
+    message_meta=None,
 ):
     body = str(text or "")
 
@@ -2855,6 +3454,7 @@ async def append_fragment(
         body=body,
         service=service,
         source_message=source_message,
+        message_meta=message_meta,
     )
     if not body.strip():
         return DataEntryActionResult(handled=False, responses=[])
@@ -3837,158 +4437,46 @@ async def improve_prompt_with_ai(user):
     return await set_prompt_text(user, improved)
 
 
-async def list_ai_models(user):
+async def list_ai_providers(user):
     run = await get_active_run(user)
-    if run is not None and run_opencode_config(run):
-        rows, active_selection = await _numbered_opencode_models(run)
-        if not rows:
-            return DataEntryActionResult(
-                handled=True,
-                responses=["No OpenCode models are available for this session."],
-                response_kinds=["error"],
-            )
-        responses = [f"OpenCode models for '{run.definition.name}':"]
-        for row in rows:
-            display_name = str(row.get("display_name") or row.get("model_id") or "")
-            model_id = str(row.get("model_id") or "").strip()
-            provider_id = str(row.get("provider_id") or "").strip()
-            marker = " [current]" if row.get("is_current") else ""
-            suffix = f" ({model_id})" if model_id and display_name != model_id else ""
-            provider_suffix = f" @ {provider_id}" if provider_id else ""
-            responses.append(
-                f"{row['number']}. {display_name or '(unnamed model)'}{suffix}{provider_suffix}{marker}"
-            )
-        if not any(bool(row.get("is_current")) for row in rows):
-            current_model_id, current_provider_id = active_selection
-            if current_model_id:
-                provider_suffix = (
-                    f" @ {current_provider_id}" if current_provider_id else ""
-                )
-                responses.append(
-                    f"Current OpenCode model: {current_model_id}{provider_suffix}."
-                )
-        responses.append("Use .model set <number> to switch this OpenCode session.")
-        return DataEntryActionResult(handled=True, responses=["\n".join(responses)])
     rows = await sync_to_async(list)(AI.objects.filter(user=user).order_by("id"))
     if not rows:
         return DataEntryActionResult(
             handled=True,
-            responses=["No AI models are configured for this account."],
+            responses=["No AI providers are configured for this account."],
             response_kinds=["error"],
         )
     active_ai = await _active_ai_for_user(user, run=run)
-    responses = ["AI models:"]
+    responses = ["AI providers:"]
     for index, row in enumerate(rows, start=1):
         marker = (
             " [current]" if active_ai is not None and row.id == active_ai.id else ""
         )
         base_url = str(row.base_url or "").strip()
-        suffix = f" @ {base_url}" if base_url else ""
+        provider_name = _provider_display_name(row)
+        model_suffix = f" -> {row.model}" if str(row.model or "").strip() else ""
+        base_suffix = f" @ {base_url}" if base_url else ""
         responses.append(
-            f"{index}. {row.model or '(unnamed model)'}{suffix}{marker} [#{row.id}]"
+            f"{index}. {provider_name}{model_suffix}{base_suffix}{marker} [#{row.id}]"
         )
-    responses.append("Use .model set <number> to change the default simple AI model.")
+    responses.append("Use .providers set <number> to change the default provider.")
     return DataEntryActionResult(handled=True, responses=["\n".join(responses)])
 
 
-async def set_ai_model(user, selector: str):
+async def set_ai_provider(user, selector: str):
     run = await get_active_run(user)
     token = str(selector or "").strip()
     if not token:
-        return await list_ai_models(user)
-
-    if run is not None and run_opencode_config(run):
-        rows, _active_selection = await _numbered_opencode_models(run)
-        if not rows:
-            return DataEntryActionResult(
-                handled=True,
-                responses=["No OpenCode models are available for this session."],
-                response_kinds=["error"],
-            )
-
-        def _match_opencode():
-            lowered = token.lower()
-            exact = []
-            partial = []
-            for row in rows:
-                labels = [label.lower() for label in _opencode_model_labels(row)]
-                if lowered in labels:
-                    exact.append(row)
-                    continue
-                if any(label.startswith(lowered) for label in labels):
-                    partial.append(row)
-            if len(exact) == 1:
-                return exact[0]
-            if not exact and len(partial) == 1:
-                return partial[0]
-            return exact or partial
-
-        matched = _match_opencode()
-        if isinstance(matched, list):
-            if not matched:
-                return DataEntryActionResult(
-                    handled=True,
-                    responses=[
-                        f"No OpenCode model matched '{token}'. Use .model list to view models."
-                    ],
-                    response_kinds=["error"],
-                )
-            return DataEntryActionResult(
-                handled=True,
-                responses=[
-                    "Ambiguous OpenCode model: "
-                    + ", ".join(
-                        f"{row['number']}. {row.get('display_name') or row.get('model_id') or '(unnamed model)'}"
-                        for row in matched
-                    )
-                ],
-                response_kinds=["error"],
-            )
-
-        def _save_opencode():
-            definition = run.definition
-            run_settings = dict(getattr(run, "settings", {}) or {})
-            run_settings[RUN_OPENCODE_MODEL_ID_KEY] = str(
-                matched.get("model_id") or ""
-            ).strip()
-            run_settings[RUN_OPENCODE_PROVIDER_ID_KEY] = str(
-                matched.get("provider_id") or ""
-            ).strip()
-            run.settings = run_settings
-            run.save(update_fields=["settings", "updated_at"])
-            definition_settings = dict(getattr(definition, "settings", {}) or {})
-            definition_settings[DEFINITION_OPENCODE_MODEL_ID_KEY] = str(
-                matched.get("model_id") or ""
-            ).strip()
-            definition_settings[DEFINITION_OPENCODE_PROVIDER_ID_KEY] = str(
-                matched.get("provider_id") or ""
-            ).strip()
-            definition.settings = definition_settings
-            definition.save(update_fields=["settings", "updated_at"])
-
-        await sync_to_async(_save_opencode)()
-        display_name = str(matched.get("display_name") or matched.get("model_id") or "")
-        provider_id = str(matched.get("provider_id") or "").strip()
-        provider_suffix = f" @ {provider_id}" if provider_id else ""
-        return DataEntryActionResult(
-            handled=True,
-            responses=[
-                f"OpenCode model set to {matched['number']}. {display_name or '(unnamed model)'}{provider_suffix}."
-            ],
-            response_kinds=["value"],
-        )
+        return await list_ai_providers(user)
 
     def _match():
         rows = list(AI.objects.filter(user=user).order_by("id"))
         if not rows:
-            return None, []
+            return None
         lowered = token.lower()
         exact = []
         partial = []
-        numbered_rows = []
         for index, row in enumerate(rows, start=1):
-            numbered_rows.append((index, row))
-        for index, row in numbered_rows:
             labels = [label.lower() for label in _candidate_ai_model_labels(row)]
             labels.extend([str(index), f"#{index}"])
             if lowered in labels:
@@ -3997,16 +4485,16 @@ async def set_ai_model(user, selector: str):
             if any(label.startswith(lowered) for label in labels):
                 partial.append(row)
         if len(exact) == 1:
-            return exact[0], rows
+            return exact[0]
         if not exact and len(partial) == 1:
-            return partial[0], rows
-        return (exact or partial), rows
+            return partial[0]
+        return exact or partial
 
-    matched, rows = await sync_to_async(_match)()
+    matched = await sync_to_async(_match)()
     if matched is None:
         return DataEntryActionResult(
             handled=True,
-            responses=["No AI models are configured for this account."],
+            responses=["No AI providers are configured for this account."],
             response_kinds=["error"],
         )
     if isinstance(matched, list):
@@ -4014,15 +4502,17 @@ async def set_ai_model(user, selector: str):
             return DataEntryActionResult(
                 handled=True,
                 responses=[
-                    f"No AI model matched '{token}'. Use .model to list models."
+                    f"No AI provider matched '{token}'. Use .provider to list providers."
                 ],
                 response_kinds=["error"],
             )
         return DataEntryActionResult(
             handled=True,
             responses=[
-                "Ambiguous AI model: "
-                + ", ".join(f"#{row.id} {row.model}" for row in matched)
+                "Ambiguous AI provider: "
+                + ", ".join(
+                    f"#{row.id} {_provider_display_name(row)}" for row in matched
+                )
             ],
             response_kinds=["error"],
         )
@@ -4044,10 +4534,301 @@ async def set_ai_model(user, selector: str):
     return DataEntryActionResult(
         handled=True,
         responses=[
-            f"AI model set to {matched.model or '(unnamed model)'} [#{matched.id}]."
+            f"AI provider set to {_provider_display_name(matched)} [#{matched.id}]."
         ],
         response_kinds=["value"],
     )
+
+
+def _current_provider_for_user(user, *, run=None) -> AI | None:
+    definition = getattr(run, "definition", None)
+    row = _resolve_ai_sync(user, run=run, definition=definition)
+    if row is not None:
+        return row
+    return AI.objects.filter(user=user).order_by("id").first()
+
+
+async def list_provider_models(user):
+    run = await get_active_run(user)
+    provider = await sync_to_async(_current_provider_for_user)(user, run=run)
+    if provider is None:
+        return DataEntryActionResult(
+            handled=True,
+            responses=["No AI providers are configured for this account."],
+            response_kinds=["error"],
+        )
+    rows = await sync_to_async(_saved_provider_models)(provider)
+    responses = [f"Models for {_provider_display_name(provider)}:"]
+    for index, row in enumerate(rows, start=1):
+        name = str(row.get("name") or "").strip() or "(unnamed model)"
+        provider_model = str(row.get("provider_model") or "").strip()
+        suffix = (
+            f" ({provider_model})" if provider_model and provider_model != name else ""
+        )
+        marker = (
+            " [current]"
+            if provider_model and provider_model == str(provider.model or "").strip()
+            else ""
+        )
+        responses.append(f"{index}. {name}{suffix}{marker}")
+    responses.append("Use .model fetch to refresh models from the provider.")
+    responses.append("Use .model set <number> to change the current model.")
+    responses.append("Use .model add <name> [provider_model] to save another model.")
+    return DataEntryActionResult(handled=True, responses=["\n".join(responses)])
+
+
+async def manage_provider_model(user, arguments: list[str]):
+    args = [
+        str(item or "").strip()
+        for item in list(arguments or [])
+        if str(item or "").strip()
+    ]
+    if not args or args[0].lower() in {"list", "ls", "l"}:
+        return await list_provider_models(user)
+
+    run = await get_active_run(user)
+    provider = await sync_to_async(_current_provider_for_user)(user, run=run)
+    if provider is None:
+        return DataEntryActionResult(
+            handled=True,
+            responses=["No AI providers are configured for this account."],
+            response_kinds=["error"],
+        )
+
+    action = args[0].lower()
+    rows = await sync_to_async(_saved_provider_models)(provider)
+
+    if action == "fetch":
+        base_url = str(getattr(provider, "base_url", "") or "").strip()
+        if not base_url:
+            return DataEntryActionResult(
+                handled=True,
+                responses=[
+                    f"{_provider_display_name(provider)} does not have a provider URL to fetch models from."
+                ],
+                response_kinds=["error"],
+            )
+        try:
+            fetched = await ai_runner.fetch_provider_models(
+                base_url,
+                str(getattr(provider, "api_key", "") or ""),
+            )
+        except Exception as exc:
+            return DataEntryActionResult(
+                handled=True,
+                responses=[
+                    f"Could not fetch models for {_provider_display_name(provider)}: {exc}"
+                ],
+                response_kinds=["error"],
+            )
+        updated = _normalize_available_ai_models(
+            [{"name": item, "provider_model": item} for item in fetched],
+            current_model=str(getattr(provider, "model", "") or "").strip(),
+        )
+
+        def _save_fetch():
+            provider.available_models = updated
+            if not str(provider.model or "").strip() and updated:
+                provider.model = str(updated[0].get("provider_model") or "").strip()
+                provider.save(update_fields=["available_models", "model"])
+            else:
+                provider.save(update_fields=["available_models"])
+
+        await sync_to_async(_save_fetch)()
+        if not updated:
+            return DataEntryActionResult(
+                handled=True,
+                responses=[
+                    f"No models returned for {_provider_display_name(provider)}."
+                ],
+                response_kinds=["info"],
+            )
+        lines = [
+            f"Fetched {len(updated)} model(s) for {_provider_display_name(provider)}."
+        ]
+        for index, row in enumerate(updated, start=1):
+            name = str(row.get("name") or row.get("provider_model") or "").strip()
+            provider_model = str(row.get("provider_model") or "").strip()
+            suffix = (
+                f" ({provider_model})"
+                if provider_model and provider_model != name
+                else ""
+            )
+            marker = (
+                " [current]"
+                if provider_model
+                and provider_model == str(provider.model or "").strip()
+                else ""
+            )
+            lines.append(f"{index}. {name or '(unnamed model)'}{suffix}{marker}")
+        return DataEntryActionResult(handled=True, responses=["\n".join(lines)])
+
+    if action == "set":
+        token = str(args[1] if len(args) > 1 else "").strip()
+        if not token:
+            return DataEntryActionResult(
+                handled=True,
+                responses=["Usage: .model set <number>"],
+                response_kinds=["error"],
+            )
+
+        lowered = token.lower()
+        matches = []
+        for index, row in enumerate(rows, start=1):
+            labels = [
+                label.lower() for label in _provider_model_labels(row, index=index)
+            ]
+            if lowered in labels or any(label.startswith(lowered) for label in labels):
+                matches.append((index, row))
+        if not matches:
+            return DataEntryActionResult(
+                handled=True,
+                responses=[
+                    f"No saved model matched '{token}'. Use .models to list models."
+                ],
+                response_kinds=["error"],
+            )
+        if len(matches) > 1:
+            return DataEntryActionResult(
+                handled=True,
+                responses=[
+                    "Ambiguous saved model: "
+                    + ", ".join(
+                        f"{index}. {row.get('name') or row.get('provider_model') or '(unnamed model)'}"
+                        for index, row in matches
+                    )
+                ],
+                response_kinds=["error"],
+            )
+        index, matched = matches[0]
+
+        def _save_set():
+            provider.model = str(matched.get("provider_model") or "").strip()
+            provider.available_models = rows
+            provider.save(update_fields=["model", "available_models"])
+
+        await sync_to_async(_save_set)()
+        display_name = str(
+            matched.get("name") or matched.get("provider_model") or ""
+        ).strip()
+        return DataEntryActionResult(
+            handled=True,
+            responses=[
+                f"Provider model set to {index}. {display_name or '(unnamed model)'} for {_provider_display_name(provider)}."
+            ],
+            response_kinds=["value"],
+        )
+
+    if action == "add":
+        payload = args[1:]
+        if not payload:
+            return DataEntryActionResult(
+                handled=True,
+                responses=["Usage: .model add <name> [provider_model]"],
+                response_kinds=["error"],
+            )
+        if len(payload) == 1:
+            name = payload[0]
+            provider_model = payload[0]
+        else:
+            name = " ".join(payload[:-1]).strip()
+            provider_model = payload[-1]
+        if not name or not provider_model:
+            return DataEntryActionResult(
+                handled=True,
+                responses=["Usage: .model add <name> [provider_model]"],
+                response_kinds=["error"],
+            )
+        updated = [
+            row
+            for row in rows
+            if str(row.get("name") or "").strip().lower() != name.lower()
+            and str(row.get("provider_model") or "").strip().lower()
+            != provider_model.lower()
+        ]
+        updated.append({"name": name, "provider_model": provider_model})
+
+        def _save_add():
+            provider.available_models = updated
+            if not str(provider.model or "").strip():
+                provider.model = provider_model
+                provider.save(update_fields=["available_models", "model"])
+            else:
+                provider.save(update_fields=["available_models"])
+
+        await sync_to_async(_save_add)()
+        return DataEntryActionResult(
+            handled=True,
+            responses=[
+                f"Saved model {name} ({provider_model}) for {_provider_display_name(provider)}."
+            ],
+            response_kinds=["value"],
+        )
+
+    if action in {"del", "delete", "rm"}:
+        token = str(args[1] if len(args) > 1 else "").strip()
+        if not token:
+            return DataEntryActionResult(
+                handled=True,
+                responses=["Usage: .model del <number>"],
+                response_kinds=["error"],
+            )
+        try:
+            index = int(token)
+        except (TypeError, ValueError):
+            index = 0
+        if index < 1 or index > len(rows):
+            return DataEntryActionResult(
+                handled=True,
+                responses=[f"No saved model #{token}. Use .models to list models."],
+                response_kinds=["error"],
+            )
+        removed = rows[index - 1]
+        updated = [row for idx, row in enumerate(rows, start=1) if idx != index]
+
+        def _save_delete():
+            removed_provider_model = str(removed.get("provider_model") or "").strip()
+            provider.available_models = updated
+            if (
+                removed_provider_model
+                and removed_provider_model == str(provider.model or "").strip()
+            ):
+                provider.model = (
+                    str(updated[0].get("provider_model") or "").strip()
+                    if updated
+                    else ""
+                )
+                provider.save(update_fields=["available_models", "model"])
+            else:
+                provider.save(update_fields=["available_models"])
+
+        await sync_to_async(_save_delete)()
+        removed_name = str(
+            removed.get("name") or removed.get("provider_model") or ""
+        ).strip()
+        return DataEntryActionResult(
+            handled=True,
+            responses=[
+                f"Deleted saved model {index}. {removed_name or '(unnamed model)'} from {_provider_display_name(provider)}."
+            ],
+            response_kinds=["value"],
+        )
+
+    return DataEntryActionResult(
+        handled=True,
+        responses=[
+            "Usage: .model [list|ls|l|fetch|set <number>|add <name> [provider_model]|del <number>]"
+        ],
+        response_kinds=["error"],
+    )
+
+
+async def list_ai_models(user):
+    return await list_ai_providers(user)
+
+
+async def set_ai_model(user, selector: str):
+    return await set_ai_provider(user, selector)
 
 
 async def list_active_objects(user):
@@ -4241,6 +5022,8 @@ async def show_help(user):
     type_label = _format_type_label(run.definition.entry_type)
     persist_active, _persist_unlimited, _persist_remaining = _persist_state_for_run(run)
     can_persist_done = persist_active and _run_supports_persistent_done(run)
+    opencode_config = run_opencode_config(run)
+    has_opencode = bool(opencode_config)
     lines = [f"Active gather: {run.definition.name} ({type_label})."]
     description = str(getattr(run.definition, "description", "") or "").strip()
     if description:
@@ -4272,25 +5055,33 @@ async def show_help(user):
             ".show",
             ".ai",
             ".prompt",
-            ".model",
-            ".tag <name>",
+            ".providers",
+            ".models",
             "",
             ".undo removes the previous fragment while you are capturing.",
         ]
     )
+    if has_opencode:
+        lines.insert(-2, ".output [short|xshort|normal|all]")
+        lines.insert(-2, ".tag <name>")
     lines.extend(
         [
             "",
             PROMPT_HELP_TEXT,
             "Use .l to list captured objects, .lg to list gathers, and .lt to list tasks.",
             "Use .show to see the full captured text so far when your input may contain commands.",
-            "Use .model list to view models or .model set <number> to switch models.",
-            "Use .tag <name> in OpenCode live gathers to submit a previously tagged data record.",
+            "Use .providers to list providers, .models to list saved models, and .model fetch to refresh them.",
+            "Use .output to control XMPP OpenCode verbosity for this gather.",
             "",
             "Commands can be shortened when unambiguous.",
             "If you make a mistake, use .undo to remove the previous fragment.",
         ]
     )
+    if has_opencode:
+        lines.insert(
+            -3,
+            "Use .tag <name> in OpenCode live gathers to submit a previously tagged data record.",
+        )
     if run.definition.entry_type in {
         DataEntryDefinition.EntryType.STRING,
     }:

@@ -9,7 +9,12 @@ from django.test import TestCase
 from django.utils import timezone
 
 from core.gateway import data_entry
-from core.gateway.builtin import dispatch_builtin_gateway_command
+from core.gateway.builtin import (
+    HELP_SCORE_COMPACT,
+    HELP_SCORE_MINIMAL,
+    dispatch_builtin_gateway_command,
+)
+from core.gateway.definitions import command_definitions, help_lines_for_command
 from core.messaging import media_bridge
 from core.models import (
     AI,
@@ -97,7 +102,9 @@ class DataEntryGatewayTests(TestCase):
             },
         )
 
-    def _dispatch(self, text: str, *, source_message=None) -> list[str]:
+    def _dispatch(
+        self, text: str, *, source_message=None, message_meta=None
+    ) -> list[str]:
         rows: list[str] = []
 
         def _emit(value: str) -> None:
@@ -110,7 +117,7 @@ class DataEntryGatewayTests(TestCase):
             channel_identifier="tester@example.com",
             sender_identifier="tester@example.com",
             source_message=source_message,
-            message_meta={},
+            message_meta=dict(message_meta or {}),
             payload={},
             emit=_emit,
         )
@@ -510,29 +517,207 @@ class DataEntryGatewayTests(TestCase):
         self.assertIn("opencode-attachments/", entry.original_text)
         self.assertIn("photo.png", entry.original_text)
 
-    def test_model_command_lists_and_sets_default_ai_model(self):
-        first = AI.objects.create(user=self.user, model="alpha", api_key="a")
-        second = AI.objects.create(user=self.user, model="beta", api_key="b")
+    @patch(
+        "core.gateway.data_entry._extract_attachment_ocr_text", new_callable=AsyncMock
+    )
+    def test_xmpp_gateway_attachment_ocr_saves_string_entry_from_message_meta(
+        self, mocked_ocr
+    ):
+        mocked_ocr.return_value = "scanned call sign"
+        definition = DataEntryDefinition.objects.create(
+            user=self.user,
+            name="manual",
+            normalized_name="manual",
+            entry_type=DataEntryDefinition.EntryType.STRING,
+            settings={"ocr_enabled": True},
+        )
+        DataEntryRun.objects.create(
+            user=self.user,
+            definition=definition,
+            status=DataEntryRun.Status.COLLECTING,
+            channel_identifier="tester@example.com",
+            sender_identifier="tester@example.com",
+        )
+        blob_key = media_bridge.put_blob("xmpp", b"png-bytes", "photo.png", "image/png")
 
-        result = async_to_sync(data_entry.list_ai_models)(self.user)
+        rows = self._dispatch(
+            "",
+            message_meta={
+                "xmpp": {
+                    "attachments": [
+                        {
+                            "blob_key": str(blob_key),
+                            "filename": "photo.png",
+                        }
+                    ]
+                }
+            },
+        )
+
+        self.assertTrue(any("Saved 'manual'." in row for row in rows))
+        entry = DataEntryEntry.objects.get(user=self.user, definition=definition)
+        self.assertEqual("scanned call sign", entry.original_text)
+
+    @patch(
+        "core.gateway.data_entry._extract_attachment_ocr_text", new_callable=AsyncMock
+    )
+    def test_attachment_ocr_supports_integer_gathers(self, mocked_ocr):
+        mocked_ocr.return_value = "42"
+        definition = DataEntryDefinition.objects.create(
+            user=self.user,
+            name="count",
+            normalized_name="count",
+            entry_type=DataEntryDefinition.EntryType.INTEGER,
+            settings={"ocr_enabled": True},
+        )
+        DataEntryRun.objects.create(
+            user=self.user,
+            definition=definition,
+            status=DataEntryRun.Status.COLLECTING,
+            channel_identifier="tester@example.com",
+            sender_identifier="tester@example.com",
+        )
+        blob_key = media_bridge.put_blob(
+            "xmpp", b"png-bytes", "digits.png", "image/png"
+        )
+
+        rows = self._dispatch(
+            "",
+            message_meta={
+                "xmpp": {
+                    "attachments": [
+                        {
+                            "blob_key": str(blob_key),
+                            "filename": "digits.png",
+                        }
+                    ]
+                }
+            },
+        )
+
+        self.assertTrue(any("Saved 'count'." in row for row in rows))
+        entry = DataEntryEntry.objects.get(user=self.user, definition=definition)
+        self.assertEqual(42, entry.structured_payload["value"])
+
+    def test_provider_command_lists_and_sets_default_provider(self):
+        first = AI.objects.create(
+            user=self.user, name="Alpha", model="alpha", api_key="a"
+        )
+        second = AI.objects.create(
+            user=self.user, name="Beta", model="beta", api_key="b"
+        )
+
+        result = async_to_sync(data_entry.list_ai_providers)(self.user)
         rendered = "\n".join(result.responses)
-        self.assertIn(f"1. alpha [current] [#{first.id}]", rendered)
-        self.assertIn(f"2. beta [#{second.id}]", rendered)
+        self.assertIn(f"1. Alpha -> alpha [current] [#{first.id}]", rendered)
+        self.assertIn(f"2. Beta -> beta [#{second.id}]", rendered)
 
-        result = async_to_sync(data_entry.set_ai_model)(self.user, "2")
-        self.assertEqual([f"AI model set to beta [#{second.id}]."], result.responses)
+        result = async_to_sync(data_entry.set_ai_provider)(self.user, "2")
+        self.assertEqual([f"AI provider set to Beta [#{second.id}]."], result.responses)
 
         profile = UserGatewayProfile.objects.get(user=self.user)
         self.assertEqual(second.id, profile.settings["default_ai_model_id"])
 
-        result = async_to_sync(data_entry.list_ai_models)(self.user)
-        self.assertIn(f"2. beta [current] [#{second.id}]", "\n".join(result.responses))
+        result = async_to_sync(data_entry.list_ai_providers)(self.user)
+        self.assertIn(
+            f"2. Beta -> beta [current] [#{second.id}]", "\n".join(result.responses)
+        )
+
+    def test_model_command_lists_adds_sets_and_deletes_saved_provider_models(self):
+        provider = AI.objects.create(
+            user=self.user,
+            name="LLM7",
+            base_url="https://api.llm7.io/v1",
+            api_key="a",
+            model="gpt-oss-20b",
+            available_models=[{"name": "gpt-oss-20b", "provider_model": "gpt-oss-20b"}],
+        )
+
+        result = async_to_sync(data_entry.list_provider_models)(self.user)
+        rendered = "\n".join(result.responses)
+        self.assertIn("Models for LLM7:", rendered)
+        self.assertIn("1. gpt-oss-20b [current]", rendered)
+
+        result = async_to_sync(data_entry.manage_provider_model)(
+            self.user, ["add", "fast", "codestral-latest"]
+        )
+        self.assertEqual(
+            ["Saved model fast (codestral-latest) for LLM7."], result.responses
+        )
+
+        result = async_to_sync(data_entry.list_provider_models)(self.user)
+        rendered = "\n".join(result.responses)
+        self.assertIn("2. fast (codestral-latest)", rendered)
+
+        result = async_to_sync(data_entry.manage_provider_model)(
+            self.user, ["set", "2"]
+        )
+        self.assertEqual(["Provider model set to 2. fast for LLM7."], result.responses)
+
+        provider.refresh_from_db()
+        self.assertEqual("codestral-latest", provider.model)
+
+        result = async_to_sync(data_entry.manage_provider_model)(
+            self.user, ["del", "2"]
+        )
+        self.assertEqual(["Deleted saved model 2. fast from LLM7."], result.responses)
+
+        provider.refresh_from_db()
+        self.assertEqual("gpt-oss-20b", provider.model)
+        self.assertEqual(
+            [{"name": "gpt-oss-20b", "provider_model": "gpt-oss-20b"}],
+            provider.available_models,
+        )
+
+    @patch(
+        "core.gateway.data_entry.ai_runner.fetch_provider_models",
+        new_callable=AsyncMock,
+    )
+    def test_model_fetch_refreshes_saved_models_for_current_provider(
+        self, mocked_fetch
+    ):
+        mocked_fetch.return_value = ["gpt-oss-20b", "codestral-latest"]
+        provider = AI.objects.create(
+            user=self.user,
+            name="LLM7",
+            base_url="https://api.llm7.io/v1",
+            api_key="a",
+            model="gpt-oss-20b",
+        )
+
+        rows = self._dispatch(".model fetch")
+
+        self.assertIn("Fetched 2 model(s) for LLM7.", "\n".join(rows))
+        provider.refresh_from_db()
+        self.assertEqual(
+            [
+                {"name": "gpt-oss-20b", "provider_model": "gpt-oss-20b"},
+                {"name": "codestral-latest", "provider_model": "codestral-latest"},
+            ],
+            provider.available_models,
+        )
+
+    def test_plural_provider_and_models_commands_are_visible_and_work(self):
+        AI.objects.create(
+            user=self.user,
+            name="LLM7",
+            base_url="https://api.llm7.io/v1",
+            api_key="a",
+            model="gpt-oss-20b",
+            available_models=[{"name": "gpt-oss-20b", "provider_model": "gpt-oss-20b"}],
+        )
+
+        provider_rows = self._dispatch(".providers")
+        self.assertIn("AI providers:", "\n".join(provider_rows))
+
+        model_rows = self._dispatch(".models")
+        self.assertIn("Models for LLM7:", "\n".join(model_rows))
 
     @patch(
         "core.gateway.data_entry.opencode_adapter.list_available_models",
         new_callable=AsyncMock,
     )
-    def test_model_command_lists_and_sets_opencode_session_model(
+    def test_opencode_model_helper_numbers_available_session_models(
         self, mocked_list_available_models
     ):
         mocked_list_available_models.return_value = [
@@ -571,25 +756,201 @@ class DataEntryGatewayTests(TestCase):
         definition.save(update_fields=["opencode_session", "updated_at"])
         self._dispatch(".start manual")
 
-        result = async_to_sync(data_entry.list_ai_models)(self.user)
-        rendered = "\n".join(result.responses)
-        self.assertIn("OpenCode models for 'manual':", rendered)
-        self.assertIn("1. Alpha Fast (alpha-fast) @ blaze", rendered)
-        self.assertIn("2. Beta Deep (beta-deep) @ blaze", rendered)
-
-        result = async_to_sync(data_entry.set_ai_model)(self.user, "2")
-        self.assertEqual(
-            ["OpenCode model set to 2. Beta Deep @ blaze."], result.responses
-        )
-
-        definition.refresh_from_db()
         run = DataEntryRun.objects.get(
             user=self.user, definition=definition, status=DataEntryRun.Status.COLLECTING
         )
-        self.assertEqual("beta-deep", definition.settings["adapter_opencode_model_id"])
-        self.assertEqual("blaze", definition.settings["adapter_opencode_provider_id"])
-        self.assertEqual("beta-deep", run.settings["adapter_opencode_model_id"])
-        self.assertEqual("blaze", run.settings["adapter_opencode_provider_id"])
+        run.definition = definition
+        rows, active = async_to_sync(data_entry._numbered_opencode_models)(run)
+
+        self.assertEqual(("", ""), active)
+        self.assertEqual(2, len(rows))
+        self.assertEqual("Alpha Fast", rows[0]["display_name"])
+        self.assertEqual("alpha-fast", rows[0]["model_id"])
+        self.assertEqual("blaze", rows[0]["provider_id"])
+        self.assertEqual(2, rows[1]["number"])
+
+    def test_output_command_sets_short_mode_for_active_opencode_gather(self):
+        definition = self._live_definition()
+        run = DataEntryRun.objects.create(
+            user=self.user,
+            definition=definition,
+            status=DataEntryRun.Status.COLLECTING,
+            service="xmpp",
+            channel_identifier="tester@example.com",
+        )
+
+        rows = self._dispatch(".output")
+
+        self.assertEqual("OpenCode output mode set to short.", rows[0])
+        run.refresh_from_db()
+        self.assertEqual(
+            {
+                "output": True,
+                "thinking": False,
+                "tools": False,
+                "accounting": False,
+                "permissions": False,
+                "progress": False,
+                "stream": False,
+                "output_max_lines": 0,
+                "tool_output_max_lines": 3,
+            },
+            run.settings["opencode_output_settings"],
+        )
+
+    def test_help_for_active_opencode_gather_mentions_output_command(self):
+        definition = self._live_definition()
+        DataEntryRun.objects.create(
+            user=self.user,
+            definition=definition,
+            status=DataEntryRun.Status.COLLECTING,
+            service="xmpp",
+            channel_identifier="tester@example.com",
+        )
+
+        rows = self._dispatch(".help")
+
+        rendered = "\n".join(rows)
+        self.assertIn(".output [short|xshort|normal|all]", rendered)
+        self.assertIn(
+            "Use .output to control XMPP OpenCode verbosity for this gather.",
+            rendered,
+        )
+
+    def test_every_registered_command_has_detailed_help(self):
+        missing = [
+            spec.name
+            for spec in command_definitions()
+            if help_lines_for_command(spec.name) is None
+        ]
+        self.assertEqual([], missing)
+
+    def test_help_resolves_alias_and_unique_prefix_targets(self):
+        rows = self._dispatch(".help lg")
+        self.assertIn("Usage: .list", "\n".join(rows))
+
+        rows = self._dispatch(".help out")
+        rendered = "\n".join(rows)
+        self.assertIn("Usage: .output [short|xshort|normal|all] [flags]", rendered)
+        self.assertIn(
+            "Controls XMPP verbosity for the active OpenCode-linked gather.", rendered
+        )
+
+    def test_help_reports_ambiguous_command_topics(self):
+        rows = self._dispatch(".help m")
+        self.assertEqual(["Ambiguous command help: .max, .min, .model."], rows)
+
+    def test_help_provider_and_model_topics_exist(self):
+        provider_rows = self._dispatch(".help provider")
+        self.assertIn("Usage: .providers [list|set <number>]", "\n".join(provider_rows))
+
+        model_rows = self._dispatch(".help model")
+        self.assertIn(
+            "Usage: .models [list|ls|l|fetch|set <number>|add <name> [provider_model]|del <number>]",
+            "\n".join(model_rows),
+        )
+
+    @patch("core.gateway.data_entry._send_run_xmpp_message", new_callable=AsyncMock)
+    def test_output_xshort_suppresses_reasoning_and_truncates_output(
+        self, mocked_send_run_xmpp_message
+    ):
+        definition = self._live_definition()
+        run = DataEntryRun.objects.create(
+            user=self.user,
+            definition=definition,
+            status=DataEntryRun.Status.COLLECTING,
+            service="xmpp",
+            channel_identifier="tester@example.com",
+            settings={
+                "opencode_output_settings": {
+                    "output": True,
+                    "thinking": False,
+                    "tools": False,
+                    "accounting": False,
+                    "permissions": False,
+                    "progress": False,
+                    "stream": False,
+                    "output_max_lines": 3,
+                    "tool_output_max_lines": 3,
+                }
+            },
+        )
+
+        parts = [
+            {"type": "reasoning", "text": "hidden chain"},
+            {"type": "text", "text": "line 1\nline 2\nline 3\nline 4"},
+        ]
+
+        texts = async_to_sync(data_entry._relay_assistant_parts)(run, parts)
+
+        self.assertEqual(["line 1\nline 2\nline 3\nline 4"], texts)
+        self.assertEqual([], mocked_send_run_xmpp_message.await_args_list)
+        self.assertEqual(
+            "line 1\nline 2\nline 3\n... (1 more lines, react ➕ to expand)",
+            data_entry._format_run_output_text(run, texts[0]),
+        )
+
+    @patch(
+        "core.gateway.data_entry.opencode_adapter.fetch_session_detail",
+        new_callable=AsyncMock,
+    )
+    @patch(
+        "core.gateway.data_entry.opencode_adapter.create_session",
+        new_callable=AsyncMock,
+    )
+    def test_clear_definition_opencode_context_detaches_from_group_session(
+        self, mocked_create_session, mocked_fetch_session_detail
+    ):
+        mocked_create_session.return_value = {"id": "ses-2", "name": "Fresh context"}
+        mocked_fetch_session_detail.return_value = {
+            "id": "ses-2",
+            "name": "Fresh context",
+        }
+        server = OpenCodeServer.objects.create(
+            user=self.user,
+            name="Ext",
+            normalized_name="ext",
+            base_url="https://c.zm.is",
+            username="u",
+            password="p",
+        )
+        group_session = OpenCodeSessionLink.objects.create(
+            user=self.user,
+            server=server,
+            name="Shared",
+            remote_session_id="ses-1",
+        )
+        from core.models import DataEntryGroup
+
+        group = DataEntryGroup.objects.create(
+            user=self.user,
+            name="Inbox",
+            normalized_name="inbox",
+            opencode_session=group_session,
+        )
+        definition = DataEntryDefinition.objects.create(
+            user=self.user,
+            group=group,
+            name="inbox",
+            normalized_name="inbox",
+            entry_type=DataEntryDefinition.EntryType.STRING,
+            settings={
+                "adapter_kind": "opencode",
+                "adapter_opencode_mode": "live",
+            },
+        )
+
+        session_link, session_id = async_to_sync(
+            data_entry.clear_definition_opencode_context
+        )(definition)
+
+        definition.refresh_from_db()
+        group.refresh_from_db()
+        self.assertEqual("ses-2", session_id)
+        self.assertIsNotNone(session_link)
+        self.assertEqual(session_link.id, definition.opencode_session_id)
+        self.assertEqual(group_session.id, group.opencode_session_id)
+        self.assertNotEqual(group_session.id, definition.opencode_session_id)
 
     def test_feedback_mode_collects_and_submits_contextual_feedback(self):
         self._dispatch(".create journal text")
@@ -692,6 +1053,52 @@ class DataEntryGatewayTests(TestCase):
         self.assertIn(".undo", rendered)
         self.assertIn(
             ".undo — remove the last fragment or latest saved entry",
+            rendered,
+        )
+
+    def test_help_level_progression_and_help_reset(self):
+        from core.models import UserGatewayProfile
+
+        DataEntryDefinition.objects.create(
+            user=self.user,
+            name="journal",
+            normalized_name="journal",
+            entry_type=DataEntryDefinition.EntryType.MANUAL_TEXT,
+        )
+        profile, _ = UserGatewayProfile.objects.get_or_create(user=self.user)
+
+        profile.expertise_score = HELP_SCORE_COMPACT
+        profile.help_boost_until = None
+        profile.save(
+            update_fields=["expertise_score", "help_boost_until", "updated_at"]
+        )
+        rows = self._dispatch(".start journal")
+        rendered = "\n".join(rows)
+        self.assertIn(".save to finish, .cancel to stop.", rendered)
+        self.assertNotIn("context-aware help", rendered)
+        self._dispatch(".cancel")
+
+        profile.refresh_from_db()
+        profile.expertise_score = HELP_SCORE_MINIMAL
+        profile.help_boost_until = None
+        profile.save(
+            update_fields=["expertise_score", "help_boost_until", "updated_at"]
+        )
+        rows = self._dispatch(".start journal")
+        rendered = "\n".join(rows)
+        self.assertIn("Started 'journal' (Manual Text).", rendered)
+        self.assertNotIn(".save to finish", rendered)
+        self._dispatch(".cancel")
+
+        rows = self._dispatch(".he")
+        self.assertIn("Commands:", "\n".join(rows))
+        profile.refresh_from_db()
+        self.assertIsNotNone(profile.help_boost_until)
+
+        rows = self._dispatch(".start journal")
+        rendered = "\n".join(rows)
+        self.assertIn(
+            "Use .save to finish, .cancel to stop, .undo to remove the previous fragment, and .help for context-aware help.",
             rendered,
         )
 
@@ -1631,8 +2038,52 @@ class SessionLogEdgeCaseTests(TestCase):
         async_to_sync(data_entry._relay_opencode_session_messages_once)()
         async_to_sync(data_entry._relay_opencode_session_messages_once)()
 
-        sent_bodies = [call.args[1] for call in mocked_send_run_xmpp_message.await_args_list]
+        sent_bodies = [
+            call.args[1] for call in mocked_send_run_xmpp_message.await_args_list
+        ]
         self.assertEqual(["First sentence.", " Second sentence."], sent_bodies)
+
+    @patch("core.gateway.data_entry._send_run_xmpp_message", new_callable=AsyncMock)
+    @patch("core.gateway.data_entry.opencode_adapter.list_session_messages")
+    def test_relay_restart_uses_started_at_not_updated_at_for_initial_skip_window(
+        self, mocked_list_session_messages, mocked_send_run_xmpp_message
+    ):
+        definition = self._live_definition()
+        run = DataEntryRun.objects.create(
+            user=self.user,
+            definition=definition,
+            status=DataEntryRun.Status.COLLECTING,
+            service="xmpp",
+            channel_identifier="m@zm.is/test",
+        )
+        started_ms = int(run.started_at.timestamp() * 1000)
+        DataEntryRun.objects.filter(id=run.id).update(updated_at=timezone.now())
+        mocked_list_session_messages.side_effect = [
+            [
+                self._opencode_message(
+                    role="assistant",
+                    message_id="assistant-restart-1",
+                    text="After restart.",
+                    created=started_ms + 5000,
+                )
+            ],
+            [
+                self._opencode_message(
+                    role="assistant",
+                    message_id="assistant-restart-1",
+                    text="After restart.",
+                    created=started_ms + 5000,
+                )
+            ],
+        ]
+
+        async_to_sync(data_entry._relay_opencode_session_messages_once)()
+        async_to_sync(data_entry._relay_opencode_session_messages_once)()
+
+        sent_bodies = [
+            call.args[1] for call in mocked_send_run_xmpp_message.await_args_list
+        ]
+        self.assertEqual(["After restart."], sent_bodies)
 
     @patch(
         "core.gateway.opencode_adapter.submit_message_detail", new_callable=AsyncMock

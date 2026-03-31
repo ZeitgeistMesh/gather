@@ -24,6 +24,7 @@ Deployment note:
 - Provides AI workspace analytics, mitigation plans, and insight visualizations.
 - Exposes fine-grained capability policy controls for gateway commands, task intake, and command execution.
 - Separates XMPP encryption controls into plaintext rejection, component-chat encryption, and relayed-contact encryption.
+- Supports gatherer OCR from XMPP-uploaded photos so non-image gatherers can store extracted text without persisting the original image in Django ORM.
 
 ## Operation Modes
 

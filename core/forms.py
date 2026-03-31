@@ -63,16 +63,29 @@ class CustomUserCreationForm(UserCreationForm):
 
 
 class AIForm(RestrictedFormMixin, forms.ModelForm):
+    api_key = forms.CharField(
+        required=False,
+        widget=forms.PasswordInput(
+            attrs={
+                "class": "input",
+                "autocomplete": "new-password",
+                "spellcheck": "false",
+            },
+            render_value=True,
+        ),
+    )
+
     class Meta:
         model = AI
-        fields = ("base_url", "api_key", "model")
+        fields = ("name", "base_url", "api_key", "model")
         # widgets = {
         #     "api_key": forms.PasswordInput(attrs={"class": "input"}),
         # }
         help_texts = {
-            "base_url": "URL of the OpenAI-compatible server.",
+            "name": "Optional label for this AI configuration.",
+            "base_url": "URL of the OpenAI-compatible provider.",
             "api_key": "API key for authentication.",
-            "model": "Select the AI model to be used.",
+            "model": "Select the current default model for this provider.",
         }
 
 
@@ -82,8 +95,7 @@ class PersonIdentifierForm(RestrictedFormMixin, forms.ModelForm):
         fields = ("identifier", "service")
         help_texts = {
             "identifier": (
-                "The unique identifier (e.g., username or phone number) "
-                "for the person."
+                "The unique identifier (e.g., username or phone number) for the person."
             ),
             "service": (
                 "The platform associated with this identifier "
@@ -174,8 +186,7 @@ class PersonaForm(RestrictedFormMixin, forms.ModelForm):
             "likes": "Topics and things this persona enjoys discussing.",
             "dislikes": "Topics and behaviors this persona prefers to avoid.",
             "tone": (
-                "The general tone this persona prefers "
-                "(e.g., formal, witty, detached)."
+                "The general tone this persona prefers (e.g., formal, witty, detached)."
             ),
             "response_tactics": (
                 "How this persona handles manipulation "

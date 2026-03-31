@@ -74,6 +74,8 @@ If omitted, runtime attempts XEP-0363 discovery.
 
 ## 4) Build and start
 
+Gather photo-to-text OCR uses the `tesseract-ocr` system package from the shared Python base image, so rebuild the base image before restarting the stack after pulling OCR changes.
+
 ```bash
 make build
 make run

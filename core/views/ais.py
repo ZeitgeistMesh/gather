@@ -1,11 +1,12 @@
 import json
 
-import httpx
+from asgiref.sync import async_to_sync
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.http import JsonResponse
 from django.views import View
 
 from core.forms import AIForm
+from core.messaging import ai as ai_runner
 from core.models import AI
 from core.util import logs
 from mixins.views import ObjectCreate, ObjectDelete, ObjectList, ObjectUpdate
@@ -13,10 +14,91 @@ from mixins.views import ObjectCreate, ObjectDelete, ObjectList, ObjectUpdate
 log = logs.get_logger(__name__)
 
 
+def _normalize_available_models_payload(
+    raw_value, *, selected_model: str = ""
+) -> list[dict]:
+    payload = raw_value
+    if isinstance(raw_value, str):
+        text = str(raw_value or "").strip()
+        if not text:
+            payload = []
+        else:
+            try:
+                payload = json.loads(text)
+            except Exception:
+                payload = []
+    rows = []
+    seen = set()
+    for item in payload or []:
+        if isinstance(item, str):
+            name = str(item or "").strip()
+            provider_model = name
+        elif isinstance(item, dict):
+            name = str(item.get("name") or item.get("provider_model") or "").strip()
+            provider_model = str(
+                item.get("provider_model") or item.get("model") or name
+            ).strip()
+        else:
+            continue
+        if not provider_model:
+            continue
+        if not name:
+            name = provider_model
+        key = (name.lower(), provider_model.lower())
+        if key in seen:
+            continue
+        seen.add(key)
+        rows.append({"name": name, "provider_model": provider_model})
+    current_model = str(selected_model or "").strip()
+    if current_model:
+        current_key = (current_model.lower(), current_model.lower())
+        current_by_provider = {
+            str(row.get("provider_model") or "").lower() for row in rows
+        }
+        if current_model.lower() not in current_by_provider and current_key not in seen:
+            rows.append({"name": current_model, "provider_model": current_model})
+    return rows
+
+
+class AIProviderModelStorageMixin:
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["title_singular"] = "Provider"
+        form = context.get("form")
+        if form is not None:
+            raw_value = (
+                self.request.POST.get("available_models_json") if self.request else ""
+            )
+            if raw_value is None or raw_value == "":
+                raw_value = getattr(
+                    getattr(form, "instance", None), "available_models", []
+                )
+            selected_model = str(form["model"].value() or "").strip()
+            context["available_models_json"] = json.dumps(
+                _normalize_available_models_payload(
+                    raw_value,
+                    selected_model=selected_model,
+                )
+            )
+        return context
+
+    def post_save(self, obj):
+        raw_value = (
+            self.request.POST.get("available_models_json") if self.request else ""
+        )
+        normalized = _normalize_available_models_payload(
+            raw_value,
+            selected_model=str(getattr(obj, "model", "") or "").strip(),
+        )
+        if list(getattr(obj, "available_models", []) or []) != normalized:
+            obj.available_models = normalized
+            obj.save(update_fields=["available_models"])
+
+
 class AIList(LoginRequiredMixin, ObjectList):
     list_template = "partials/ai-list.html"
     model = AI
-    page_title = "AI Models"
+    page_title = "AI Providers"
     # page_subtitle = "Add times here in order to permit trading."
 
     list_url_name = "ais"
@@ -24,8 +106,13 @@ class AIList(LoginRequiredMixin, ObjectList):
 
     submit_url_name = "ai_create"
 
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["title_singular"] = "Provider"
+        return context
 
-class AICreate(LoginRequiredMixin, ObjectCreate):
+
+class AICreate(AIProviderModelStorageMixin, LoginRequiredMixin, ObjectCreate):
     model = AI
     form_class = AIForm
     window_content = "partials/ai-form.html"
@@ -33,7 +120,7 @@ class AICreate(LoginRequiredMixin, ObjectCreate):
     submit_url_name = "ai_create"
 
 
-class AIUpdate(LoginRequiredMixin, ObjectUpdate):
+class AIUpdate(AIProviderModelStorageMixin, LoginRequiredMixin, ObjectUpdate):
     model = AI
     form_class = AIForm
     window_content = "partials/ai-form.html"
@@ -60,27 +147,8 @@ class AIFetchModels(LoginRequiredMixin, View):
         if not base_url:
             return JsonResponse({"error": "base_url is required"}, status=400)
 
-        models_url = f"{base_url}/models"
-        headers = {"Content-Type": "application/json"}
-        if api_key:
-            headers["Authorization"] = f"Bearer {api_key}"
-
         try:
-            with httpx.Client(timeout=10) as client:
-                resp = client.get(models_url, headers=headers)
-            resp.raise_for_status()
-            data = resp.json()
-        except httpx.HTTPStatusError as exc:
-            return JsonResponse(
-                {"error": f"Provider returned {exc.response.status_code}"},
-                status=502,
-            )
+            models = async_to_sync(ai_runner.fetch_provider_models)(base_url, api_key)
         except Exception as exc:
             return JsonResponse({"error": str(exc)}, status=502)
-
-        models = [
-            item["id"]
-            for item in (data.get("data") or [])
-            if isinstance(item, dict) and item.get("id")
-        ]
         return JsonResponse({"models": models})

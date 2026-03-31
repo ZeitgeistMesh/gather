@@ -90,25 +90,75 @@ def _normalize_model_token(value: str) -> str:
     return "".join(ch for ch in text if ch.isalnum() or ch == "/")
 
 
+def _extract_provider_model_ids(payload) -> list[str]:
+    rows = []
+    if isinstance(payload, dict):
+        rows = list(payload.get("data") or payload.get("models") or [])
+    elif isinstance(payload, list):
+        rows = list(payload)
+    values = []
+    seen = set()
+    for row in rows:
+        if isinstance(row, str):
+            candidate = str(row or "").strip()
+        elif isinstance(row, dict):
+            candidate = str(row.get("id") or row.get("model") or "").strip()
+        else:
+            candidate = ""
+        if not candidate:
+            continue
+        lowered = candidate.lower()
+        if lowered in seen:
+            continue
+        seen.add(lowered)
+        values.append(candidate)
+    return values
+
+
+async def fetch_provider_models(base_url: str, api_key: str) -> list[str]:
+    base = str(base_url or "").strip().rstrip("/")
+    if not base:
+        return []
+    http_client = _get_http_client(base, str(api_key or ""))
+    headers = {"User-Agent": "Mozilla/5.0"}
+    if str(api_key or "").strip():
+        headers["Authorization"] = f"Bearer {str(api_key or '').strip()}"
+    last_error = None
+    for endpoint in _models_endpoint_candidates(base):
+        try:
+            resp = await http_client.get(endpoint, headers=headers)
+            if resp.status_code == 404:
+                continue
+            resp.raise_for_status()
+            models = _extract_provider_model_ids(resp.json())
+            if models:
+                return models
+        except Exception as exc:
+            last_error = exc
+            continue
+    if last_error is not None:
+        raise last_error
+    return []
+
+
 async def _resolve_provider_model_alias(
     http_client: httpx.AsyncClient,
     base_url: str,
     model_name: str,
+    api_key: str = "",
 ) -> str:
     wanted = _normalize_model_token(model_name)
     if not wanted:
         return ""
+    headers = {"User-Agent": "Mozilla/5.0"}
+    if str(api_key or "").strip():
+        headers["Authorization"] = f"Bearer {str(api_key or '').strip()}"
     for endpoint in _models_endpoint_candidates(base_url):
         try:
-            resp = await http_client.get(
-                endpoint, headers={"User-Agent": "Mozilla/5.0"}
-            )
+            resp = await http_client.get(endpoint, headers=headers)
             if resp.status_code != 200:
                 continue
-            data = resp.json()
-            rows = list(data.get("data") or []) if isinstance(data, dict) else []
-            for row in rows:
-                candidate = str((row or {}).get("id") or "").strip()
+            for candidate in _extract_provider_model_ids(resp.json()):
                 if _normalize_model_token(candidate) == wanted:
                     return candidate
         except Exception:
@@ -171,6 +221,7 @@ async def run_prompt(
                             http_client,
                             base_url,
                             str(payload.get("model") or ""),
+                            str(ai.api_key or ""),
                         )
                         if alias and alias != str(payload.get("model") or ""):
                             payload["model"] = alias

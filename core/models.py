@@ -74,12 +74,17 @@ def get_default_workspace_user_pk():
 
 
 class User(AbstractUser):
-    # Stripe customer ID
     stripe_id = models.CharField(max_length=255, null=True, blank=True)
     customer_id = models.UUIDField(default=uuid.uuid4, null=True, blank=True)
     billing_provider_id = models.CharField(max_length=255, null=True, blank=True)
     email = models.EmailField(unique=True)
     allow_contacts_to_create_tasks = models.BooleanField(default=True)
+    timezone = models.CharField(
+        max_length=64,
+        blank=True,
+        default="",
+        help_text="User's preferred timezone for scheduling and display",
+    )
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -118,12 +123,15 @@ class Chat(models.Model):
 
 class AI(models.Model):
     user = models.ForeignKey(User, on_delete=models.CASCADE)
+    name = models.CharField(max_length=255, blank=True, default="")
     base_url = models.CharField(max_length=255, null=True, blank=True)
     api_key = models.CharField(max_length=255, null=True, blank=True)
     model = models.CharField(max_length=255, blank=True, default="")
+    available_models = models.JSONField(default=list, blank=True)
 
     def __str__(self):
-        return f"{self.id} - {self.model}"
+        label = str(self.name or self.model or self.id)
+        return f"{self.id} - {label}"
 
 
 class AIRunLog(models.Model):

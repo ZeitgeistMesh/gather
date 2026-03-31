@@ -9,9 +9,64 @@
   hx-swap="innerHTML"
   id="ai-model-form">
   {% csrf_token %}
+  <input type="hidden" name="available_models_json" id="ai-available-models-json" value='{{ available_models_json|default:"[]" }}'>
 
-  {% crispy_field form.base_url %}
-  {% crispy_field form.api_key %}
+  <div class="field">
+    <label class="label" for="{{ form.name.id_for_label }}">Name</label>
+    <div class="control">
+      {% crispy_field form.name %}
+    </div>
+    {% if form.name.help_text %}
+      <p class="help">{{ form.name.help_text }}</p>
+    {% endif %}
+    {% if form.name.errors %}
+      {% for error in form.name.errors %}
+        <p class="help is-danger">{{ error }}</p>
+      {% endfor %}
+    {% endif %}
+  </div>
+
+  <div class="field">
+    <label class="label" for="{{ form.base_url.id_for_label }}">Base URL</label>
+    <div class="control">
+      {% crispy_field form.base_url %}
+    </div>
+    {% if form.base_url.help_text %}
+      <p class="help">{{ form.base_url.help_text }}</p>
+    {% endif %}
+    {% if form.base_url.errors %}
+      {% for error in form.base_url.errors %}
+        <p class="help is-danger">{{ error }}</p>
+      {% endfor %}
+    {% endif %}
+  </div>
+
+  <div class="field">
+    <label class="label" for="{{ form.api_key.id_for_label }}">API key</label>
+    <div class="field has-addons">
+      <div class="control is-expanded">
+        {% crispy_field form.api_key %}
+      </div>
+      <div class="control">
+        <button
+          type="button"
+          class="button is-light"
+          id="ai-api-key-reveal"
+          aria-controls="{{ form.api_key.id_for_label }}"
+          aria-pressed="false">
+          Reveal
+        </button>
+      </div>
+    </div>
+    {% if form.api_key.help_text %}
+      <p class="help">{{ form.api_key.help_text }}</p>
+    {% endif %}
+    {% if form.api_key.errors %}
+      {% for error in form.api_key.errors %}
+        <p class="help is-danger">{{ error }}</p>
+      {% endfor %}
+    {% endif %}
+  </div>
 
   <div class="field">
     <div class="control">
@@ -57,7 +112,21 @@
 <script>
 (function () {
   var btn = document.getElementById('ai-get-models-btn');
+  var revealBtn = document.getElementById('ai-api-key-reveal');
+  var availableModelsInput = document.getElementById('ai-available-models-json');
   if (!btn) return;
+
+  if (revealBtn) {
+    revealBtn.addEventListener('click', function () {
+      var form = document.getElementById('ai-model-form');
+      var apiKey = form.querySelector('[name="api_key"]');
+      if (!apiKey) return;
+      var reveal = apiKey.getAttribute('type') === 'password';
+      apiKey.setAttribute('type', reveal ? 'text' : 'password');
+      revealBtn.textContent = reveal ? 'Hide' : 'Reveal';
+      revealBtn.setAttribute('aria-pressed', reveal ? 'true' : 'false');
+    });
+  }
 
   btn.addEventListener('click', function () {
     var form = document.getElementById('ai-model-form');
@@ -96,6 +165,11 @@
         status.textContent = 'No models returned.';
         status.style.color = 'orange';
         return;
+      }
+      if (availableModelsInput) {
+        availableModelsInput.value = JSON.stringify(models.map(function (m) {
+          return {name: String(m || ''), provider_model: String(m || '')};
+        }));
       }
       var current = select.value;
       select.innerHTML = '';

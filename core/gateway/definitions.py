@@ -72,7 +72,7 @@ BUILTIN_COMMAND_DEFINITIONS: tuple[CommandDefinition, ...] = (
     ),
     CommandDefinition(
         name="tasks",
-        aliases=("lt",),
+        aliases=("lt", "t"),
         min_args=0,
         max_args=None,
         summary="List or manage tasks",
@@ -127,6 +127,28 @@ BUILTIN_COMMAND_DEFINITIONS: tuple[CommandDefinition, ...] = (
         usage=".run",
         category="data_entry",
         scope_key="gateway.data_entry.run",
+    ),
+    CommandDefinition(
+        name="output",
+        min_args=0,
+        max_args=None,
+        summary="Set XMPP OpenCode output verbosity for the active gather",
+        usage=".output [short|xshort|normal|all] [flags]",
+        category="data_entry",
+        scope_key="gateway.data_entry.output",
+        arguments=(
+            CommandArgument(
+                "mode",
+                required=False,
+                help_text="short, xshort, normal, all, or flag assignments",
+            ),
+            CommandArgument(
+                "flags",
+                required=False,
+                variadic=True,
+                help_text="thinking=off tools=off toolchain=off stream=on truncate=3",
+            ),
+        ),
     ),
     CommandDefinition(
         name="pending",
@@ -306,7 +328,25 @@ BUILTIN_COMMAND_DEFINITIONS: tuple[CommandDefinition, ...] = (
                 "target",
                 required=False,
                 variadic=True,
-                help_text="objects, gather, tasks, or models",
+                help_text="objects, gather, tasks, providers, or models",
+            ),
+        ),
+    ),
+    CommandDefinition(
+        name="provider",
+        aliases=("providers",),
+        min_args=0,
+        max_args=None,
+        summary="List or set the active AI provider",
+        usage=".providers [list|set <number>]",
+        category="data_entry",
+        scope_key="gateway.data_entry.provider",
+        arguments=(
+            CommandArgument(
+                "selector",
+                required=False,
+                variadic=True,
+                help_text="list or set <number>",
             ),
         ),
     ),
@@ -315,8 +355,8 @@ BUILTIN_COMMAND_DEFINITIONS: tuple[CommandDefinition, ...] = (
         aliases=("models",),
         min_args=0,
         max_args=None,
-        summary="List or set the active model",
-        usage=".model [list|set <number>]",
+        summary="List or manage saved models for the current provider",
+        usage=".models [list|ls|l|fetch|set <number>|add <name> [provider_model]|del <number>]",
         category="data_entry",
         scope_key="gateway.data_entry.model",
         arguments=(
@@ -324,7 +364,7 @@ BUILTIN_COMMAND_DEFINITIONS: tuple[CommandDefinition, ...] = (
                 "selector",
                 required=False,
                 variadic=True,
-                help_text="list or set <number>",
+                help_text="list, fetch, set, add, or del",
             ),
         ),
     ),
@@ -633,6 +673,85 @@ def serialize_command_definitions(*, category: str | None = None) -> list[dict]:
     return rows
 
 
+def _generated_help_lines_for_definition(spec: CommandDefinition) -> list[str]:
+    lines = [f"Usage: {spec.usage}"]
+    if spec.aliases:
+        label = "Alias" if len(spec.aliases) == 1 else "Aliases"
+        lines.append(f"{label}: " + ", ".join(f".{alias}" for alias in spec.aliases))
+    if spec.summary:
+        lines.extend(["", str(spec.summary or "").strip().rstrip(".") + "."])
+    if spec.arguments:
+        lines.extend(["", "Arguments:"])
+        for argument in spec.arguments:
+            name = str(argument.name or "").strip() or "arg"
+            requirement = "required" if argument.required else "optional"
+            if argument.variadic:
+                requirement += ", variadic"
+            help_text = str(argument.help_text or "").strip()
+            line = f"  {name} — {requirement}"
+            if help_text:
+                line += f"; {help_text}"
+            lines.append(line)
+    return lines
+
+
+def find_help_command(
+    command_name: str,
+) -> tuple[str, list[str]] | list[str] | None:
+    """Resolve a help target from a primary name, alias, or unique prefix.
+
+    Returns:
+        (primary_name, lines) — exactly one command matched
+        list[str]             — multiple commands matched (ambiguous)
+        None                  — no command matched
+    """
+    key = str(command_name or "").strip().lower()
+    if not key:
+        return None
+
+    spec_by_name = {spec.name: spec for spec in BUILTIN_COMMAND_DEFINITIONS}
+    if key in spec_by_name:
+        spec = spec_by_name[key]
+        return key, list(
+            COMMAND_HELP_PAGES.get(key) or _generated_help_lines_for_definition(spec)
+        )
+
+    for spec in BUILTIN_COMMAND_DEFINITIONS:
+        if key in spec.aliases:
+            return spec.name, list(
+                COMMAND_HELP_PAGES.get(spec.name)
+                or _generated_help_lines_for_definition(spec)
+            )
+
+    candidates: dict[str, CommandDefinition] = {}
+    for spec in BUILTIN_COMMAND_DEFINITIONS:
+        if spec.name.startswith(key):
+            candidates.setdefault(spec.name, spec)
+        for alias in spec.aliases:
+            if alias.startswith(key):
+                candidates.setdefault(spec.name, spec)
+
+    if not candidates:
+        return None
+    if len(candidates) == 1:
+        primary_name, spec = next(iter(candidates.items()))
+        return primary_name, list(
+            COMMAND_HELP_PAGES.get(primary_name)
+            or _generated_help_lines_for_definition(spec)
+        )
+
+    names = sorted(candidates)
+    non_exempt = [name for name in names if name not in DISAMBIGUATION_EXEMPT]
+    if len(non_exempt) == 1:
+        primary_name = non_exempt[0]
+        spec = candidates[primary_name]
+        return primary_name, list(
+            COMMAND_HELP_PAGES.get(primary_name)
+            or _generated_help_lines_for_definition(spec)
+        )
+    return non_exempt
+
+
 COMMAND_HELP_PAGES: dict[str, list[str]] = {
     "help": [
         "Usage: .help [command|section]",
@@ -704,16 +823,6 @@ COMMAND_HELP_PAGES: dict[str, list[str]] = {
         "",
         "If AI is enabled (.ai on), text is processed before saving.",
         "If persist mode is active, the gather restarts automatically.",
-    ],
-    "pd": [
-        "Usage: .pd",
-        "Aliases: .persistdone, .persistentdone",
-        "",
-        "Save the current entry and stop the persist chain.",
-        "Only available in text gather types with persist mode enabled.",
-        "",
-        "Persist mode: each .done saves and immediately reopens the gather.",
-        "Use .pd when you want to save one last time and stop.",
     ],
     "cancel": [
         "Usage: .cancel",
@@ -918,11 +1027,65 @@ COMMAND_HELP_PAGES: dict[str, list[str]] = {
         "",
         "Lists all contacts in your address book.",
     ],
+    "feedback": [
+        "Usage: .feedback",
+        "Aliases: .f, .fb, .report",
+        "",
+        "Starts context-aware feedback mode for the current conversation or gather.",
+        "Your next messages are collected as feedback until you save or cancel.",
+        "",
+        "Use .save to submit the feedback draft.",
+        "Use .cancel to discard it.",
+    ],
     "whoami": [
         "Usage: .whoami",
         "",
         "Shows the currently logged-in account details.",
         "Useful for confirming which account you are connected to.",
+    ],
+    "run": [
+        "Usage: .run",
+        "Alias: .go",
+        "",
+        "Submits the active adaptor-backed gather immediately.",
+        "Most useful for OpenCode queue gathers, where input accumulates until you run it.",
+    ],
+    "output": [
+        "Usage: .output [short|xshort|normal|all] [flags]",
+        "",
+        "Controls XMPP verbosity for the active OpenCode-linked gather.",
+        "",
+        "Presets:",
+        "  .output          — same as .output short (assistant output only)",
+        "  .output short    — output only",
+        "  .output xshort   — output only, truncated to 3 lines",
+        "  .output normal   — reasoning/toolchain summaries, short tool previews",
+        "  .output all      — full current output including stream deltas",
+        "",
+        "Flags:",
+        "  thinking=off   tools=off   toolchain=off   stream=on   truncate=3",
+        "",
+        "Only available while an OpenCode-linked gather is active.",
+    ],
+    "pending": [
+        "Usage: .pending",
+        "Aliases: .next, .inbox",
+        "",
+        "Shows queued outputs from other gathers without switching away from the current one.",
+        "Useful when multiple gathers are running and one has accumulated background output.",
+    ],
+    "approve": [
+        "Usage: .approve [once|always]",
+        "Alias: .allow",
+        "",
+        "Approves the active OpenCode permission request.",
+        "Use 'always' to approve and remember the decision when supported.",
+    ],
+    "reject": [
+        "Usage: .reject",
+        "Alias: .deny",
+        "",
+        "Rejects the active OpenCode permission request.",
     ],
     "tasks": [
         "Usage: .tasks [subcommand]",
@@ -942,6 +1105,48 @@ COMMAND_HELP_PAGES: dict[str, list[str]] = {
         "  .tasks list done 5",
         "  .tasks add work :: finish report",
         "  .tasks complete #42",
+    ],
+    "show": [
+        "Usage: .show",
+        "Aliases: .draft, .sofar, .written",
+        "",
+        "Shows the full content captured so far in the active gather.",
+        "Useful when recent input might have contained commands or when you want to review before saving.",
+    ],
+    "tag": [
+        "Usage: .tag <name>",
+        "",
+        "Submits a previously tagged data record into the active OpenCode live gather.",
+        "Use .tags to see which tagged records are available.",
+    ],
+    "tags": [
+        "Usage: .tags",
+        "",
+        "Lists saved tagged data records that can be injected with .tag <name>.",
+    ],
+    "provider": [
+        "Usage: .providers [list|set <number>]",
+        "Alias: .provider",
+        "",
+        "Lists configured AI providers or switches the current default provider.",
+        "",
+        "Examples:",
+        "  .providers",
+        "  .providers set 2",
+    ],
+    "model": [
+        "Usage: .models [list|ls|l|fetch|set <number>|add <name> [provider_model]|del <number>]",
+        "Alias: .model",
+        "",
+        "Lists saved models for the current provider, lets you save aliases, and switches the provider's current model.",
+        "",
+        "Examples:",
+        "  .models",
+        "  .model fetch",
+        "  .model add gpt-oss-20b",
+        "  .model add fast gpt-oss-20b",
+        "  .model set 2",
+        "  .model del 3",
     ],
     "session_log": [
         "Session log — a multi-reading gatherer with adjustable levels.",
@@ -973,8 +1178,11 @@ COMMAND_HELP_PAGES: dict[str, list[str]] = {
 
 def help_lines_for_command(command_name: str) -> list[str] | None:
     """Return detailed help lines for a specific command, or None if not found."""
-    key = str(command_name or "").strip().lower()
-    return COMMAND_HELP_PAGES.get(key)
+    resolved = find_help_command(command_name)
+    if resolved is None or isinstance(resolved, list):
+        return None
+    _primary_name, lines = resolved
+    return list(lines)
 
 
 # ── Help sections ─────────────────────────────────────────────────────────────
@@ -992,12 +1200,20 @@ HELP_SECTIONS: dict[str, list[str]] = {
         "  .list / .lg / .gather — list gatherers",
         "  .l — list captured objects in the active gather",
         "  .show — show the current composed text in the active gather",
+        "  .run — submit the active adaptor-backed gather now",
+        "  .output [mode] — control OpenCode XMPP verbosity for this gather",
+        "  .pending — view queued output from other gathers",
+        "  .approve [once|always] — approve the current OpenCode permission request",
+        "  .reject — reject the current OpenCode permission request",
+        "  .feedback — enter context-aware feedback mode",
         "  .tag <name> — send a tagged data record into the active OpenCode live gather",
         "  .tags — list saved tagged data records",
         "  .undo — remove the last fragment or latest saved entry",
         "  .ai [on|off] — preview or toggle AI for the active gather",
         "  .prompt [text|ai] — view or set the active prompt",
-        "  .model [id|name] — list or set the AI model for this gather",
+        "  .providers [id|name] — list or set the current AI provider",
+        "  .models — list saved models for the current provider",
+        "  .model [fetch|set|add|del] — manage saved models for the current provider",
         "  .single [on|off] — toggle single-entry mode (session log only)",
         "  .set <value> — set level (session log only)",
         "  .convert <name> <type> [options] — convert gatherer type",
@@ -1062,9 +1278,11 @@ def help_lines_from_definitions() -> list[str]:
 def all_help_lines() -> list[str]:
     """Return the complete manual — every command's detailed help."""
     lines = ["=== Gather Gateway Manual ===", ""]
-    for cmd_name, cmd_lines in COMMAND_HELP_PAGES.items():
-        if cmd_name == "session_log":
-            continue  # included as a topic, not a command
+    for spec in BUILTIN_COMMAND_DEFINITIONS:
+        resolved = find_help_command(spec.name)
+        if resolved is None or isinstance(resolved, list):
+            continue
+        _cmd_name, cmd_lines = resolved
         lines.extend(cmd_lines)
         lines.append("")
     lines.append("--- Session log guide ---")

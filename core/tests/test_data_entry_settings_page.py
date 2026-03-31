@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import json
 from unittest.mock import AsyncMock, patch
 
 from django.test import TestCase
 from django.urls import reverse
 
 from core.models import (
+    AI,
     DataEntryDefinition,
     DataEntryEntry,
     DataEntryEntryTag,
@@ -71,6 +73,73 @@ class DataEntrySettingsPageTests(TestCase):
         self.assertContains(response, "String")
         self.assertContains(response, "OpenCode adaptor")
 
+    @patch("core.views.ais.ai_runner.fetch_provider_models", new_callable=AsyncMock)
+    def test_ai_fetch_models_accepts_list_responses(self, mocked_fetch):
+        mocked_fetch.return_value = ["gpt-oss-20b", "codestral-latest"]
+
+        response = self.client.post(
+            reverse("ai_fetch_models"),
+            data=json.dumps(
+                {
+                    "base_url": "https://api.llm7.io/v1",
+                    "api_key": "secret",
+                }
+            ),
+            content_type="application/json",
+        )
+
+        self.assertEqual(200, response.status_code)
+        self.assertEqual(
+            ["gpt-oss-20b", "codestral-latest"],
+            response.json()["models"],
+        )
+
+    def test_ai_create_saves_openai_compatible_provider(self):
+        response = self.client.post(
+            reverse("ai_create", kwargs={"type": "modal"}),
+            {
+                "name": "LLM7",
+                "base_url": "https://api.llm7.io/v1",
+                "api_key": "secret",
+                "model": "gpt-oss-20b",
+                "available_models_json": json.dumps(
+                    [
+                        {"name": "gpt-oss-20b", "provider_model": "gpt-oss-20b"},
+                        {
+                            "name": "codestral-latest",
+                            "provider_model": "codestral-latest",
+                        },
+                    ]
+                ),
+            },
+        )
+
+        self.assertEqual(200, response.status_code)
+        row = AI.objects.get(user=self.user)
+        self.assertEqual("LLM7", row.name)
+        self.assertEqual("https://api.llm7.io/v1", row.base_url)
+        self.assertEqual("gpt-oss-20b", row.model)
+        self.assertEqual(
+            [
+                {"name": "gpt-oss-20b", "provider_model": "gpt-oss-20b"},
+                {"name": "codestral-latest", "provider_model": "codestral-latest"},
+            ],
+            row.available_models,
+        )
+
+    def test_ai_models_page_shows_ai_name(self):
+        AI.objects.create(
+            user=self.user,
+            name="Research",
+            base_url="https://api.llm7.io/v1",
+            model="gpt-oss-20b",
+        )
+
+        response = self.client.get(reverse("ai_models"))
+
+        self.assertEqual(200, response.status_code)
+        self.assertContains(response, "Research")
+
     def test_save_defaults_supports_reusable_opencode_session_and_group(self):
         definition = DataEntryDefinition.objects.create(
             user=self.user,
@@ -117,6 +186,67 @@ class DataEntrySettingsPageTests(TestCase):
         self.assertEqual(session.id, definition.opencode_session_id)
         self.assertEqual("opencode", definition.settings["adapter_kind"])
         self.assertEqual("approval", definition.settings["adapter_opencode_mode"])
+
+    @patch(
+        "core.views.data_entry.data_entry_gateway.clear_definition_opencode_context",
+        new_callable=AsyncMock,
+    )
+    def test_clear_context_creates_fresh_direct_opencode_session(
+        self, mocked_clear_context
+    ):
+        server = OpenCodeServer.objects.create(
+            user=self.user,
+            name="Lab",
+            normalized_name="lab",
+            base_url="http://127.0.0.1:4096",
+        )
+        group_session = OpenCodeSessionLink.objects.create(
+            user=self.user,
+            server=server,
+            name="Shared session",
+            remote_session_id="sess-1",
+        )
+        fresh_session = OpenCodeSessionLink.objects.create(
+            user=self.user,
+            server=server,
+            name="Fresh session",
+            remote_session_id="sess-2",
+        )
+        group = DataEntryGroup.objects.create(
+            user=self.user,
+            name="Inbox",
+            normalized_name="inbox",
+            opencode_session=group_session,
+        )
+        definition = DataEntryDefinition.objects.create(
+            user=self.user,
+            group=group,
+            name="inbox",
+            normalized_name="inbox",
+            entry_type=DataEntryDefinition.EntryType.STRING,
+            settings={
+                "adapter_kind": "opencode",
+                "adapter_opencode_mode": "live",
+            },
+        )
+        mocked_clear_context.return_value = (fresh_session, "sess-2")
+
+        response = self.client.post(
+            reverse("data_entry_group_settings", kwargs={"group_id": group.id}),
+            {
+                "action": "definition_clear_context",
+                "definition_id": str(definition.id),
+                "current_group_id": str(group.id),
+            },
+            follow=True,
+        )
+
+        self.assertEqual(200, response.status_code)
+        mocked_clear_context.assert_awaited_once()
+        self.assertContains(response, "Cleared OpenCode context for &#x27;inbox&#x27;.")
+        self.assertContains(
+            response, "Now linked to fresh session &#x27;Fresh session&#x27;."
+        )
 
 
 class OpenCodeSettingsPageTests(TestCase):
@@ -168,6 +298,71 @@ class OpenCodeSettingsPageTests(TestCase):
         self.assertContains(response, "Fetched session")
         self.assertNotContains(response, "Add Gather Group")
         self.assertNotContains(response, "Gather Groups")
+
+    @patch(
+        "core.views.opencode.opencode_adapter.fetch_session_detail",
+        new_callable=AsyncMock,
+    )
+    def test_session_create_uses_title_as_remote_name_fallback(self, mocked_detail):
+        mocked_detail.return_value = {"id": "sess-2", "title": "Titled session"}
+        server = OpenCodeServer.objects.create(
+            user=self.user,
+            name="Local lab",
+            normalized_name="local lab",
+            base_url="http://127.0.0.1:4096",
+        )
+
+        response = self.client.post(
+            reverse("modules_agents_settings"),
+            {
+                "action": "session_create",
+                "server_id": str(server.id),
+                "remote_session_id": "sess-2",
+            },
+            follow=True,
+        )
+
+        self.assertEqual(200, response.status_code)
+        session = OpenCodeSessionLink.objects.get(
+            user=self.user,
+            server=server,
+            remote_session_id="sess-2",
+        )
+        self.assertEqual("Titled session", session.name)
+        self.assertEqual("Titled session", session.remote_name)
+
+    @patch(
+        "core.views.opencode.opencode_adapter.fetch_session_detail",
+        new_callable=AsyncMock,
+    )
+    def test_session_create_handles_adapter_errors(self, mocked_detail):
+        mocked_detail.side_effect = RuntimeError("HTTP 404")
+        server = OpenCodeServer.objects.create(
+            user=self.user,
+            name="Local lab",
+            normalized_name="local lab",
+            base_url="http://127.0.0.1:4096",
+        )
+
+        response = self.client.post(
+            reverse("modules_agents_settings"),
+            {
+                "action": "session_create",
+                "server_id": str(server.id),
+                "remote_session_id": "sess-missing",
+            },
+            follow=True,
+        )
+
+        self.assertEqual(200, response.status_code)
+        self.assertContains(response, "Could not fetch session")
+        self.assertFalse(
+            OpenCodeSessionLink.objects.filter(
+                user=self.user,
+                server=server,
+                remote_session_id="sess-missing",
+            ).exists()
+        )
 
     @patch(
         "core.views.opencode.opencode_adapter.list_sessions_deep",
@@ -861,6 +1056,40 @@ class OpenCodeSettingsPageTests(TestCase):
         definition = DataEntryDefinition.objects.get(user=self.user)
         self.assertTrue(definition.settings["persist_enabled"])
         self.assertEqual(0, definition.settings["persist_amount"])
+
+    def test_post_create_definition_supports_ocr_defaults(self):
+        response = self.client.post(
+            reverse("data_entry_settings"),
+            {
+                "action": "definition_create",
+                "name": "receipts",
+                "entry_type": "string",
+                "schedule_expression": "1d",
+                "ocr_enabled": "1",
+            },
+            follow=True,
+        )
+
+        self.assertEqual(200, response.status_code)
+        definition = DataEntryDefinition.objects.get(user=self.user)
+        self.assertTrue(definition.settings["ocr_enabled"])
+
+    def test_post_create_image_definition_does_not_enable_ocr(self):
+        response = self.client.post(
+            reverse("data_entry_settings"),
+            {
+                "action": "definition_create",
+                "name": "photos",
+                "entry_type": "image",
+                "schedule_expression": "1d",
+                "ocr_enabled": "1",
+            },
+            follow=True,
+        )
+
+        self.assertEqual(200, response.status_code)
+        definition = DataEntryDefinition.objects.get(user=self.user)
+        self.assertFalse(definition.settings["ocr_enabled"])
 
     def test_post_create_definition_rejects_invalid_persist_amount(self):
         response = self.client.post(

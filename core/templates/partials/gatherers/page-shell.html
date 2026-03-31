@@ -214,6 +214,16 @@
                 </div>
                 <p class="help mb-0">Use <code>0</code> for no limit.</p>
               </div>
+              <div class="field">
+                <label class="label is-size-7" for="ocr-enabled-create">OCR</label>
+                <div class="control">
+                  <label class="checkbox is-size-7 gia-gather-toggle" for="ocr-enabled-create">
+                    <span class="gia-gather-toggle-copy">Extract text from uploaded photos</span>
+                    <input id="ocr-enabled-create" type="checkbox" name="ocr_enabled" value="1">
+                  </label>
+                </div>
+                <p class="help mb-0">Available for every gatherer type except image.</p>
+              </div>
             </div>
             <div class="buttons mb-0">
               <button class="button is-link" type="submit">Create Gatherer</button>
@@ -620,6 +630,21 @@
                       <label class="label is-size-7">Gather group</label>
                       <p class="help mb-0">{{ current_group.name }}</p>
                     </div>
+                    <div class="field">
+                      <label class="label is-size-7" for="ocr-enabled-{{ row.id }}">OCR</label>
+                      <div class="control">
+                        {% if row.ocr_supported %}
+                          <label class="checkbox is-size-7 gia-gather-toggle" for="ocr-enabled-{{ row.id }}">
+                            <span class="gia-gather-toggle-copy">Extract text from uploaded photos</span>
+                            <input id="ocr-enabled-{{ row.id }}" type="checkbox" name="ocr_enabled" value="1" {% if row.ocr_enabled %}checked{% endif %}>
+                          </label>
+                        {% else %}
+                          <div class="gia-gather-toggle gia-gather-toggle-disabled is-size-7">
+                            <span class="gia-gather-toggle-copy">OCR is not available for image gathers</span>
+                          </div>
+                        {% endif %}
+                      </div>
+                    </div>
                     {% if row.opencode_supported %}
                       <div class="field gia-gather-field-wide">
                         <label class="label is-size-7" for="opencode-enabled-{{ row.id }}">OpenCode adaptor</label>
@@ -675,6 +700,15 @@
                     <button class="button is-small is-link" type="submit">Save Defaults</button>
                   </div>
                 </form>
+                {% if row.opencode_enabled and row.opencode %}
+                  <form method="post" class="mt-2">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="definition_clear_context">
+                    <input type="hidden" name="definition_id" value="{{ row.id }}">
+                    <input type="hidden" name="current_group_id" value="{{ current_group.id }}">
+                    <button class="button is-small is-warning is-light" type="submit">Clear OpenCode Context</button>
+                  </form>
+                {% endif %}
               </details>
             </article>
           {% empty %}

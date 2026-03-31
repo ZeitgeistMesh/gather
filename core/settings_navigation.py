@@ -85,7 +85,7 @@ SETTINGS_NAVIGATION_TREE = (
         "children": (
             {
                 "key": "ai_models",
-                "label": "Models",
+                "label": "Providers",
                 "href_name": "ai_models",
                 "route_names": (
                     "ai_settings",

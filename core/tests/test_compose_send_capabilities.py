@@ -551,6 +551,11 @@ class ComposeSendCapabilityTests(TestCase):
 
         self.assertEqual(200, response.status_code)
         content = response.content.decode("utf-8")
+        self.assertEqual(
+            2,
+            content.count(f'href="{reverse("compose_workspace")}">Open Compose</a>'),
+        )
+        self.assertNotIn(f'href="{reverse("compose_page")}"', content)
         self.assertIn(
             f'data-preview-url="{reverse("compose_contacts_dropdown")}"',
             content,
@@ -560,6 +565,12 @@ class ComposeSendCapabilityTests(TestCase):
         compose_link_markup = content[compose_link_start:compose_dropdown_start]
         self.assertNotIn('hx-get="', compose_link_markup)
         self.assertNotIn("?all=1", compose_link_markup)
+
+    def test_compose_page_without_scope_redirects_to_workspace(self):
+        response = self.client.get(reverse("compose_page"))
+
+        self.assertEqual(302, response.status_code)
+        self.assertEqual(reverse("compose_workspace"), response["Location"])
 
     def test_removed_compose_quick_insights_endpoint_returns_404(self):
         response = self.client.get("/compose/quick-insights/")

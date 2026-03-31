@@ -114,18 +114,34 @@ class OpenCodeSettingsPage(LoginRequiredMixin, View):
             if not remote_session_id:
                 messages.error(request, "Session ID is required.")
                 return redirect("modules_agents_settings")
-            detail = async_to_sync(opencode_adapter.fetch_session_detail)(
-                config={
-                    "base_url": str(server.base_url or "").strip(),
-                    "username": str(server.username or "").strip(),
-                    "password": str(server.password or "").strip(),
-                },
-                session_id=remote_session_id,
+            try:
+                detail = async_to_sync(opencode_adapter.fetch_session_detail)(
+                    config={
+                        "base_url": str(server.base_url or "").strip(),
+                        "username": str(server.username or "").strip(),
+                        "password": str(server.password or "").strip(),
+                    },
+                    session_id=remote_session_id,
+                )
+            except Exception as exc:
+                message_text = (
+                    f"Could not fetch session '{remote_session_id}' from '{server.name}': {exc}"
+                )
+                if getattr(request, "htmx", False):
+                    return self._render_htmx_browser_response(
+                        request,
+                        message_text=message_text,
+                        level=messages.ERROR,
+                    )
+                messages.error(request, message_text)
+                return redirect("modules_agents_settings")
+            remote_name = (
+                str(detail.get("name") or "").strip()
+                or str(detail.get("title") or "").strip()
             )
             resolved_name = (
                 name
-                or str(detail.get("name") or "").strip()
-                or str(detail.get("title") or "").strip()
+                or remote_name
                 or remote_session_id
             )
             OpenCodeSessionLink.objects.update_or_create(
@@ -134,7 +150,7 @@ class OpenCodeSettingsPage(LoginRequiredMixin, View):
                 remote_session_id=remote_session_id,
                 defaults={
                     "name": resolved_name,
-                    "remote_name": str(detail.get("name") or "").strip(),
+                    "remote_name": remote_name,
                     "metadata": dict(detail or {}),
                     "active": True,
                 },

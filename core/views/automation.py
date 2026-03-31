@@ -558,12 +558,24 @@ class AIExecutionLogSettings(LoginRequiredMixin, View):
             )
             .order_by("-total", "model")[:20]
         )
+        api_breakdown = (
+            runs_qs.values("base_url")
+            .annotate(
+                total=Count("id"),
+                failed=Count("id", filter=Q(status="failed")),
+                ok=Count("id", filter=Q(status="ok")),
+                prompt_chars=Sum("prompt_chars"),
+                response_chars=Sum("response_chars"),
+            )
+            .order_by("-total", "base_url")[:20]
+        )
 
         return {
             "stats": stats,
             "runs": runs,
             "operation_breakdown": operation_breakdown,
             "model_breakdown": model_breakdown,
+            "api_breakdown": api_breakdown,
         }
 
     def get(self, request):

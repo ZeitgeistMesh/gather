@@ -3807,7 +3807,7 @@ class ComposePage(LoginRequiredMixin, View):
     def get(self, request):
         service, identifier, person = _request_scope(request, "GET")
         if not identifier and person is None:
-            return HttpResponseBadRequest("Missing contact identifier.")
+            return HttpResponseRedirect(reverse("compose_workspace"))
 
         context = _panel_context(
             request=request,

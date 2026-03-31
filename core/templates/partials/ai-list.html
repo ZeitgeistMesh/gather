@@ -12,13 +12,15 @@
     hx-get="{{ list_url }}">
     <thead>
       <th>id</th>
+      <th>name</th>
       <th>base_url</th>
-      <th>model</th>
+      <th>current model</th>
       <th>actions</th>
     </thead>
     {% for item in object_list %}
       <tr>
         <td>{{ item.id }}</td>
+        <td>{{ item.name|default:"-" }}</td>
         <td>{{ item.base_url }}</td>
         <td>{{ item.model }}</td>
         <td>
@@ -42,7 +44,7 @@
               hx-trigger="click"
               hx-target="#modals-here"
               hx-swap="innerHTML"
-              hx-confirm="Are you sure you wish to delete {{ item.id }}?"
+              hx-confirm="Are you sure you wish to delete {{ item.name|default:item.id }}?"
               class="button">
               <span class="icon-text">
                 <span class="icon">
