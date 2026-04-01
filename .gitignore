@@ -174,3 +174,7 @@ mixins/static/
 vendor/django-crud-mixins/mixins/static/
 
 .container-home/
+CLAUDE.md
+oom
+uwsgi.ini
+.podman/*/uwsgi.ini
