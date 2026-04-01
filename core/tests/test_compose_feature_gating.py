@@ -23,6 +23,8 @@ def _gate(*, feature: str, entitled: bool) -> BillingFeatureGate:
         trial_active=True,
         trial_ends_at="",
         features=[feature] if entitled else [],
+        feature_source={},
+        available_addon={},
     )
 
 

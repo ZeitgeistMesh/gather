@@ -148,8 +148,7 @@ Core components:
 
 Services in compose stack:
 
-- `app` (Django)
-- `asgi` (websocket-capable app path)
+- `app` (single ASGI web runtime for HTTP and websockets)
 - `ur` (runtime router)
 - `scheduling`
 - `redis`

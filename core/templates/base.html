@@ -468,10 +468,6 @@
                 <a class="navbar-item{% if request.resolver_match.url_name == 'osint_workspace' %} is-current-route{% endif %}" href="{% url 'osint_workspace' %}">
                   OSINT Workspace
                 </a>
-                <hr class="navbar-divider">
-                <a class="navbar-item" href="{% url 'logout' %}">
-                  Logout
-                </a>
                 <button class="navbar-item button is-light add-button" type="button" style="display:none;">
                   Install App
                 </button>

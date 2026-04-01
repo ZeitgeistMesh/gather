@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import socket
-import struct
 from dataclasses import dataclass
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -55,8 +54,12 @@ def _socket_path() -> str:
     return str(
         getattr(
             settings,
-            "HUB_BILLING_INTERNAL_UWSGI_SOCKET",
-            "/run/uwsgi-hub.sock",
+            "HUB_BILLING_INTERNAL_SOCKET",
+            getattr(
+                settings,
+                "HUB_BILLING_INTERNAL_UWSGI_SOCKET",
+                "/run/asgi-hub.sock",
+            ),
         )
         or ""
     ).strip()
@@ -104,27 +107,27 @@ def _usage_payload(
     return json.dumps(payload, default=str).encode("utf-8")
 
 
-def _uwsgi_response(payload: bytes) -> dict[str, Any]:
+def _socket_http_response(payload: bytes) -> dict[str, Any]:
     if not payload:
         return {"ok": False, "error": "empty_billing_response"}
     header_blob, _, body_blob = payload.partition(b"\r\n\r\n")
     if not body_blob:
         return {"ok": False, "error": "invalid_billing_response"}
+    status_code = 200
+    header_lines = header_blob.decode("utf-8", "ignore").split("\r\n")
+    if header_lines:
+        status_parts = header_lines[0].split(" ", 2)
+        if len(status_parts) >= 2:
+            try:
+                status_code = int(status_parts[1])
+            except ValueError:
+                status_code = 200
     try:
         decoded = json.loads(body_blob.decode("utf-8") or "{}")
     except json.JSONDecodeError:
         return {"ok": False, "error": "invalid_billing_response"}
     if not isinstance(decoded, dict):
         return {"ok": False, "error": "invalid_billing_response"}
-    status_code = 200
-    for line in header_blob.decode("utf-8", "ignore").split("\r\n"):
-        if line.lower().startswith("status:"):
-            status_text = line.split(":", 1)[1].strip().split(" ", 1)[0]
-            try:
-                status_code = int(status_text)
-            except ValueError:
-                status_code = 200
-            break
     if status_code >= 400:
         decoded.setdefault("ok", False)
         decoded.setdefault("error", f"http_{status_code}")
@@ -132,48 +135,29 @@ def _uwsgi_response(payload: bytes) -> dict[str, Any]:
     return decoded
 
 
-def _fetch_via_uwsgi_socket(*, username: str = "", email: str = "") -> dict[str, Any]:
+def _post_via_http_socket(*, path: str, body: bytes) -> dict[str, Any]:
     token = _billing_token()
     socket_path = _socket_path()
     if not token or not socket_path:
         return {"ok": False, "error": "billing_bridge_unconfigured"}
 
-    body = _request_payload(username=username, email=email)
-    env = {
-        "REQUEST_METHOD": "POST",
-        "SCRIPT_NAME": "",
-        "PATH_INFO": "/api/billing/internal/entitlements/lookup/",
-        "REQUEST_URI": "/api/billing/internal/entitlements/lookup/",
-        "DOCUMENT_URI": "/api/billing/internal/entitlements/lookup/",
-        "QUERY_STRING": "",
-        "SERVER_NAME": "hub.zm.is",
-        "SERVER_PORT": "443",
-        "SERVER_PROTOCOL": "HTTP/1.1",
-        "REMOTE_ADDR": "127.0.0.1",
-        "CONTENT_TYPE": "application/json",
-        "CONTENT_LENGTH": str(len(body)),
-        "HTTP_HOST": "hub.zm.is",
-        "HTTP_CONNECTION": "close",
-        "HTTP_X_HUB_BILLING_TOKEN": token,
-        "HTTP_X_FORWARDED_PROTO": "https",
-    }
-    uwsgi_payload = bytearray()
-    for key, value in env.items():
-        key_bytes = key.encode("utf-8")
-        value_bytes = str(value or "").encode("utf-8")
-        uwsgi_payload += struct.pack("<H", len(key_bytes))
-        uwsgi_payload += key_bytes
-        uwsgi_payload += struct.pack("<H", len(value_bytes))
-        uwsgi_payload += value_bytes
+    request = (
+        f"POST {path} HTTP/1.1\r\n"
+        "Host: hub.zm.is\r\n"
+        "Connection: close\r\n"
+        "Content-Type: application/json\r\n"
+        f"Content-Length: {len(body)}\r\n"
+        f"X-Hub-Billing-Token: {token}\r\n"
+        "X-Forwarded-Proto: https\r\n"
+        "\r\n"
+    ).encode("utf-8") + body
 
     client = None
     try:
         client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         client.settimeout(10)
         client.connect(socket_path)
-        client.sendall(
-            struct.pack("<BHB", 0, len(uwsgi_payload), 0) + uwsgi_payload + body
-        )
+        client.sendall(request)
         chunks: list[bytes] = []
         while True:
             chunk = client.recv(65536)
@@ -189,10 +173,17 @@ def _fetch_via_uwsgi_socket(*, username: str = "", email: str = "") -> dict[str,
         except Exception:
             pass
 
-    return _uwsgi_response(b"".join(chunks))
+    return _socket_http_response(b"".join(chunks))
 
 
-def _record_via_uwsgi_socket(
+def _fetch_via_socket(*, username: str = "", email: str = "") -> dict[str, Any]:
+    return _post_via_http_socket(
+        path="/api/billing/internal/entitlements/lookup/",
+        body=_request_payload(username=username, email=email),
+    )
+
+
+def _record_via_socket(
     *,
     username: str = "",
     email: str = "",
@@ -200,69 +191,16 @@ def _record_via_uwsgi_socket(
     quantity,
     properties: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    token = _billing_token()
-    socket_path = _socket_path()
-    if not token or not socket_path:
-        return {"ok": False, "error": "billing_bridge_unconfigured"}
-
-    body = _usage_payload(
-        username=username,
-        email=email,
-        meter_code=meter_code,
-        quantity=quantity,
-        properties=properties,
+    return _post_via_http_socket(
+        path="/api/billing/internal/usage/record/",
+        body=_usage_payload(
+            username=username,
+            email=email,
+            meter_code=meter_code,
+            quantity=quantity,
+            properties=properties,
+        ),
     )
-    env = {
-        "REQUEST_METHOD": "POST",
-        "SCRIPT_NAME": "",
-        "PATH_INFO": "/api/billing/internal/usage/record/",
-        "REQUEST_URI": "/api/billing/internal/usage/record/",
-        "DOCUMENT_URI": "/api/billing/internal/usage/record/",
-        "QUERY_STRING": "",
-        "SERVER_NAME": "hub.zm.is",
-        "SERVER_PORT": "443",
-        "SERVER_PROTOCOL": "HTTP/1.1",
-        "REMOTE_ADDR": "127.0.0.1",
-        "CONTENT_TYPE": "application/json",
-        "CONTENT_LENGTH": str(len(body)),
-        "HTTP_HOST": "hub.zm.is",
-        "HTTP_CONNECTION": "close",
-        "HTTP_X_HUB_BILLING_TOKEN": token,
-        "HTTP_X_FORWARDED_PROTO": "https",
-    }
-    uwsgi_payload = bytearray()
-    for key, value in env.items():
-        key_bytes = key.encode("utf-8")
-        value_bytes = str(value or "").encode("utf-8")
-        uwsgi_payload += struct.pack("<H", len(key_bytes))
-        uwsgi_payload += key_bytes
-        uwsgi_payload += struct.pack("<H", len(value_bytes))
-        uwsgi_payload += value_bytes
-
-    client = None
-    try:
-        client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        client.settimeout(10)
-        client.connect(socket_path)
-        client.sendall(
-            struct.pack("<BHB", 0, len(uwsgi_payload), 0) + uwsgi_payload + body
-        )
-        chunks: list[bytes] = []
-        while True:
-            chunk = client.recv(65536)
-            if not chunk:
-                break
-            chunks.append(chunk)
-    except OSError as exc:
-        return {"ok": False, "error": str(exc) or exc.__class__.__name__}
-    finally:
-        try:
-            if client is not None:
-                client.close()
-        except Exception:
-            pass
-
-    return _uwsgi_response(b"".join(chunks))
 
 
 def fetch_entitlements_for_identity(
@@ -273,7 +211,7 @@ def fetch_entitlements_for_identity(
     if not token:
         return {"ok": False, "error": "billing_bridge_unconfigured"}
     if not endpoint:
-        return _fetch_via_uwsgi_socket(username=username, email=email)
+        return _fetch_via_socket(username=username, email=email)
 
     request = Request(
         endpoint,
@@ -295,15 +233,15 @@ def fetch_entitlements_for_identity(
             payload = {"ok": False, "error": body or f"http_{exc.code}"}
         payload.setdefault("ok", False)
         payload.setdefault("error", f"http_{exc.code}")
-        socket_payload = _fetch_via_uwsgi_socket(username=username, email=email)
+        socket_payload = _fetch_via_socket(username=username, email=email)
         return socket_payload if socket_payload.get("ok") else payload
     except (URLError, OSError, TimeoutError) as exc:
-        socket_payload = _fetch_via_uwsgi_socket(username=username, email=email)
+        socket_payload = _fetch_via_socket(username=username, email=email)
         if socket_payload.get("ok"):
             return socket_payload
         return {"ok": False, "error": str(exc) or exc.__class__.__name__}
     except json.JSONDecodeError:
-        socket_payload = _fetch_via_uwsgi_socket(username=username, email=email)
+        socket_payload = _fetch_via_socket(username=username, email=email)
         return (
             socket_payload
             if socket_payload.get("ok")
@@ -311,10 +249,10 @@ def fetch_entitlements_for_identity(
         )
 
     if not isinstance(payload, dict):
-        return _fetch_via_uwsgi_socket(username=username, email=email)
+        return _fetch_via_socket(username=username, email=email)
     payload.setdefault("ok", False)
     if not payload.get("ok"):
-        socket_payload = _fetch_via_uwsgi_socket(username=username, email=email)
+        socket_payload = _fetch_via_socket(username=username, email=email)
         if socket_payload.get("ok"):
             return socket_payload
     return payload
@@ -363,7 +301,7 @@ def record_usage_for_user(
                 return payload
         except (HTTPError, URLError, OSError, TimeoutError, json.JSONDecodeError):
             pass
-    return _record_via_uwsgi_socket(
+    return _record_via_socket(
         username=username,
         email=email,
         meter_code=meter_code,
@@ -375,6 +313,22 @@ def record_usage_for_user(
 def feature_gate_for_user(
     user, *, feature: str, required_plan: str
 ) -> BillingFeatureGate:
+    if getattr(user, 'is_superuser', False):
+        return BillingFeatureGate(
+            feature=feature,
+            required_plan=required_plan,
+            available=True,
+            entitled=True,
+            reason='superuser',
+            plan_code='superuser',
+            plan_name='Superuser',
+            manage_url='https://hub.zm.is/settings/billing/?workspace=gia',
+            trial_active=False,
+            trial_ends_at='',
+            features=[feature],
+            feature_source={},
+            available_addon={},
+        )
     payload = fetch_entitlements_for_user(user)
     entitlements = dict(payload.get("entitlements") or {})
     plan = dict(entitlements.get("plan") or {})

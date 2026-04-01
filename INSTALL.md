@@ -85,19 +85,14 @@ make run
 
 Gather expects an external nginx on the host in front of the app stack.
 
-Use one block for normal HTTP traffic and one consolidated `/ws/` block for every
-current and future websocket feature. Do not add one nginx location per websocket
-endpoint.
+Use one upstream for both HTTP and websocket traffic. Do not add one nginx
+location per websocket endpoint.
 
 Example host nginx vhost:
 
 ```nginx
-upstream gia_uwsgi {
-    server unix:///code/vrun/uwsgi-gia.sock;
-}
-
 upstream gia_asgi {
-    server unix:///code/vrun/asgi-gia.sock;
+    server unix:///code/run/asgi-gather.sock;
 }
 
 server {
@@ -123,12 +118,12 @@ server {
     }
 
     location / {
-        include /etc/nginx/uwsgi_params;
-        uwsgi_pass gia_uwsgi;
-        uwsgi_param Host $host;
-        uwsgi_param X-Real-IP $remote_addr;
-        uwsgi_param X-Forwarded-For $proxy_add_x_forwarded_for;
-        uwsgi_param X-Forwarded-Proto $scheme;
+        proxy_pass http://gia_asgi;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
     }
 }
 ```
@@ -145,7 +140,7 @@ tokens, so the host `/ws/` block should not add a second `auth_request` layer.
 
 If websocket features show `404` during the handshake, check the host nginx first.
 If HTTP works but websocket paths fail, the usual cause is that nginx is still
-routing `/ws/` into the uWSGI socket instead of the ASGI socket.
+splitting `/ws/` away from the unified ASGI socket.
 
 ## 5) Bootstrap database and admin
 

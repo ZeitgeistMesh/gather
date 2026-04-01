@@ -68,7 +68,6 @@ def main() -> int:
         stack_port_offset = (sum(ord(ch) for ch in stack_id) % 500) + 1
     else:
         stack_port_offset = 0
-    app_port = int(env.get("APP_PORT") or (5006 + stack_port_offset))
     signal_public_port = int(
         env.get("SIGNAL_PUBLIC_PORT") or (8080 + stack_port_offset)
     )
@@ -93,19 +92,24 @@ def main() -> int:
         env.get("QUADLET_REDIS_DATA_DIR", "./.podman/gather_redis_data"),
         "./.podman/gather_redis_data",
     )
+    manticore_run_dir = abs_from(
+        repo_root,
+        env.get("QUADLET_MANTICORE_RUN_DIR", "./.podman/gather_manticore_run"),
+        "./.podman/gather_manticore_run",
+    )
     whatsapp_data_dir = abs_from(
         repo_root,
         env.get("QUADLET_WHATSAPP_DATA_DIR", "./.podman/gather_whatsapp_data"),
         "./.podman/gather_whatsapp_data",
     )
 
-    vrun_dir = Path("/code/vrun") / stack_id if stack_id else Path("/code/vrun")
+    vrun_dir = Path("/code/run") / stack_id if stack_id else Path("/code/run")
     signal_cli_dir = (repo_dir / "signal-cli-config").resolve()
-    uwsgi_ini = (repo_dir / "docker" / "uwsgi.ini").resolve()
     redis_conf = (repo_dir / "docker" / "redis.conf").resolve()
 
     for p in (
         redis_data_dir,
+        manticore_run_dir,
         whatsapp_data_dir,
         sqlite_data_dir,
         vrun_dir,
@@ -113,6 +117,7 @@ def main() -> int:
     ):
         p.mkdir(parents=True, exist_ok=True)
     sqlite_data_dir.chmod(0o777)
+    vrun_dir.chmod(0o770)
     if (
         app_db_file.resolve() != host_db_file
         and app_db_file.exists()
@@ -132,8 +137,8 @@ def main() -> int:
 Description=Gather Pod
 
 [Pod]
-    PodName={with_stack("gather")}
-PublishPort={app_port}:8000
+PodName={with_stack("gather")}
+UserNS=keep-id
 PublishPort={signal_public_port}:8080
 
 [Install]
@@ -143,7 +148,7 @@ WantedBy=default.target
     target_unit = f"""
 [Unit]
 Description=Gather Stack Target
-Wants={unit_prefix}-redis.service {unit_prefix}-signal.service {unit_prefix}-migration.service {unit_prefix}-collectstatic.service {unit_prefix}-app.service {unit_prefix}-asgi.service {unit_prefix}-ur.service {unit_prefix}-scheduling.service
+Wants={unit_prefix}-redis.service {unit_prefix}-signal.service {unit_prefix}-migration.service {unit_prefix}-collectstatic.service {unit_prefix}-app.service {unit_prefix}-ur.service {unit_prefix}-scheduling.service
 After={unit_prefix}-redis.service {unit_prefix}-signal.service {unit_prefix}-migration.service {unit_prefix}-collectstatic.service
 
 [Install]
@@ -196,11 +201,33 @@ RestartSec=2
 WantedBy={target_ref}
 """
 
+    manticore_unit = f"""
+[Unit]
+Description=Gather Manticore
+PartOf={target_ref}
+After=network-online.target
+Wants=network-online.target
+
+[Container]
+Image=docker.io/manticoresearch/manticore:latest
+ContainerName={with_stack("manticore_gather")}
+Pod={pod_ref}
+Volume={abs_from(repo_root, env.get("QUADLET_MANTICORE_DATA_DIR", "./.podman/gather_manticore_data"), "./.podman/gather_manticore_data")}:/var/lib/manticore
+Volume={manticore_run_dir}:/run/manticore
+Volume={manticore_run_dir}:/var/run/mysqld
+
+[Service]
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy={target_ref}
+"""
+
     def gather_container(
         name: str,
         container_name: str,
         command: str,
-        include_uwsgi: bool,
         include_whatsapp: bool,
         after: str,
         requires: str,
@@ -225,8 +252,6 @@ WantedBy={target_ref}
             f"Volume={sqlite_data_dir}:/conf",
             f"Volume={vrun_dir}:/var/run",
         ]
-        if include_uwsgi:
-            lines.append(f"Volume={uwsgi_ini}:/conf/uwsgi.ini")
         if include_whatsapp:
             lines.append(
                 f"Volume={whatsapp_data_dir}:{env.get('WHATSAPP_DB_DIR', '/var/tmp/whatsapp')}"
@@ -239,7 +264,7 @@ WantedBy={target_ref}
                     "Type=oneshot",
                     "RemainAfterExit=yes",
                     "TimeoutStartSec=0",
-                    f"ExecStartPre=/bin/sh -c 'for i in $(seq 1 60); do [ -S {vrun_dir}/gather-redis.sock ] && exit 0; sleep 1; done; exit 1'",
+                    f"ExecStartPre=/bin/sh -c 'for i in $(seq 1 60); do [ -S {vrun_dir}/redis-gather.sock ] && exit 0; sleep 1; done; exit 1'",
                 ]
             )
         else:
@@ -257,7 +282,6 @@ WantedBy={target_ref}
         "Gather Migration",
         with_stack("migration_gather"),
         "sh -c '. /venv/bin/activate && python manage.py migrate --noinput'",
-        include_uwsgi=False,
         include_whatsapp=False,
         after=f"{unit_prefix}-redis.service {unit_prefix}-signal.service",
         requires=f"{unit_prefix}-redis.service {unit_prefix}-signal.service",
@@ -268,7 +292,6 @@ WantedBy={target_ref}
         "Gather Collectstatic",
         with_stack("collectstatic_gather"),
         "sh -c '. /venv/bin/activate && python manage.py collectstatic --noinput'",
-        include_uwsgi=False,
         include_whatsapp=False,
         after=f"{unit_prefix}-migration.service",
         requires=f"{unit_prefix}-migration.service",
@@ -278,18 +301,7 @@ WantedBy={target_ref}
     app_unit = gather_container(
         "Gather App",
         with_stack("gather"),
-        'sh -c \'if [ \\"$OPERATION\\" = \\"uwsgi\\" ] ; then . /venv/bin/activate && uwsgi --ini /conf/uwsgi.ini ; else . /venv/bin/activate && exec python manage.py runserver 0.0.0.0:8000; fi\'',
-        include_uwsgi=True,
-        include_whatsapp=True,
-        after=f"{unit_prefix}-collectstatic.service {unit_prefix}-redis.service {unit_prefix}-signal.service",
-        requires=f"{unit_prefix}-collectstatic.service {unit_prefix}-redis.service {unit_prefix}-signal.service",
-    )
-
-    asgi_unit = gather_container(
-        "Gather ASGI",
-        with_stack("asgi_gather"),
-        "sh -c 'rm -f /var/run/asgi-gather.sock && . /venv/bin/activate && python -m pip install --disable-pip-version-check -q uvicorn && python -m uvicorn app.asgi:application --uds /var/run/asgi-gather.sock --workers 1'",
-        include_uwsgi=False,
+        "sh -c 'rm -f /var/run/asgi-gather.sock && . /venv/bin/activate && exec python -m hypercorn app.asgi:application --bind unix:/var/run/asgi-gather.sock --workers 1'",
         include_whatsapp=True,
         after=f"{unit_prefix}-collectstatic.service {unit_prefix}-redis.service {unit_prefix}-signal.service",
         requires=f"{unit_prefix}-collectstatic.service {unit_prefix}-redis.service {unit_prefix}-signal.service",
@@ -299,7 +311,6 @@ WantedBy={target_ref}
         "Gather Unified Router",
         with_stack("ur_gather"),
         "sh -c '. /venv/bin/activate && python manage.py ur'",
-        include_uwsgi=True,
         include_whatsapp=True,
         after=f"{unit_prefix}-collectstatic.service {unit_prefix}-redis.service {unit_prefix}-signal.service",
         requires=f"{unit_prefix}-collectstatic.service {unit_prefix}-redis.service {unit_prefix}-signal.service",
@@ -309,7 +320,6 @@ WantedBy={target_ref}
         "Gather Scheduling",
         with_stack("scheduling_gather"),
         "sh -c '. /venv/bin/activate && python manage.py scheduling'",
-        include_uwsgi=True,
         include_whatsapp=False,
         after=f"{unit_prefix}-collectstatic.service {unit_prefix}-redis.service {unit_prefix}-signal.service",
         requires=f"{unit_prefix}-collectstatic.service {unit_prefix}-redis.service {unit_prefix}-signal.service",
@@ -318,11 +328,11 @@ WantedBy={target_ref}
     write_unit(out_dir / f"{unit_prefix}.pod", pod_unit)
     write_unit(out_dir / f"{unit_prefix}.target", target_unit)
     write_unit(out_dir / f"{unit_prefix}-redis.container", redis_unit)
+    write_unit(out_dir / f"{unit_prefix}-manticore.container", manticore_unit)
     write_unit(out_dir / f"{unit_prefix}-signal.container", signal_unit)
     write_unit(out_dir / f"{unit_prefix}-migration.container", migration_unit)
     write_unit(out_dir / f"{unit_prefix}-collectstatic.container", collectstatic_unit)
     write_unit(out_dir / f"{unit_prefix}-app.container", app_unit)
-    write_unit(out_dir / f"{unit_prefix}-asgi.container", asgi_unit)
     write_unit(out_dir / f"{unit_prefix}-ur.container", ur_unit)
     write_unit(out_dir / f"{unit_prefix}-scheduling.container", scheduling_unit)
 

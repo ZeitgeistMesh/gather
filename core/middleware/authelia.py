@@ -70,6 +70,32 @@ def _access_denied_state(
     }
 
 
+
+
+def _sync_privileges(user, remote_groups):
+    groups = {str(i or '').strip() for i in remote_groups if str(i or '').strip()}
+    superuser_groups = {
+        str(i or '').strip()
+        for i in (getattr(settings, 'GIA_SUPERUSER_GROUPS', []) or [])
+        if str(i or '').strip()
+    }
+    hub_superadmin = False
+    payload = hub_billing.fetch_entitlements_for_user(user)
+    if isinstance(payload, dict):
+        project_access = dict(payload.get('project_access') or {})
+        hub_superadmin = bool(project_access.get('is_superadmin'))
+    should_be_superuser = bool(groups.intersection(superuser_groups)) or hub_superadmin
+    changed = []
+    if bool(getattr(user, 'is_superuser', False)) != should_be_superuser:
+        user.is_superuser = should_be_superuser
+        changed.append('is_superuser')
+    if bool(getattr(user, 'is_staff', False)) != should_be_superuser:
+        user.is_staff = should_be_superuser
+        changed.append('is_staff')
+    if changed:
+        user.save(update_fields=changed)
+
+
 def _resolve_user(remote_user: str, remote_email: str, remote_name: str):
     User = get_user_model()
     query = Q(username=remote_user)
@@ -243,6 +269,7 @@ class AutheliaHeaderMiddleware:
             login(request, user)
 
         if user is not None:
+            _sync_privileges(user, remote_groups)
             request.session[SESSION_SOURCE_KEY] = SESSION_SOURCE_AUTHELIA
             request.session[SESSION_USERNAME_KEY] = remote_user
             request.session[SESSION_GROUPS_KEY] = ",".join(remote_groups)

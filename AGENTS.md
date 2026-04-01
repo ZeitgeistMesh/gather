@@ -78,7 +78,7 @@ python manage.py test core.tests.test_foo.TestBar.test_method -v 2  # Single tes
 # Service restarts after code changes
 podman restart ur_gia               # Restart unified router
 podman restart scheduling_gia       # Restart scheduler
-# uWSGI auto-reloads for app/core code changes
+# Restart the web container after app/core code changes
 ```
 
 ## Code Style
@@ -165,5 +165,5 @@ podman restart scheduling_gia       # Restart scheduler
 - **Unified Router** (`core/modules/router.py`): Management command `python manage.py ur` runs the event loop with all transport clients. Each client inherits `ClientBase` ABC.
 - **Transport Layer** (`core/clients/transport.py`): Shared cache-backed runtime state, command queuing, and attachment prep. All outbound media goes through `prepare_outbound_attachments()`.
 - **Settings Chain**: `app/settings.py` → imports `app/local_settings.py` (wildcard `*`) → env vars from `stack.env`. Feature flags: `WHATSAPP_ENABLED`, `INSTAGRAM_ENABLED`, `COMPOSE_WS_ENABLED`.
-- **Services in podman stack**: `app` (uWSGI), `asgi` (uvicorn for WebSockets), `ur` (unified router), `scheduling` (APScheduler), `redis`, `signal-cli-rest-api`.
+- **Services in podman stack**: `app` (single ASGI web runtime for HTTP and WebSockets), `ur` (unified router), `scheduling` (APScheduler), `redis`, `signal-cli-rest-api`.
 - **No test suite currently**: `core/tests.py` is empty scaffold; `core/tests/` has only `__init__.py`. Tests run via `make test MODULES=...` but need to be written.

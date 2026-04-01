@@ -72,7 +72,7 @@ def _prosody_auth_endpoint() -> str:
         getattr(
             settings,
             "PROSODY_AUTH_ENDPOINT",
-            "http://127.0.0.1:8090/internal/prosody/auth/",
+            "http://127.0.0.1:8000/internal/prosody/auth/",
         )
     )
 
@@ -373,7 +373,7 @@ class XMPPAuthBridgeTests(SimpleTestCase):
         )
 
     def test_auth_endpoint_tcp_reachable(self):
-        """Auth bridge port (8090) is listening inside the pod."""
+        """Auth bridge port is listening inside the pod."""
         _, host, port, _ = self._parse_endpoint()
         try:
             with socket.create_connection((host, port), timeout=5):
@@ -381,7 +381,7 @@ class XMPPAuthBridgeTests(SimpleTestCase):
         except (ConnectionRefusedError, socket.timeout, OSError) as exc:
             self.fail(
                 f"Cannot reach auth bridge at {host}:{port}: {exc}\n"
-                "This means uWSGI is not binding http-socket=127.0.0.1:8090 — "
+                "This means the ASGI app is not listening on 127.0.0.1:8000 — "
                 "ALL c2s logins will fail with not-authorized."
             )
 
@@ -542,7 +542,7 @@ class XMPPClientAuthTests(SimpleTestCase):
             f"Detail: {result.detail}\n"
             "This means Prosody cannot reach the Django auth bridge — "
             "valid credentials would also fail.  "
-            "Check that uWSGI has http-socket=127.0.0.1:8090 and the container is running.",
+            "Check that the ASGI app is listening on 127.0.0.1:8000 and the container is running.",
         )
         self.assertIn(
             "not-authorized",

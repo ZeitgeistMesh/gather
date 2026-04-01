@@ -128,6 +128,10 @@ mkdir -p "$PROSODY_CERTS_DIR" "$PROSODY_DATA_DIR" "$PROSODY_LOGS_DIR"
 
 up() {
   resolve_runtime_names
+  local vrun_dir="/code/run"
+  if [[ -n "$STACK_ID" ]]; then
+    vrun_dir="/code/run/${STACK_ID}"
+  fi
   local run_args=()
   local pod_state=""
   if podman_cmd pod exists "$POD_NAME"; then
@@ -163,6 +167,7 @@ up() {
     -v "$PROSODY_CERTS_DIR:/etc/prosody/certs" \
     -v "$PROSODY_DATA_DIR:/var/lib/prosody" \
     -v "$PROSODY_LOGS_DIR:/var/log/prosody" \
+    -v "$vrun_dir:/var/run" \
     -v "$ROOT_DIR:/code" \
     "$PROSODY_IMAGE" \
     -F >/dev/null

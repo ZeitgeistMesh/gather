@@ -24,13 +24,13 @@ MANTICORE_CONTAINER="$(name_with_stack "manticore_gather")"
 MIGRATION_CONTAINER="$(name_with_stack "migration_gather")"
 COLLECTSTATIC_CONTAINER="$(name_with_stack "collectstatic_gather")"
 APP_CONTAINER="$(name_with_stack "gather")"
-ASGI_CONTAINER="$(name_with_stack "asgi_gather")"
 UR_CONTAINER="$(name_with_stack "ur_gather")"
 SCHED_CONTAINER="$(name_with_stack "scheduling_gather")"
 PROSODY_CONTAINER="$(name_with_stack "prosody_gather")"
 
 REDIS_DATA_DIR="${QUADLET_REDIS_DATA_DIR:-$ROOT_DIR/.podman/gia_redis_data}"
 MANTICORE_DATA_DIR="${QUADLET_MANTICORE_DATA_DIR:-$ROOT_DIR/.podman/gia_manticore_data}"
+MANTICORE_RUN_DIR="${QUADLET_MANTICORE_RUN_DIR:-$ROOT_DIR/.podman/gia_manticore_run}"
 WHATSAPP_DATA_DIR="${QUADLET_WHATSAPP_DATA_DIR:-$ROOT_DIR/.podman/gia_whatsapp_data}"
 SQLITE_DATA_DIR="${QUADLET_SQLITE_DATA_DIR:-$ROOT_DIR/.podman/gia_sqlite_data}"
 PROSODY_CONFIG_FILE=""  # resolved after load_env in start_stack
@@ -54,11 +54,10 @@ GLOBAL_DNS_SERVERS=(
   "100.75.12.34"
 )
 if [[ -n "${STACK_ID}" ]]; then
-  VRUN_DIR="/code/vrun/${STACK_ID}"
+  VRUN_DIR="/code/run/${STACK_ID}"
 else
-  VRUN_DIR="/code/vrun"
+  VRUN_DIR="/code/run"
 fi
-
 load_env() {
   set -a
   . "$STACK_ENV"
@@ -91,15 +90,9 @@ require_podman() {
 }
 
 ensure_dirs() {
-  mkdir -p "$REDIS_DATA_DIR" "$MANTICORE_DATA_DIR" "$WHATSAPP_DATA_DIR" "$SQLITE_DATA_DIR" "$VRUN_DIR" "$ROOT_DIR/signal-cli-config" "$PROSODY_CERTS_DIR" "$PROSODY_DATA_DIR" "$PROSODY_LOGS_DIR"
-  chmod 0777 "$SQLITE_DATA_DIR" 2>/dev/null || true
-  # Container runs as uid 1000 (xf); rootless Podman remaps uids so plain
-  # chown won't work — podman unshare translates to the correct host uid.
-  if [[ -n "${QUADLET_SKIP_UNSHARE:-}" ]] || [[ -n "${CONTAINER_HOST:-}" ]] || [[ -n "${PODMAN_HOST:-}" ]] || [[ -n "${DOCKER_HOST:-}" ]]; then
-    echo "Skipping podman unshare chown -- running in sandbox"
-  else
-    podman unshare chown 1000:1000 "$WHATSAPP_DATA_DIR" 2>/dev/null || true
-  fi
+  mkdir -p "$REDIS_DATA_DIR" "$MANTICORE_DATA_DIR" "$MANTICORE_RUN_DIR" "$WHATSAPP_DATA_DIR" "$SQLITE_DATA_DIR" "$VRUN_DIR" "$ROOT_DIR/signal-cli-config" "$PROSODY_CERTS_DIR" "$PROSODY_DATA_DIR" "$PROSODY_LOGS_DIR"
+  chmod 0777 "$SQLITE_DATA_DIR" "$MANTICORE_RUN_DIR" 2>/dev/null || true
+  chmod 0770 "$VRUN_DIR" 2>/dev/null || true
 }
 
 rm_if_exists() {
@@ -107,22 +100,36 @@ rm_if_exists() {
 }
 
 wait_for_redis_socket() {
-  local sock="$VRUN_DIR/gather-redis.sock"
+  local sock="$VRUN_DIR/redis-gather.sock"
+  local i
+  for i in $(seq 1 60); do
+    if [[ -S "$sock" ]] && command -v redis-cli >/dev/null 2>&1; then
+      if redis-cli -s "$sock" ping >/dev/null 2>&1; then
+        return 0
+      fi
+    fi
+    sleep 1
+  done
+  echo "redis did not become ready at $sock" >&2
+  return 1
+}
+
+wait_for_socket() {
+  local sock="$1"
   local i
   for i in $(seq 1 60); do
     [[ -S "$sock" ]] && return 0
     sleep 1
   done
-  echo "redis socket did not appear at $sock" >&2
+  echo "socket did not appear at $sock" >&2
   return 1
 }
 
 run_worker_container() {
   local name="$1"
   local cmd="$2"
-  local with_uwsgi="${3:-0}"
-  local with_whatsapp="${4:-0}"
-  local cpu_limit="${5:-0.5}"
+  local with_whatsapp="${3:-0}"
+  local cpu_limit="${4:-0.5}"
 
   rm_if_exists "$name"
   local args=(
@@ -138,9 +145,6 @@ run_worker_container() {
     -v "$SQLITE_DATA_DIR:/conf"
     -v "$VRUN_DIR:/var/run"
   )
-  if [[ "$with_uwsgi" == "1" ]]; then
-    args+=( -v "$REPO_DIR/docker/uwsgi.ini:/conf/uwsgi.ini:ro" )
-  fi
   if [[ "$with_whatsapp" == "1" ]]; then
     args+=( -v "$WHATSAPP_DATA_DIR:${WHATSAPP_DB_DIR:-/var/tmp/whatsapp}" )
   fi
@@ -180,7 +184,6 @@ down_stack() {
   rm_if_exists "$MIGRATION_CONTAINER"
   rm_if_exists "$COLLECTSTATIC_CONTAINER"
   rm_if_exists "$APP_CONTAINER"
-  rm_if_exists "$ASGI_CONTAINER"
   rm_if_exists "$UR_CONTAINER"
   rm_if_exists "$SCHED_CONTAINER"
   rm_if_exists "$PROSODY_CONTAINER"
@@ -212,14 +215,13 @@ start_stack() {
     port_offset="$(( $(printf '%s' "$STACK_ID" | cksum | awk '{print $1}') % 500 + 1 ))"
   fi
   port_offset="${port_offset:-0}"
-  local app_port="${APP_PORT:-$((5006 + port_offset))}"
   local signal_port="${SIGNAL_PUBLIC_PORT:-$((8080 + port_offset))}"
   local prosody_c2s_port="${PROSODY_PUBLIC_C2S_PORT:-5222}"
   local prosody_s2s_port="${PROSODY_PUBLIC_S2S_PORT:-5269}"
   local prosody_component_port="${PROSODY_PUBLIC_COMPONENT_PORT:-8888}"
   local prosody_http_port="${PROSODY_PUBLIC_HTTP_PORT:-5280}"
 
-  local pod_args=(--name "$POD_NAME" -p "${app_port}:8000" -p "${signal_port}:8080")
+  local pod_args=(--name "$POD_NAME" -p "${signal_port}:8080")
   for dns_server in "${GLOBAL_DNS_SERVERS[@]}"; do
     pod_args+=( --dns "$dns_server" )
   done
@@ -234,13 +236,14 @@ start_stack() {
       -p "${prosody_http_port}:5280"
     )
   fi
-  podman pod create "${pod_args[@]}" >/dev/null
+  podman pod create --userns keep-id "${pod_args[@]}" >/dev/null
 
   podman run -d \
     --replace \
     --name "$REDIS_CONTAINER" \
     --pod "$POD_NAME" \
     --cpus "0.1" \
+    --user "$(id -u):$(id -g)" \
     -v "$REPO_DIR/docker/redis.conf:/etc/redis.conf:ro" \
     -v "$REDIS_DATA_DIR:/data" \
     -v "$VRUN_DIR:/var/run" \
@@ -253,6 +256,8 @@ start_stack() {
     --pod "$POD_NAME" \
     --cpus "0.3" \
     -v "$MANTICORE_DATA_DIR:/var/lib/manticore" \
+    -v "$MANTICORE_RUN_DIR:/run/manticore" \
+    -v "$MANTICORE_RUN_DIR:/var/run/mysqld" \
     docker.io/manticoresearch/manticore:latest >/dev/null
 
   podman run -d \
@@ -277,6 +282,7 @@ start_stack() {
       -v "$PROSODY_CERTS_DIR:/etc/prosody/certs" \
       -v "$PROSODY_DATA_DIR:/var/lib/prosody" \
       -v "$PROSODY_LOGS_DIR:/var/log/prosody" \
+      -v "$VRUN_DIR:/var/run" \
       -v "$REPO_DIR:/code" \
       "$PROSODY_IMAGE" \
       -F >/dev/null
@@ -287,10 +293,10 @@ start_stack() {
   run_oneshot_container "$MIGRATION_CONTAINER" ". /venv/bin/activate && python manage.py migrate --noinput"
   run_oneshot_container "$COLLECTSTATIC_CONTAINER" ". /venv/bin/activate && python manage.py collectstatic --noinput"
 
-  run_worker_container "$APP_CONTAINER" "if [ \"\$OPERATION\" = \"uwsgi\" ] ; then . /venv/bin/activate && uwsgi --ini /conf/uwsgi.ini ; else . /venv/bin/activate && exec python manage.py runserver 0.0.0.0:8000; fi" 1 1 0.5
-  run_worker_container "$ASGI_CONTAINER" "rm -f /var/run/asgi-gather.sock && . /venv/bin/activate && python -m uvicorn app.asgi:application --uds /var/run/asgi-gather.sock --workers 1" 0 1 0.3
-  run_worker_container "$UR_CONTAINER" ". /venv/bin/activate && python manage.py ur" 1 1 0.5
-  run_worker_container "$SCHED_CONTAINER" ". /venv/bin/activate && python manage.py scheduling" 1 0 0.3
+  run_worker_container "$APP_CONTAINER" "rm -f /var/run/asgi-gather.sock && umask 007 && . /venv/bin/activate && exec python -m hypercorn app.asgi:application --bind unix:/var/run/asgi-gather.sock --workers 1" 1 0.5
+  run_worker_container "$UR_CONTAINER" ". /venv/bin/activate && python manage.py ur" 1 0.5
+  run_worker_container "$SCHED_CONTAINER" ". /venv/bin/activate && python manage.py scheduling" 0 0.3
+  wait_for_socket "$VRUN_DIR/asgi-gather.sock"
 }
 
 render_units() {
@@ -335,7 +341,7 @@ case "${1:-}" in
     require_podman
     load_env
     podman pod ps --format "table {{.Name}}\t{{.Status}}" | grep -E "^$POD_NAME\b" || true
-    podman ps --format "table {{.Names}}\t{{.Status}}" | grep -E "^($APP_CONTAINER|$ASGI_CONTAINER|$UR_CONTAINER|$SCHED_CONTAINER|$REDIS_CONTAINER|$SIGNAL_CONTAINER|$MANTICORE_CONTAINER|$PROSODY_CONTAINER)\b" || true
+    podman ps --format "table {{.Names}}\t{{.Status}}" | grep -E "^($APP_CONTAINER|$UR_CONTAINER|$SCHED_CONTAINER|$REDIS_CONTAINER|$SIGNAL_CONTAINER|$MANTICORE_CONTAINER|$PROSODY_CONTAINER)\b" || true
     ;;
   logs)
     require_podman
@@ -343,7 +349,7 @@ case "${1:-}" in
     if is_remote; then
       podman logs -f "$APP_CONTAINER"
     else
-      log_targets=("$APP_CONTAINER" "$ASGI_CONTAINER" "$UR_CONTAINER" "$SCHED_CONTAINER" "$REDIS_CONTAINER" "$SIGNAL_CONTAINER" "$MANTICORE_CONTAINER")
+      log_targets=("$APP_CONTAINER" "$UR_CONTAINER" "$SCHED_CONTAINER" "$REDIS_CONTAINER" "$SIGNAL_CONTAINER" "$MANTICORE_CONTAINER")
       if [[ "$PROSODY_ENABLED" == "true" ]]; then
         log_targets+=("$PROSODY_CONTAINER")
       fi
