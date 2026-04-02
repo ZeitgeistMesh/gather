@@ -1,11 +1,12 @@
 {% extends "base.html" %}
+{% block browser_title %}Account · {{ settings.APP_NAME }}{% endblock %}
 
 {% block content %}
 <div style="display: flex; align-items: flex-start; gap: 48px; max-width: 960px; margin: 0 auto;">
 
   <div style="flex: 1; min-width: 0;">
-    <p class="gia-kicker" style="margin-bottom: 6px;">Security</p>
-    <h1 class="title is-4" style="margin-bottom: 8px;">Two-factor authentication.</h1>
+    <p class="gia-kicker" style="margin-bottom: 6px;">Account</p>
+    <h1 class="title is-4" style="margin-bottom: 8px;">Account session</h1>
     <p class="subtitle is-6" style="margin-bottom: 1.5rem;">This workspace reads your verified identity from <code>auth.zm.is</code> and uses that session to protect access.</p>
 
     {% if auth_state.headers_present and auth_state.known_user %}
@@ -15,12 +16,12 @@
         Identity matched.
         {% if auth_state.second_factor_required %}
           {% if auth_state.second_factor_satisfied %}
-            Second-factor requirement satisfied.
+            Strong-auth requirement satisfied.
           {% else %}
-            A second factor is required but this session is not marked as having completed it.
+            Stronger authentication is required but this session is not marked as having completed it.
           {% endif %}
         {% else %}
-          This app does not currently require a second factor.
+          This app does not currently require stronger authentication.
         {% endif %}
       </div>
     </article>
@@ -48,11 +49,11 @@
         <p style="font-size: 0.95rem; color: var(--gia-text); font-weight: 500;">{% firstof auth_state.remote_user "—" %}</p>
       </div>
       <div style="background: var(--gia-surface-2); padding: 1rem 1.25rem;">
-        <p class="gia-kicker" style="margin-bottom: 4px;">Second factor required</p>
+        <p class="gia-kicker" style="margin-bottom: 4px;">Strong auth required</p>
         <p style="font-size: 0.95rem; color: var(--gia-text); font-weight: 500;">{% if auth_state.second_factor_required %}Yes{% else %}No{% endif %}</p>
       </div>
       <div style="background: var(--gia-surface-2); padding: 1rem 1.25rem;">
-        <p class="gia-kicker" style="margin-bottom: 4px;">Second factor satisfied</p>
+        <p class="gia-kicker" style="margin-bottom: 4px;">Strong auth satisfied</p>
         <p style="font-size: 0.95rem; {% if auth_state.second_factor_satisfied %}color: #22c55e;{% else %}color: var(--gia-text);{% endif %} font-weight: 500;">{% if auth_state.second_factor_satisfied %}Yes{% else %}No{% endif %}</p>
       </div>
     </div>
@@ -83,16 +84,15 @@
   <div style="width: 280px; flex-shrink: 0;">
     <div class="box" style="padding: 1.25rem; margin-bottom: 1rem;">
       <p class="gia-kicker" style="margin-bottom: 0.5rem;">Manage in Authelia</p>
-      <p style="font-size: 0.825rem; color: var(--gia-text-muted); margin-bottom: 1rem;">Password and second-factor methods live in the identity layer, not inside this workspace.</p>
-      <a class="button is-link is-fullwidth is-small" href="{{ authelia_security_url }}" style="margin-bottom: 0.5rem;">Security settings</a>
-      <a class="button is-light is-fullwidth is-small" href="{{ authelia_two_factor_url }}">Two-factor settings</a>
+      <p style="font-size: 0.825rem; color: var(--gia-text-muted); margin-bottom: 1rem;">Password and sign-in methods live in the identity layer, not inside this workspace.</p>
+      <a class="button is-link is-fullwidth is-small" href="{{ authelia_security_url }}">Account settings</a>
     </div>
 
     <div class="box" style="padding: 1.25rem;">
       <p class="gia-kicker" style="margin-bottom: 0.5rem;">How this works</p>
-      <p style="font-size: 0.825rem; color: var(--gia-text-muted); margin-bottom: 0.75rem;">Authelia verifies your identity and whether a second factor is required for this app.</p>
+      <p style="font-size: 0.825rem; color: var(--gia-text-muted); margin-bottom: 0.75rem;">Authelia verifies your identity and whether stronger authentication is required for this app.</p>
       <p style="font-size: 0.825rem; color: var(--gia-text-muted); margin-bottom: 0.75rem;">This workspace accepts that verified identity and binds it to your local account.</p>
-      <p style="font-size: 0.825rem; color: var(--gia-text-muted);">One sign-in path across all apps. Each app decides independently whether 2FA is mandatory.</p>
+      <p style="font-size: 0.825rem; color: var(--gia-text-muted);">One sign-in path across all apps. Each app decides independently whether stronger authentication is mandatory.</p>
     </div>
   </div>
 

@@ -3,7 +3,7 @@ MODULES ?= core.tests
 TOKEN_USER ?= m
 STACK_ID_CLEAN := $(shell sid="$${GIA_STACK_ID:-$${STACK_ID:-}}"; sid=$$(printf "%s" "$$sid" | tr -cs 'a-zA-Z0-9._-' '-' | sed 's/^-*//; s/-*$$//'); printf "%s" "$$sid")
 STACK_SUFFIX := $(if $(STACK_ID_CLEAN),_$(STACK_ID_CLEAN),)
-APP_CONTAINER := gather$(STACK_SUFFIX)
+APP_CONTAINER := asgi-gather$(STACK_SUFFIX)
 LOCAL_LIBC := $(shell if ldd --version 2>&1 | head -n1 | tr '[:upper:]' '[:lower:]' | grep -q musl; then printf musl; else printf glibc; fi)
 LOCAL_VENV := $(if $(filter musl,$(LOCAL_LIBC)),env,genv)
 PRE_COMMIT_BIN := $(firstword $(wildcard $(LOCAL_VENV)/bin/pre-commit) $(wildcard genv/bin/pre-commit) $(wildcard env/bin/pre-commit))

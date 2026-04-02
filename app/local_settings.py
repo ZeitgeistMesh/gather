@@ -183,12 +183,14 @@ AUTHELIA_AUTH_PORTAL_URL = getenv("AUTHELIA_AUTH_PORTAL_URL", "https://auth.zm.i
 AUTHELIA_SECURITY_SETTINGS_URL = getenv(
     "AUTHELIA_SECURITY_SETTINGS_URL", "https://auth.zm.is/settings/security"
 )
-AUTHELIA_TWO_FACTOR_SETTINGS_URL = getenv(
-    "AUTHELIA_TWO_FACTOR_SETTINGS_URL",
-    "https://auth.zm.is/settings/two-factor-authentication",
-)
 AUTHELIA_REQUIRE_SECOND_FACTOR = (
     getenv("AUTHELIA_REQUIRE_SECOND_FACTOR", "false").lower() in trues
+)
+AUTHELIA_AUTO_CREATE_USERS = (
+    getenv("AUTHELIA_AUTO_CREATE_USERS", "true").lower() in trues
+)
+AUTHELIA_SESSION_COOKIE_NAME = (
+    getenv("AUTHELIA_SESSION_COOKIE_NAME", "authelia_session") or "authelia_session"
 )
 AUTHELIA_REMOTE_USER_HEADER = getenv("AUTHELIA_REMOTE_USER_HEADER", "HTTP_REMOTE_USER")
 AUTHELIA_REMOTE_GROUPS_HEADER = getenv(

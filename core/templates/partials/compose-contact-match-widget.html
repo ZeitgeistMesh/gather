@@ -7,7 +7,7 @@
 {% endif %}
 
 <div class="columns is-variable is-3" style="margin-bottom: 0;">
-  <div class="column is-5">
+  <div class="column is-4">
     <article class="box" style="padding: 0.75rem;">
       <h2 class="title is-6" style="margin-bottom: 0.6rem;">Create Or Link Identifier</h2>
       <form id="compose-contact-link-form" method="post" action="{% url 'compose_contact_match_widget' %}">
@@ -72,8 +72,8 @@
     </article>
   </div>
 
-  <div class="column is-7">
-    <article class="box" style="padding: 0.75rem;">
+  <div class="column is-8">
+    <section class="osint-table-shell gia-contact-match-results">
       <h2 class="title is-6" style="margin-bottom: 0.6rem;">Discovered Contacts</h2>
       {% if candidates %}
         <div id="discovered-contacts-shell" class="osint-table-shell">
@@ -144,7 +144,7 @@
             </p>
           </div>
 
-          <div class="table-container" style="max-height: 55vh; overflow-y: auto;">
+          <div class="table-container gia-contact-match-table-wrap">
             <table id="discovered-contacts-table" class="table is-fullwidth is-hoverable is-striped is-narrow is-size-7">
               <thead>
                 <tr>
@@ -260,7 +260,7 @@
       {% else %}
         <p class="has-text-grey is-size-7">No contacts discovered yet.</p>
       {% endif %}
-    </article>
+    </section>
   </div>
 </div>
 
@@ -442,6 +442,35 @@
 </script>
 
 <style>
+  .gia-contact-match-results {
+    padding: 0.9rem;
+  }
+  #discovered-contacts-shell {
+    border: 0;
+    border-radius: 0;
+    padding: 0;
+    background: transparent;
+  }
+  .gia-contact-match-table-wrap {
+    max-height: 55vh;
+    overflow-y: auto;
+    overflow-x: visible;
+  }
+  #discovered-contacts-table {
+    table-layout: fixed;
+  }
+  #discovered-contacts-table code {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+  #discovered-contacts-table td,
+  #discovered-contacts-table th {
+    vertical-align: top;
+  }
+  #discovered-contacts-table .buttons {
+    flex-wrap: wrap;
+  }
   #discovered-contacts-shell .osint-results-meta {
     display: flex; align-items: center; justify-content: space-between;
     gap: 0.5rem; flex-wrap: wrap; margin-bottom: 0.5rem;

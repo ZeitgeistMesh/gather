@@ -96,6 +96,39 @@
                 </details>
               </div>
             </div>
+            <details class="gia-command-help">
+              <summary class="gia-command-help-summary">
+                <span class="icon is-small"><i class="fa-solid fa-pen-to-square"></i></span>
+                <span>Edit saved data</span>
+              </summary>
+              <div class="gia-inline-help-panel gia-command-help-panel">
+                <form method="post" action="{{ page_url }}">
+                  {% csrf_token %}
+                  <input type="hidden" name="action" value="update_entry">
+                  <input type="hidden" name="entry_id" value="{{ entry.id }}">
+                  <div class="field">
+                    <label class="label is-size-7">Original</label>
+                    <div class="control">
+                      <textarea class="textarea is-small gia-readable-pre-anywhere" name="original_text" rows="6" required>{{ entry.original_text }}</textarea>
+                    </div>
+                    {% if entry.definition.entry_type == "session_log" %}
+                      <p class="help">One value keeps single-mode semantics. Multiple lines use the first value as the level and the remaining lines as readings.</p>
+                    {% elif entry.definition.entry_type == "boolean" %}
+                      <p class="help">Accepted values: y, yes, true, done, ya, ye, on, 1 and n, no, false, off, 0.</p>
+                    {% endif %}
+                  </div>
+                  {% if entry.can_edit_ai or entry.has_ai_output %}
+                    <div class="field">
+                      <label class="label is-size-7">AI text</label>
+                      <div class="control">
+                        <textarea class="textarea is-small gia-readable-pre-anywhere" name="transformed_text" rows="6">{{ entry.transformed_text }}</textarea>
+                      </div>
+                    </div>
+                  {% endif %}
+                  <button class="button is-small is-link is-light" type="submit">Save Changes</button>
+                </form>
+              </div>
+            </details>
           </article>
         </div>
       {% empty %}

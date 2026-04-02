@@ -681,6 +681,17 @@ class BusinessPlanInbox(LoginRequiredMixin, View):
             },
         )
 
+    def post(self, request):
+        action = str(request.POST.get("action") or "").strip()
+        if action == "delete":
+            document = get_object_or_404(
+                BusinessPlanDocument,
+                id=request.POST.get("doc_id"),
+                user=request.user,
+            )
+            document.delete()
+        return redirect("business_plan_inbox")
+
 
 class BusinessPlanEditor(LoginRequiredMixin, View):
     template_name = "pages/business-plan-editor.html"
@@ -699,6 +710,10 @@ class BusinessPlanEditor(LoginRequiredMixin, View):
 
     def post(self, request, doc_id):
         document = get_object_or_404(BusinessPlanDocument, id=doc_id, user=request.user)
+        action = str(request.POST.get("action") or "").strip()
+        if action == "delete":
+            document.delete()
+            return redirect("business_plan_inbox")
         document.title = str(request.POST.get("title") or document.title).strip()
         document.status = str(request.POST.get("status") or document.status).strip()
         document.content_markdown = str(request.POST.get("content_markdown") or "")

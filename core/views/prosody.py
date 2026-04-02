@@ -91,7 +91,9 @@ class ProsodyAuthBridge(View):
 
     def post(self, request: HttpRequest) -> HttpResponse:
         remote_addr = str(request.META.get("REMOTE_ADDR") or "").strip()
-        if remote_addr not in {"127.0.0.1", "::1"}:
+        # Unix-socket requests from the Prosody helper do not carry REMOTE_ADDR.
+        # Keep rejecting non-loopback TCP callers, but allow the local socket path.
+        if remote_addr and remote_addr not in {"127.0.0.1", "::1"}:
             return self._denied()
 
         expected_secret = str(getattr(settings, "XMPP_SECRET", "") or "").strip()

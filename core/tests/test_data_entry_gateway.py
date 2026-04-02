@@ -143,6 +143,36 @@ class DataEntryGatewayTests(TestCase):
         self.assertEqual("12.5", entry.original_text)
         self.assertEqual({"value": 12.5}, entry.structured_payload)
 
+    def test_boolean_auto_submit_accepts_falsy_tokens(self):
+        self._dispatch(".create consent boolean")
+        self._dispatch(".start consent")
+
+        rows = self._dispatch("No")
+
+        self.assertEqual(["Saved 'consent'."], rows)
+        entry = DataEntryEntry.objects.get(user=self.user)
+        self.assertEqual({"value": False}, entry.structured_payload)
+
+    def test_boolean_auto_submit_rejects_unrecognized_tokens(self):
+        self._dispatch(".create consent boolean")
+        self._dispatch(".start consent")
+
+        rows = self._dispatch("hi")
+
+        self.assertEqual(
+            [
+                "Expected a boolean value. Try yes/no, y/n, true/false, on/off, or 1/0."
+            ],
+            rows,
+        )
+        self.assertFalse(DataEntryEntry.objects.filter(user=self.user).exists())
+        self.assertTrue(
+            DataEntryRun.objects.filter(
+                user=self.user,
+                status=DataEntryRun.Status.COLLECTING,
+            ).exists()
+        )
+
     @patch("core.gateway.data_entry.hub_billing.record_usage_for_user")
     def test_create_definition_records_gather_definition_usage(
         self, mocked_record_usage
@@ -1614,7 +1644,7 @@ class DataEntryGatewayTests(TestCase):
             (
                 "did_not_do_it",
                 "bool",
-                ["nope"],
+                ["no"],
                 {"value": False},
             ),
             (
@@ -1960,6 +1990,17 @@ class SessionLogEdgeCaseTests(TestCase):
         # '.ha' → only helpall alias → not ambiguous at all
         result_ha = ambiguous_command_candidates(".ha")
         self.assertIsNone(result_ha)
+
+    def test_d_prefix_resolves_to_done_without_alias_noise(self):
+        from core.gateway.definitions import (
+            ambiguous_command_candidates,
+            resolve_command,
+        )
+
+        self.assertIsNone(ambiguous_command_candidates(".d"))
+        resolution = resolve_command(".d")
+        self.assertIsNotNone(resolution)
+        self.assertEqual("done", resolution.spec.name)
 
     def test_elitist_mode_reduces_response_to_dot(self):
         """In elitist mode, all gateway responses collapse to a single dot."""

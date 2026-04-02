@@ -22,7 +22,7 @@ name_with_stack() {
   fi
 }
 
-MANTICORE_CONTAINER="$(name_with_stack "manticore_gather")"
+MANTICORE_CONTAINER="$(name_with_stack "manticore-gather")"
 MANTICORE_CONFIG_FILE="${MANTICORE_CONFIG_FILE:-$ROOT_DIR/utilities/memory/manticore.conf}"
 MANTICORE_DATA_DIR="${MANTICORE_DATA_DIR:-$ROOT_DIR/.podman/gia_manticore_data}"
 MANTICORE_LOG_DIR="${MANTICORE_LOG_DIR:-$ROOT_DIR/.podman/gia_manticore_log}"
@@ -36,6 +36,7 @@ up() {
   podman run -d \
     --replace \
     --name "$MANTICORE_CONTAINER" \
+    --user "$(id -u):$(id -g)" \
     -p "${MANTICORE_MYSQL_PORT}:9306" \
     -p "${MANTICORE_HTTP_PORT}:9308" \
     -p "${MANTICORE_SPHINX_PORT}:9312" \

@@ -81,26 +81,31 @@ def main() -> int:
     app_db_basename = app_db_file.name
     sqlite_data_dir = abs_from(
         repo_root,
-        env.get("QUADLET_SQLITE_DATA_DIR", "./.podman/gather_sqlite_data"),
-        "./.podman/gather_sqlite_data",
+        env.get("QUADLET_SQLITE_DATA_DIR", "./.podman/gia_sqlite_data"),
+        "./.podman/gia_sqlite_data",
     )
     host_db_file = (sqlite_data_dir / app_db_basename).resolve()
     app_db_path_in_container = f"/conf/{app_db_basename}"
 
     redis_data_dir = abs_from(
         repo_root,
-        env.get("QUADLET_REDIS_DATA_DIR", "./.podman/gather_redis_data"),
-        "./.podman/gather_redis_data",
+        env.get("QUADLET_REDIS_DATA_DIR", "./.podman/gia_redis_data"),
+        "./.podman/gia_redis_data",
+    )
+    manticore_data_dir = abs_from(
+        repo_root,
+        env.get("QUADLET_MANTICORE_DATA_DIR", "./.podman/gia_manticore_data"),
+        "./.podman/gia_manticore_data",
     )
     manticore_run_dir = abs_from(
         repo_root,
-        env.get("QUADLET_MANTICORE_RUN_DIR", "./.podman/gather_manticore_run"),
-        "./.podman/gather_manticore_run",
+        env.get("QUADLET_MANTICORE_RUN_DIR", "./.podman/gia_manticore_run"),
+        "./.podman/gia_manticore_run",
     )
     whatsapp_data_dir = abs_from(
         repo_root,
-        env.get("QUADLET_WHATSAPP_DATA_DIR", "./.podman/gather_whatsapp_data"),
-        "./.podman/gather_whatsapp_data",
+        env.get("QUADLET_WHATSAPP_DATA_DIR", "./.podman/gia_whatsapp_data"),
+        "./.podman/gia_whatsapp_data",
     )
 
     vrun_dir = Path("/code/run") / stack_id if stack_id else Path("/code/run")
@@ -109,6 +114,7 @@ def main() -> int:
 
     for p in (
         redis_data_dir,
+        manticore_data_dir,
         manticore_run_dir,
         whatsapp_data_dir,
         sqlite_data_dir,
@@ -116,7 +122,14 @@ def main() -> int:
         signal_cli_dir,
     ):
         p.mkdir(parents=True, exist_ok=True)
-    sqlite_data_dir.chmod(0o777)
+    for p in (
+        sqlite_data_dir,
+        redis_data_dir,
+        manticore_data_dir,
+        manticore_run_dir,
+        whatsapp_data_dir,
+    ):
+        p.chmod(0o777)
     vrun_dir.chmod(0o770)
     if (
         app_db_file.resolve() != host_db_file
@@ -164,7 +177,7 @@ Wants=network-online.target
 
 [Container]
 Image=docker.io/library/redis:latest
-        ContainerName={with_stack("redis_gather")}
+        ContainerName={with_stack("redis-gather")}
 Pod={pod_ref}
 Volume={redis_conf}:/etc/redis.conf:ro
 Volume={redis_data_dir}:/data
@@ -188,7 +201,7 @@ Wants=network-online.target
 
 [Container]
 Image=docker.io/bbernhard/signal-cli-rest-api:latest
-ContainerName={with_stack("signal")}
+ContainerName={with_stack("signal-gather")}
 Pod={pod_ref}
 Volume={signal_cli_dir}:/home/.local/share/signal-cli
 Environment=MODE=json-rpc
@@ -210,9 +223,10 @@ Wants=network-online.target
 
 [Container]
 Image=docker.io/manticoresearch/manticore:latest
-ContainerName={with_stack("manticore_gather")}
+ContainerName={with_stack("manticore-gather")}
 Pod={pod_ref}
-Volume={abs_from(repo_root, env.get("QUADLET_MANTICORE_DATA_DIR", "./.podman/gather_manticore_data"), "./.podman/gather_manticore_data")}:/var/lib/manticore
+User={host_uid}:{host_gid}
+Volume={manticore_data_dir}:/var/lib/manticore
 Volume={manticore_run_dir}:/run/manticore
 Volume={manticore_run_dir}:/var/run/mysqld
 
@@ -280,7 +294,7 @@ WantedBy={target_ref}
 
     migration_unit = gather_container(
         "Gather Migration",
-        with_stack("migration_gather"),
+        with_stack("migration-gather"),
         "sh -c '. /venv/bin/activate && python manage.py migrate --noinput'",
         include_whatsapp=False,
         after=f"{unit_prefix}-redis.service {unit_prefix}-signal.service",
@@ -290,7 +304,7 @@ WantedBy={target_ref}
 
     collectstatic_unit = gather_container(
         "Gather Collectstatic",
-        with_stack("collectstatic_gather"),
+        with_stack("collectstatic-gather"),
         "sh -c '. /venv/bin/activate && python manage.py collectstatic --noinput'",
         include_whatsapp=False,
         after=f"{unit_prefix}-migration.service",
@@ -300,7 +314,7 @@ WantedBy={target_ref}
 
     app_unit = gather_container(
         "Gather App",
-        with_stack("gather"),
+        with_stack("asgi-gather"),
         "sh -c 'rm -f /var/run/asgi-gather.sock && . /venv/bin/activate && exec python -m hypercorn app.asgi:application --bind unix:/var/run/asgi-gather.sock --workers 1'",
         include_whatsapp=True,
         after=f"{unit_prefix}-collectstatic.service {unit_prefix}-redis.service {unit_prefix}-signal.service",
@@ -309,7 +323,7 @@ WantedBy={target_ref}
 
     ur_unit = gather_container(
         "Gather Unified Router",
-        with_stack("ur_gather"),
+        with_stack("ur-gather"),
         "sh -c '. /venv/bin/activate && python manage.py ur'",
         include_whatsapp=True,
         after=f"{unit_prefix}-collectstatic.service {unit_prefix}-redis.service {unit_prefix}-signal.service",
@@ -318,7 +332,7 @@ WantedBy={target_ref}
 
     scheduling_unit = gather_container(
         "Gather Scheduling",
-        with_stack("scheduling_gather"),
+        with_stack("scheduling-gather"),
         "sh -c '. /venv/bin/activate && python manage.py scheduling'",
         include_whatsapp=False,
         after=f"{unit_prefix}-collectstatic.service {unit_prefix}-redis.service {unit_prefix}-signal.service",

@@ -94,6 +94,90 @@ def _normalize_data_tag_name(value: str) -> str:
     return " ".join(str(value or "").strip().split()).lower()
 
 
+def _clean_entry_text(value: str) -> str:
+    return str(value or "").strip()
+
+
+def _session_log_payload_from_text(entry, original_text: str) -> dict:
+    lines = [line.strip() for line in str(original_text or "").splitlines() if line.strip()]
+    if not lines:
+        raise ValueError("Session log data cannot be empty.")
+
+    try:
+        numbers = [float(line) for line in lines]
+    except ValueError as exc:
+        raise ValueError("Session log values must be numeric.") from exc
+
+    existing_payload = dict(getattr(entry, "structured_payload", {}) or {})
+    existing_groups = list(existing_payload.get("groups") or [])
+    existing_reading_count = sum(
+        len(list(group.get("readings") or [])) for group in existing_groups
+    )
+
+    if existing_groups and existing_reading_count == len(numbers):
+        offset = 0
+        groups = []
+        for group in existing_groups:
+            readings = list(group.get("readings") or [])
+            count = len(readings)
+            if count <= 0:
+                continue
+            groups.append(
+                {
+                    "level": float(group.get("level") or 0.0),
+                    "readings": numbers[offset : offset + count],
+                }
+            )
+            offset += count
+        if groups:
+            return {
+                "groups": groups,
+                "total_readings": existing_reading_count,
+            }
+
+    if len(numbers) == 1:
+        default_level = 0.0
+        if len(existing_groups) == 1:
+            default_level = float(existing_groups[0].get("level") or 0.0)
+        return {
+            "groups": [{"level": default_level, "readings": [numbers[0]]}],
+            "total_readings": 1,
+        }
+
+    readings = numbers[1:]
+    if not readings:
+        raise ValueError(
+            "Session logs need at least one reading after the level, or a single reading in single mode."
+        )
+    return {
+        "groups": [{"level": numbers[0], "readings": readings}],
+        "total_readings": len(readings),
+    }
+
+
+def _updated_payload_for_entry(entry, *, original_text: str, transformed_text: str) -> dict:
+    entry_type = str(entry.definition.entry_type or "").strip()
+    if entry_type in {
+        DataEntryDefinition.EntryType.INTEGER,
+        DataEntryDefinition.EntryType.FLOAT,
+    }:
+        is_numeric, _value = data_entry_gateway._validate_numeric(entry_type, original_text)
+        if not is_numeric:
+            raise ValueError(
+                f"Expected a {entry.definition.get_entry_type_display().lower()} value."
+            )
+    elif entry_type == DataEntryDefinition.EntryType.BOOLEAN:
+        if data_entry_gateway._parse_bool(original_text) is None:
+            raise ValueError(data_entry_gateway.boolean_value_error_feedback())
+    elif entry_type == DataEntryDefinition.EntryType.SESSION_LOG:
+        return _session_log_payload_from_text(entry, original_text)
+    return data_entry_gateway._build_structured_payload(
+        entry.run,
+        original_text,
+        transformed_text,
+    )
+
+
 def _entries_for_group(user, group, *, query: str = ""):
     queryset = (
         DataEntryEntry.objects.filter(user=user, definition__group=group)
@@ -110,6 +194,11 @@ def _entries_for_group(user, group, *, query: str = ""):
             str(getattr(row, "transformed_text", "") or "").strip()
             and str(getattr(row, "transformed_text", "") or "").strip()
             != str(getattr(row, "original_text", "") or "").strip()
+        )
+        row.can_edit_ai = bool(
+            data_entry_gateway.entry_type_supports_ai(
+                str(getattr(row.definition, "entry_type", "") or "")
+            )
         )
         row.tag_rows = list(row.tags.all())
     return rows
@@ -599,7 +688,7 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
         },
         {
             "label": "Boolean",
-            "details": "Yes/no question. Saves immediately after any response. Truthy: y, yes, true, done, ya, ye, 1. Everything else is falsy. AI is not available.",
+            "details": "Yes/no question. Saves immediately after a recognized boolean response. Accepts y, yes, true, done, ya, ye, on, 1 and n, no, false, off, 0. AI is not available.",
         },
         {
             "label": "Image",
@@ -1427,6 +1516,48 @@ class DataEntryDataPage(LoginRequiredMixin, View):
                 },
             )
             messages.success(request, f"Saved tag '{name}'.")
+            return redirect("data_entry_group_data", group_id=group.id)
+        if action == "update_entry":
+            entry = get_object_or_404(
+                DataEntryEntry.objects.select_related("definition", "run"),
+                id=request.POST.get("entry_id"),
+                user=request.user,
+                definition__group=group,
+            )
+            original_text = _clean_entry_text(request.POST.get("original_text"))
+            if not original_text:
+                messages.error(request, "Original data cannot be empty.")
+                return redirect("data_entry_group_data", group_id=group.id)
+
+            if data_entry_gateway.entry_type_supports_ai(entry.definition.entry_type):
+                transformed_text = _clean_entry_text(
+                    request.POST.get("transformed_text")
+                ) or original_text
+            else:
+                transformed_text = original_text
+
+            try:
+                structured_payload = _updated_payload_for_entry(
+                    entry,
+                    original_text=original_text,
+                    transformed_text=transformed_text,
+                )
+            except ValueError as exc:
+                messages.error(request, str(exc))
+                return redirect("data_entry_group_data", group_id=group.id)
+
+            entry.original_text = original_text
+            entry.transformed_text = transformed_text
+            entry.structured_payload = structured_payload
+            entry.save(
+                update_fields=[
+                    "original_text",
+                    "transformed_text",
+                    "structured_payload",
+                    "updated_at",
+                ]
+            )
+            messages.success(request, "Updated gather data.")
             return redirect("data_entry_group_data", group_id=group.id)
         if action == "delete_tag":
             tag = get_object_or_404(

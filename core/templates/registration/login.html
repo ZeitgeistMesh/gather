@@ -1,25 +1,19 @@
 {% extends "base.html" %}
-{% load static %}
-{% load crispy_forms_tags %}
+
+{% block browser_title %}Sign In · {{ settings.APP_NAME }}{% endblock %}
 
 {% block content %}
-  <section class="hero is-fullheight">
-    <div class="hero-body">
-      <div class="container">
-        <div class="columns is-centered">
-          <div class="column is-5-tablet is-5-desktop is-4-widescreen">
-            <form method="POST" class="box">
-              {% csrf_token %}
-              {{ form|crispy }}
-              <div class="field">
-                <button class="button">
-                  Login
-                </button>
-              </div>
-            </form>
-          </div>
+  <div class="columns is-centered">
+    <div class="column is-6-tablet is-5-desktop">
+      <div class="box">
+        <p class="is-size-7 has-text-grey mb-2">Shared identity</p>
+        <h1 class="title is-3">Sign in with Authelia</h1>
+        <p class="subtitle is-6">{{ settings.APP_NAME }} uses the shared auth layer for login, identity headers, and strong-auth enforcement.</p>
+        <div class="buttons mt-5">
+          <a class="button is-link" href="{% url 'auth_login' %}?next={{ request.GET.next|default:'/' }}">Continue to auth.zm.is</a>
+          <a class="button is-light" href="{% url 'home' %}">Back</a>
         </div>
       </div>
     </div>
-  </section>
+  </div>
 {% endblock %}

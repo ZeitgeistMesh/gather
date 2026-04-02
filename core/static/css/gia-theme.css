@@ -574,6 +574,14 @@ a.panel-block:hover {
 
 .gia-app-switcher {
   position: relative;
+  flex: 0 0 auto;
+}
+
+.gia-app-switcher .dropdown-menu {
+  left: auto;
+  right: 0;
+  inset-inline-start: auto;
+  inset-inline-end: 0;
 }
 
 .gia-app-switcher-trigger.button {
@@ -620,7 +628,8 @@ a.panel-block:hover {
 }
 
 .gia-app-switcher-menu {
-  min-width: min(32rem, calc(100vw - 2rem));
+  width: min(32rem, calc(100vw - 2rem));
+  min-width: 0;
   border-radius: 1.1rem;
   padding: 0.4rem;
   max-height: min(30rem, 72vh);
@@ -634,7 +643,7 @@ a.panel-block:hover {
 
 .gia-app-switcher-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.55rem;
   margin-top: 0.55rem;
 }

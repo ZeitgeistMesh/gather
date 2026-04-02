@@ -8,6 +8,8 @@ from django.urls import reverse
 
 from core.models import (
     AI,
+    BusinessPlanDocument,
+    BusinessPlanRevision,
     DataEntryDefinition,
     DataEntryEntry,
     DataEntryEntryTag,
@@ -1486,6 +1488,92 @@ class OpenCodeSettingsPageTests(TestCase):
         self.assertFalse(DataEntryEntryTag.objects.filter(id=tag.id).exists())
         self.assertNotContains(response, "brief · Original")
 
+    def test_can_edit_saved_group_data_from_group_data_page(self):
+        group = self._default_group()
+        definition = DataEntryDefinition.objects.create(
+            user=self.user,
+            group=group,
+            name="manual",
+            normalized_name="manual",
+            entry_type=DataEntryDefinition.EntryType.MANUAL_TEXT,
+        )
+        run = DataEntryRun.objects.create(
+            user=self.user,
+            definition=definition,
+            status=DataEntryRun.Status.SUBMITTED,
+        )
+        entry = DataEntryEntry.objects.create(
+            user=self.user,
+            definition=definition,
+            run=run,
+            original_text="raw text",
+            transformed_text="ai text",
+            structured_payload={"text": "raw text", "transformed_text": "ai text"},
+        )
+
+        response = self.client.post(
+            reverse("data_entry_group_data", kwargs={"group_id": group.id}),
+            {
+                "action": "update_entry",
+                "entry_id": str(entry.id),
+                "original_text": "updated raw",
+                "transformed_text": "updated ai",
+            },
+            follow=True,
+        )
+
+        self.assertEqual(200, response.status_code)
+        entry.refresh_from_db()
+        self.assertEqual("updated raw", entry.original_text)
+        self.assertEqual("updated ai", entry.transformed_text)
+        self.assertEqual(
+            {"text": "updated raw", "transformed_text": "updated ai"},
+            entry.structured_payload,
+        )
+        self.assertContains(response, "Updated gather data.")
+
+    def test_group_data_edit_rejects_unrecognized_boolean_values(self):
+        group = self._default_group()
+        definition = DataEntryDefinition.objects.create(
+            user=self.user,
+            group=group,
+            name="consent",
+            normalized_name="consent",
+            entry_type=DataEntryDefinition.EntryType.BOOLEAN,
+        )
+        run = DataEntryRun.objects.create(
+            user=self.user,
+            definition=definition,
+            status=DataEntryRun.Status.SUBMITTED,
+        )
+        entry = DataEntryEntry.objects.create(
+            user=self.user,
+            definition=definition,
+            run=run,
+            original_text="yes",
+            transformed_text="yes",
+            structured_payload={"value": True},
+        )
+
+        response = self.client.post(
+            reverse("data_entry_group_data", kwargs={"group_id": group.id}),
+            {
+                "action": "update_entry",
+                "entry_id": str(entry.id),
+                "original_text": "hi",
+            },
+            follow=True,
+        )
+
+        self.assertEqual(200, response.status_code)
+        entry.refresh_from_db()
+        self.assertEqual("yes", entry.original_text)
+        self.assertEqual({"value": True}, entry.structured_payload)
+        self.assertContains(
+            response,
+            "Expected a boolean value. Try yes/no, y/n, true/false, on/off, or 1/0.",
+        )
+
     def test_can_add_gather_group_from_gather_root(self):
         self._default_group()
 
@@ -1967,3 +2055,71 @@ class OpenCodeSettingsPageTests(TestCase):
         self.assertEqual(200, response.status_code)
         definition.refresh_from_db()
         self.assertEqual("every 30 minutes", definition.schedule_expression)
+
+    def test_business_plan_inbox_can_delete_document(self):
+        document = BusinessPlanDocument.objects.create(
+            user=self.user,
+            source_service="xmpp",
+            source_channel_identifier="room@example.test",
+            title="Plan A",
+            status="draft",
+            content_markdown="Draft",
+        )
+
+        response = self.client.post(
+            reverse("business_plan_inbox"),
+            {"action": "delete", "doc_id": str(document.id)},
+            follow=True,
+        )
+
+        self.assertEqual(200, response.status_code)
+        self.assertFalse(BusinessPlanDocument.objects.filter(id=document.id).exists())
+
+    def test_business_plan_editor_can_delete_document(self):
+        document = BusinessPlanDocument.objects.create(
+            user=self.user,
+            source_service="xmpp",
+            source_channel_identifier="room@example.test",
+            title="Plan B",
+            status="draft",
+            content_markdown="Draft",
+        )
+        BusinessPlanRevision.objects.create(
+            document=document,
+            editor_user=self.user,
+            content_markdown="Draft",
+            structured_payload={},
+        )
+
+        response = self.client.post(
+            reverse("business_plan_editor", kwargs={"doc_id": document.id}),
+            {"action": "delete"},
+            follow=True,
+        )
+
+        self.assertEqual(200, response.status_code)
+        self.assertFalse(BusinessPlanDocument.objects.filter(id=document.id).exists())
+        self.assertFalse(
+            BusinessPlanRevision.objects.filter(document_id=document.id).exists()
+        )
+
+    def test_session_page_route_is_not_accessible(self):
+        response = self.client.get(reverse("sessions", kwargs={"type": "page"}))
+
+        self.assertEqual(404, response.status_code)
+
+    def test_session_create_route_for_page_type_is_not_accessible(self):
+        response = self.client.get(
+            reverse("session_create", kwargs={"type": "page"})
+        )
+
+        self.assertEqual(404, response.status_code)
+
+    def test_data_menu_no_longer_links_to_session_page(self):
+        group = self._default_group()
+        response = self.client.get(
+            reverse("data_entry_group_settings", kwargs={"group_id": group.id})
+        )
+
+        self.assertEqual(200, response.status_code)
+        self.assertNotContains(response, reverse("sessions", kwargs={"type": "page"}))

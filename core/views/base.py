@@ -24,7 +24,7 @@ class Home(View):
 
 class Signup(CreateView):
     form_class = NewUserForm
-    success_url = reverse_lazy("auth_login")
+    success_url = reverse_lazy("login")
     template_name = "registration/signup.html"
 
     def form_valid(self, form):

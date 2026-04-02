@@ -41,9 +41,9 @@ notify() {
 }
 
 CONTAINERS=(
-  "$(name_with_stack "gather")"
-  "$(name_with_stack "ur_gather")"
-  "$(name_with_stack "scheduling_gather")"
+  "$(name_with_stack "asgi-gather")"
+  "$(name_with_stack "ur-gather")"
+  "$(name_with_stack "scheduling-gather")"
 )
 
 declare -A LAST_STATE

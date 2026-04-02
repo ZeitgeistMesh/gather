@@ -544,9 +544,6 @@ def resolve_command(
             continue
         if spec.name.startswith(token):
             candidates.append((spec, spec.name))
-        for alias in spec.aliases:
-            if alias.startswith(token):
-                candidates.append((spec, alias))
     deduped: dict[str, tuple[CommandDefinition, str]] = {}
     for spec, alias in candidates:
         deduped.setdefault(spec.name, (spec, alias))
@@ -599,16 +596,15 @@ def ambiguous_command_candidates(
         for alias in spec.aliases:
             if alias == token and arg_count_matches(spec, arg_count):
                 return None
-    # Collect all commands whose name or alias starts with the token
+    # Collect all commands whose primary name starts with the token.
+    # Aliases must match exactly; prefix-matching aliases makes short commands like
+    # `.d` collide with unrelated alias families such as `.draft` and `.dismiss`.
     deduped: dict[str, None] = {}
     for spec in definitions:
         if not arg_count_matches(spec, arg_count):
             continue
         if spec.name.startswith(token):
             deduped[spec.name] = None
-        for alias in spec.aliases:
-            if alias.startswith(token):
-                deduped[spec.name] = None
     if len(deduped) > 1:
         candidates_list = sorted(deduped.keys())
         # Remove exempt commands from the ambiguity set — they always resolve on their own.
@@ -727,9 +723,6 @@ def find_help_command(
     for spec in BUILTIN_COMMAND_DEFINITIONS:
         if spec.name.startswith(key):
             candidates.setdefault(spec.name, spec)
-        for alias in spec.aliases:
-            if alias.startswith(key):
-                candidates.setdefault(spec.name, spec)
 
     if not candidates:
         return None
@@ -787,7 +780,7 @@ COMMAND_HELP_PAGES: dict[str, list[str]] = {
         "  bullet, bullets     — one bullet per message, .done to save",
         "  int, integer        — one whole number, saves immediately",
         "  float               — one decimal number, saves immediately",
-        "  boolean, bool       — yes/no, saves immediately",
+        "  boolean, bool       — yes/no, saves immediately; accepts y/yes/true/1 and n/no/false/0",
         "  session_log         — multi-reading log with adjustable levels",
         "",
         "Schedule (optional):",

@@ -70,7 +70,7 @@ class AutheliaLoginRedirectView(View):
 
 
 class AutheliaSecurityView(LoginRequiredMixin, View):
-    template_name = "pages/security-2fa.html"
+    template_name = "pages/security-account.html"
 
     def get(self, request, *args, **kwargs):
         auth_state = get_authelia_state(request)
@@ -82,10 +82,6 @@ class AutheliaSecurityView(LoginRequiredMixin, View):
                 "authelia_security_url": _authelia_settings_url(
                     "AUTHELIA_SECURITY_SETTINGS_URL",
                     "/settings/security",
-                ),
-                "authelia_two_factor_url": _authelia_settings_url(
-                    "AUTHELIA_TWO_FACTOR_SETTINGS_URL",
-                    "/settings/two-factor-authentication",
                 ),
             },
         )

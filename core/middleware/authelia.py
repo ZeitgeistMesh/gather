@@ -72,6 +72,10 @@ def _access_denied_state(
 
 
 
+def _auto_create_enabled() -> bool:
+    return bool(getattr(settings, "AUTHELIA_AUTO_CREATE_USERS", True))
+
+
 def _sync_privileges(user, remote_groups):
     groups = {str(i or '').strip() for i in remote_groups if str(i or '').strip()}
     superuser_groups = {
@@ -112,6 +116,15 @@ def _resolve_user(remote_user: str, remote_email: str, remote_name: str):
                 remote_user=remote_user,
                 remote_email=remote_email,
                 payload=payload,
+            )
+        if not _auto_create_enabled():
+            return None, _access_denied_state(
+                remote_user=remote_user,
+                remote_email=remote_email,
+                payload={
+                    "error": "user_not_found",
+                    "project": payload.get("project"),
+                },
             )
         first_name, last_name = _name_parts(remote_name)
         user = User.objects.create(
@@ -166,6 +179,16 @@ def clear_authelia_session_state(request) -> None:
         SESSION_SECOND_FACTOR_KEY,
     ):
         request.session.pop(key, None)
+
+
+def _authelia_session_cookie_present(request) -> bool:
+    cookie_name = (
+        str(
+            getattr(settings, "AUTHELIA_SESSION_COOKIE_NAME", "authelia_session") or ""
+        ).strip()
+        or "authelia_session"
+    )
+    return bool(_clean(request.COOKIES.get(cookie_name)))
 
 
 def get_authelia_state(request) -> dict[str, Any]:
@@ -238,6 +261,9 @@ class AutheliaHeaderMiddleware:
                 request.user.is_authenticated
                 and request.session.get(SESSION_SOURCE_KEY) == SESSION_SOURCE_AUTHELIA
             ):
+                if _authelia_session_cookie_present(request):
+                    request.authelia_state = get_authelia_state(request)
+                    return self.get_response(request)
                 logout(request)
                 clear_authelia_session_state(request)
             request.authelia_state = get_authelia_state(request)

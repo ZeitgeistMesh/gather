@@ -85,7 +85,15 @@
                 <td>{{ doc.revision_count }}</td>
                 <td>{{ doc.updated_at }}</td>
                 <td>
-                  <a class="button is-small is-link is-light" href="{% url 'business_plan_editor' doc_id=doc.id %}">Open</a>
+                  <div class="buttons are-small mb-0">
+                    <a class="button is-small is-link is-light" href="{% url 'business_plan_editor' doc_id=doc.id %}">Open</a>
+                    <form method="post" onsubmit="return confirm('Delete {{ doc.title|escapejs }}?');">
+                      {% csrf_token %}
+                      <input type="hidden" name="action" value="delete">
+                      <input type="hidden" name="doc_id" value="{{ doc.id }}">
+                      <button class="button is-small is-danger is-light" type="submit">Delete</button>
+                    </form>
+                  </div>
                 </td>
               </tr>
             {% empty %}

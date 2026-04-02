@@ -432,9 +432,6 @@
                 <a class="navbar-item{% if request.resolver_match.url_name == 'live_state' %} is-current-route{% endif %}" href="{% url 'live_state' %}">
                   Live State
                 </a>
-                <a class="navbar-item" href="{% url 'sessions' type='page' %}">
-                  Sessions
-                </a>
                 <a class="navbar-item{% if request.resolver_match.url_name == 'business_plan_inbox' or request.resolver_match.url_name == 'business_plan_editor' %} is-current-route{% endif %}" href="{% url 'business_plan_inbox' %}">
                   Business Plans
                 </a>

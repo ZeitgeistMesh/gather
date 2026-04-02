@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from django.conf import settings
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 from unittest.mock import patch
 
@@ -90,14 +90,50 @@ class AutheliaSSOTests(TestCase):
         self.assertEqual(200, response.status_code)
         self.assertEqual(str(self.user.pk), self.client.session.get("_auth_user_id"))
 
+    @override_settings(AUTHELIA_AUTO_CREATE_USERS=False)
+    @patch("core.middleware.authelia.hub_billing.fetch_entitlements_for_identity")
+    def test_auto_create_can_be_disabled_for_entitled_remote_user(
+        self, fetch_entitlements
+    ):
+        fetch_entitlements.return_value = {
+            "ok": True,
+            "project": {"name": "Gather", "url": "https://gather.zm.is/"},
+        }
+
+        response = self.client.get(
+            reverse("home"),
+            HTTP_REMOTE_USER="new-user",
+            HTTP_REMOTE_EMAIL="new-user@example.com",
+        )
+
+        self.assertEqual(403, response.status_code)
+        self.assertContains(
+            response, "does not have a linked local account", status_code=403
+        )
+        self.assertFalse(User.objects.filter(username="new-user").exists())
+
     def test_loopback_hosts_are_allowed_for_internal_bridges(self):
         self.assertIn("localhost", settings.ALLOWED_HOSTS)
         self.assertIn("127.0.0.1", settings.ALLOWED_HOSTS)
         self.assertIn("::1", settings.ALLOWED_HOSTS)
 
+    def test_security_page_keeps_authelia_session_when_headers_are_temporarily_absent(self):
+        self.client.force_login(self.user)
+        session = self.client.session
+        session["_auth_source"] = "authelia"
+        session["_authelia_username"] = self.user.username
+        session["_authelia_second_factor"] = True
+        session.save()
+        self.client.cookies["authelia_session"] = "present"
+
+        response = self.client.get(reverse("security_account"))
+
+        self.assertEqual(200, response.status_code)
+        self.assertContains(response, "Account")
+
     def test_security_page_reports_authelia_state(self):
         response = self.client.get(
-            reverse("security_2fa"),
+            reverse("security_account"),
             HTTP_REMOTE_USER="m",
             HTTP_REMOTE_GROUPS="admins",
             HTTP_REMOTE_NAME="M",
@@ -105,18 +141,14 @@ class AutheliaSSOTests(TestCase):
         )
         self.assertEqual(200, response.status_code)
         self.assertContains(response, "Session protected.")
-        self.assertContains(response, "Second factor required")
-        self.assertContains(response, "Second factor satisfied")
+        self.assertContains(response, "Strong auth required")
+        self.assertContains(response, "Strong auth satisfied")
         self.assertContains(response, "m@example.com")
         self.assertContains(response, "https://auth.zm.is/settings/security")
-        self.assertContains(
-            response,
-            "https://auth.zm.is/settings/two-factor-authentication",
-        )
         if getattr(settings, "AUTHELIA_REQUIRE_SECOND_FACTOR", True):
-            self.assertContains(response, "Second-factor requirement satisfied.")
+            self.assertContains(response, "Strong-auth requirement satisfied.")
         else:
             self.assertContains(
                 response,
-                "This app does not currently require a second factor.",
+                "This app does not currently require stronger authentication.",
             )

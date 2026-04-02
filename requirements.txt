@@ -17,10 +17,6 @@ orjson==3.10.18
 msgpack==1.1.0
 apscheduler==3.11.0
 watchfiles==1.0.5
-django-otp==1.6.0
-django-two-factor-auth==1.17.0
-django-otp-yubikey==1.1.0
-phonenumbers==8.13.55
 qrcode==7.4.2
 pydantic==2.11.5
 redis==6.2.0

@@ -18,15 +18,15 @@ name_with_stack() {
 
 POD_NAME="$(name_with_stack "gather")"
 
-REDIS_CONTAINER="$(name_with_stack "redis_gather")"
-SIGNAL_CONTAINER="$(name_with_stack "signal")"
-MANTICORE_CONTAINER="$(name_with_stack "manticore_gather")"
-MIGRATION_CONTAINER="$(name_with_stack "migration_gather")"
-COLLECTSTATIC_CONTAINER="$(name_with_stack "collectstatic_gather")"
-APP_CONTAINER="$(name_with_stack "gather")"
-UR_CONTAINER="$(name_with_stack "ur_gather")"
-SCHED_CONTAINER="$(name_with_stack "scheduling_gather")"
-PROSODY_CONTAINER="$(name_with_stack "prosody_gather")"
+REDIS_CONTAINER="$(name_with_stack "redis-gather")"
+SIGNAL_CONTAINER="$(name_with_stack "signal-gather")"
+MANTICORE_CONTAINER="$(name_with_stack "manticore-gather")"
+MIGRATION_CONTAINER="$(name_with_stack "migration-gather")"
+COLLECTSTATIC_CONTAINER="$(name_with_stack "collectstatic-gather")"
+APP_CONTAINER="$(name_with_stack "asgi-gather")"
+UR_CONTAINER="$(name_with_stack "ur-gather")"
+SCHED_CONTAINER="$(name_with_stack "scheduling-gather")"
+PROSODY_CONTAINER="$(name_with_stack "prosody-gather")"
 
 REDIS_DATA_DIR="${QUADLET_REDIS_DATA_DIR:-$ROOT_DIR/.podman/gia_redis_data}"
 MANTICORE_DATA_DIR="${QUADLET_MANTICORE_DATA_DIR:-$ROOT_DIR/.podman/gia_manticore_data}"
@@ -91,7 +91,8 @@ require_podman() {
 
 ensure_dirs() {
   mkdir -p "$REDIS_DATA_DIR" "$MANTICORE_DATA_DIR" "$MANTICORE_RUN_DIR" "$WHATSAPP_DATA_DIR" "$SQLITE_DATA_DIR" "$VRUN_DIR" "$ROOT_DIR/signal-cli-config" "$PROSODY_CERTS_DIR" "$PROSODY_DATA_DIR" "$PROSODY_LOGS_DIR"
-  chmod 0777 "$SQLITE_DATA_DIR" "$MANTICORE_RUN_DIR" 2>/dev/null || true
+  chmod 0777 "$SQLITE_DATA_DIR" "$REDIS_DATA_DIR" "$MANTICORE_DATA_DIR" "$MANTICORE_RUN_DIR" "$WHATSAPP_DATA_DIR" 2>/dev/null || true
+  chmod 0770 "$PROSODY_CERTS_DIR" "$PROSODY_DATA_DIR" "$PROSODY_LOGS_DIR" 2>/dev/null || true
   chmod 0770 "$VRUN_DIR" 2>/dev/null || true
 }
 
@@ -255,6 +256,7 @@ start_stack() {
     --name "$MANTICORE_CONTAINER" \
     --pod "$POD_NAME" \
     --cpus "0.3" \
+    --user "$(id -u):$(id -g)" \
     -v "$MANTICORE_DATA_DIR:/var/lib/manticore" \
     -v "$MANTICORE_RUN_DIR:/run/manticore" \
     -v "$MANTICORE_RUN_DIR:/var/run/mysqld" \

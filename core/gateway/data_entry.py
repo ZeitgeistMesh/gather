@@ -2877,11 +2877,23 @@ def _render_fragment_text(run: DataEntryRun) -> str:
     return "\n".join(str(row.text or "") for row in rows).strip()
 
 
-_BOOL_TRUTHY = {"y", "1", "yes", "true", "done", "ya", "ye"}
+_BOOL_TRUTHY = {"y", "1", "yes", "true", "done", "ya", "ye", "on"}
+_BOOL_FALSY = {"n", "0", "no", "false", "off"}
 
 
-def _parse_bool(value: str) -> bool:
-    return value.strip().lower() in _BOOL_TRUTHY
+def _parse_bool(value: str) -> bool | None:
+    normalized = str(value or "").strip().lower()
+    if not normalized:
+        return None
+    if normalized in _BOOL_TRUTHY:
+        return True
+    if normalized in _BOOL_FALSY:
+        return False
+    return None
+
+
+def boolean_value_error_feedback() -> str:
+    return "Expected a boolean value. Try yes/no, y/n, true/false, on/off, or 1/0."
 
 
 def _validate_numeric(entry_type: str, value: str) -> tuple[bool, str]:
@@ -2931,7 +2943,10 @@ def _build_structured_payload(
     if entry_type == DataEntryDefinition.EntryType.FLOAT:
         return {"value": float(original_text.strip())}
     if entry_type == DataEntryDefinition.EntryType.BOOLEAN:
-        return {"value": _parse_bool(original_text)}
+        bool_value = _parse_bool(original_text)
+        if bool_value is None:
+            raise ValueError(boolean_value_error_feedback())
+        return {"value": bool_value}
     if entry_type in {
         DataEntryDefinition.EntryType.BULLET_POINTS,
         DataEntryDefinition.EntryType.BULLET_POINTS_AI,
@@ -3475,6 +3490,14 @@ async def append_fragment(
             ],
             response_kinds=["error"],
         )
+    if run.definition.entry_type == DataEntryDefinition.EntryType.BOOLEAN:
+        bool_value = _parse_bool(body)
+        if bool_value is None:
+            return DataEntryActionResult(
+                handled=True,
+                responses=[boolean_value_error_feedback()],
+                response_kinds=["error"],
+            )
 
     if run.definition.entry_type == DataEntryDefinition.EntryType.SESSION_LOG:
         text_stripped = body.strip()

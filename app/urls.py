@@ -18,9 +18,8 @@ from django.conf import settings
 from django.conf.urls.static import static
 from django.contrib import admin
 from django.contrib.auth.views import LogoutView
-from django.urls import include, path
+from django.urls import path
 from django.views.generic import RedirectView
-from two_factor.urls import urlpatterns as tf_urls
 
 from core.views import (
     auth as auth_views,
@@ -61,10 +60,6 @@ urlpatterns = [
     path("", base.Home.as_view(), name="home"),
     path("admin/", admin.site.urls),
     path(
-        "account/two_factor/",
-        RedirectView.as_view(pattern_name="security_2fa", permanent=False),
-    ),
-    path(
         "account/login/",
         auth_views.AutheliaLoginRedirectView.as_view(),
         name="auth_login",
@@ -72,21 +67,12 @@ urlpatterns = [
     path(
         "accounts/login/",
         RedirectView.as_view(pattern_name="auth_login", permanent=False),
+        name="login",
     ),
     path(
-        "account/two_factor/setup/",
-        RedirectView.as_view(pattern_name="security_2fa", permanent=False),
+        "accounts/security/",
+        RedirectView.as_view(pattern_name="security_account", permanent=False),
     ),
-    path(
-        "account/two_factor/backup/tokens/",
-        RedirectView.as_view(pattern_name="security_2fa", permanent=False),
-    ),
-    path(
-        "account/two_factor/disable/",
-        RedirectView.as_view(pattern_name="security_2fa", permanent=False),
-    ),
-    # 2FA login urls
-    path("", include(tf_urls)),
     path("accounts/signup/", base.Signup.as_view(), name="signup"),
     path("accounts/logout/", LogoutView.as_view(), name="logout"),
     # Notifications
@@ -125,9 +111,9 @@ urlpatterns = [
         RedirectView.as_view(pattern_name="permission_settings", permanent=False),
     ),
     path(
-        "settings/security/2fa/",
+        "settings/security/account/",
         auth_views.AutheliaSecurityView.as_view(),
-        name="security_2fa",
+        name="security_account",
     ),
     path(
         "settings/accessibility/",

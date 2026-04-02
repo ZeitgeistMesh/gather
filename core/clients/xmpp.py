@@ -2550,11 +2550,6 @@ class XMPPComponent(ComponentXMPP):
             for item in attachments
             if str(item.get("url") or "").strip()
         ]
-        if attachment_urls_for_body:
-            joined_urls = "\n".join(attachment_urls_for_body).strip()
-            if str(relay_body or "").strip() == joined_urls:
-                relay_body = ""
-                body = ""
 
         self.log.debug("Extracted %s attachments from XMPP message", len(attachments))
         # Log extracted information with variable name annotations
