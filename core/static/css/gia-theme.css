@@ -1111,6 +1111,22 @@ html.gia-has-workspace-root {
   overflow: auto;
 }
 
+.gia-contact-match-table-wrap {
+  overflow-x: clip;
+}
+
+.gia-contact-match-table-wrap table {
+  table-layout: fixed;
+}
+
+.gia-contact-match-table-wrap td,
+.gia-contact-match-table-wrap th,
+.gia-contact-match-table-wrap code {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
 .gia-badge,
 .task-ui-badge {
   border: 1px solid var(--gia-border) !important;

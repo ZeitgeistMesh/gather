@@ -1,3 +1,4 @@
+import xml.etree.ElementTree as ET
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -5,8 +6,8 @@ from asgiref.sync import async_to_sync
 from django.test import TestCase, override_settings
 from slixmpp.plugins.xep_0356.permissions import MessagePermission
 
-from core.clients.xmpp import XMPPComponent
-from core.models import Person, PersonIdentifier, User
+from core.clients.xmpp import XMPPComponent, _resolve_reply_target_from_text_hint
+from core.models import ChatSession, Message, Person, PersonIdentifier, User
 
 
 @override_settings(
@@ -137,6 +138,7 @@ class XMPPCarbonTests(TestCase):
             attachment_filename="demo.png",
             attachment_content_type="image/png",
             reply_xmpp_id=None,
+            reply_to_jid=None,
         )
         self.assertEqual("https://files.example.test/u/demo.png", result["url"])
 
@@ -216,6 +218,7 @@ class XMPPCarbonTests(TestCase):
             skip_direct_send=False,
             attachment_body_text="caption",
             reply_xmpp_id=None,
+            reply_to_jid=None,
         )
 
     def test_send_from_external_inbound_text_reuses_direct_id_for_received_carbon(self):
@@ -249,6 +252,7 @@ class XMPPCarbonTests(TestCase):
             contact_jid="inbound\\20contact|signal@component.example.test",
             body_text="hello inbound",
             reply_xmpp_id=None,
+            reply_to_jid=None,
             message_id="xmpp-direct-id",
         )
 
@@ -323,6 +327,7 @@ class XMPPCarbonTests(TestCase):
             attachment_filename="demo.png",
             attachment_content_type="image/png",
             reply_xmpp_id=None,
+            reply_to_jid=None,
             message_id="xmpp-attachment-id",
         )
 
@@ -414,6 +419,7 @@ class XMPPCarbonTests(TestCase):
             skip_direct_send=False,
             attachment_body_text="caption",
             reply_xmpp_id="mam-stanza-id",
+            reply_to_jid="user-reply@example.test",
         )
         component.send_received_carbon_copy.assert_awaited_once_with(
             user_jid="user-reply@example.test",
@@ -423,8 +429,158 @@ class XMPPCarbonTests(TestCase):
             attachment_filename="demo.png",
             attachment_content_type="image/png",
             reply_xmpp_id="mam-stanza-id",
+            reply_to_jid="user-reply@example.test",
             message_id="xmpp-attachment-id",
         )
+
+    def test_send_from_external_inbound_reply_to_external_message_targets_contact_jid(
+        self,
+    ):
+        component = self._component()
+        user = User.objects.create_user(username="user-ext-reply", password="pw")
+        person = Person.objects.create(user=user, name="Signal Contact")
+        identifier = PersonIdentifier.objects.create(
+            user=user,
+            person=person,
+            service="signal",
+            identifier="+15550000005",
+        )
+        component.lookup_stanza_id_via_mam = AsyncMock(return_value="mam-stanza-id")
+        component.send_xmpp_message = AsyncMock(return_value="xmpp-reply-id")
+        component.send_received_carbon_copy = AsyncMock(return_value="xmpp-reply-id")
+
+        reply_target = SimpleNamespace(
+            source_service="signal",
+            source_message_id="1772538353497",
+            ts=1772538353497,
+            custom_author=None,
+            receipt_payload={
+                "bridge_refs": {
+                    "signal": [
+                        {
+                            "xmpp_message_id": "orig-inbound-id",
+                            "upstream_message_id": "1772538353497",
+                            "upstream_ts": 1772538353497,
+                        }
+                    ]
+                }
+            },
+        )
+
+        with (
+            patch("core.clients.xmpp.transport.record_bridge_mapping"),
+            patch("core.clients.xmpp.history.save_bridge_ref", new=AsyncMock()),
+        ):
+            async_to_sync(component.send_from_external)(
+                user,
+                identifier,
+                "reply",
+                False,
+                source_ref={},
+                reply_target=reply_target,
+            )
+
+        component.send_xmpp_message.assert_awaited_once_with(
+            "user-ext-reply@example.test",
+            "signal\\20contact|signal@component.example.test",
+            "reply",
+            use_omemo_encryption=True,
+            reply_xmpp_id="mam-stanza-id",
+            reply_to_jid="signal\\20contact|signal@component.example.test",
+        )
+        component.send_received_carbon_copy.assert_awaited_once_with(
+            user_jid="user-ext-reply@example.test",
+            contact_jid="signal\\20contact|signal@component.example.test",
+            body_text="reply",
+            reply_xmpp_id="mam-stanza-id",
+            reply_to_jid="signal\\20contact|signal@component.example.test",
+            message_id="xmpp-reply-id",
+        )
+
+    def test_lookup_stanza_id_via_mam_retries_briefly_for_recent_messages(self):
+        component = self._component()
+        lookup_ns = "urn:xf:gia:mam-lookup:0"
+
+        class FakeIQ:
+            def __init__(self, stanza_id: str):
+                self.xml = ET.Element("iq")
+                self._attrs = {}
+                self._stanza_id = stanza_id
+
+            def get(self, key, default=None):
+                return self._attrs.get(key, default)
+
+            def __setitem__(self, key, value):
+                self._attrs[key] = value
+
+            async def send(self):
+                root = ET.Element("iq")
+                query_el = ET.SubElement(root, f"{{{lookup_ns}}}query")
+                if self._stanza_id:
+                    stanza_el = ET.SubElement(
+                        query_el, f"{{{lookup_ns}}}stanza-id"
+                    )
+                    stanza_el.text = self._stanza_id
+                return SimpleNamespace(xml=root)
+
+        component.make_iq_get = MagicMock(
+            side_effect=[FakeIQ(""), FakeIQ("mam-stanza-id")]
+        )
+
+        with patch("core.clients.xmpp.asyncio.sleep", new=AsyncMock()) as sleep_mock:
+            resolved = async_to_sync(component.lookup_stanza_id_via_mam)(
+                user_jid="user@example.test",
+                contact_jid="contact|signal@component.example.test",
+                xmpp_message_id="orig-id",
+                xmpp_ts_ms=1772538353497,
+            )
+
+        self.assertEqual("mam-stanza-id", resolved)
+        self.assertEqual(2, component.make_iq_get.call_count)
+        sleep_mock.assert_awaited()
+
+    def test_resolve_reply_target_from_text_hint_uses_persisted_bridge_ref(self):
+        user = User.objects.create_user(username="user-hint", password="pw")
+        person = Person.objects.create(user=user, name="Hint Contact")
+        identifier = PersonIdentifier.objects.create(
+            user=user,
+            person=person,
+            service="signal",
+            identifier="+15550000014",
+        )
+        session = ChatSession.objects.create(user=user, identifier=identifier)
+        anchor = Message.objects.create(
+            user=user,
+            session=session,
+            text="xmpp hint anchor",
+            ts=1772538353497,
+            source_service="xmpp",
+            source_message_id="xmpp-anchor-14",
+            receipt_payload={
+                "bridge_refs": {
+                    "signal": [
+                        {
+                            "xmpp_message_id": "xmpp-anchor-14",
+                            "upstream_message_id": "",
+                            "upstream_author": "+15550000014",
+                            "upstream_ts": 1772538354901,
+                            "updated_at": 1772538354901,
+                        }
+                    ]
+                }
+            },
+        )
+
+        resolved = async_to_sync(_resolve_reply_target_from_text_hint)(
+            user=user,
+            identifier=identifier,
+            session=session,
+            service="signal",
+            quoted_text="xmpp hint anchor",
+        )
+
+        self.assertIsNotNone(resolved)
+        self.assertEqual(anchor.id, resolved.id)
 
     def test_outgoing_attachment_relay_records_sent_carbon_id(self):
         component = self._component()
@@ -661,6 +817,7 @@ class XMPPCarbonTests(TestCase):
             contact_jid="contact|signal@component.example.test",
             body_text="hello",
             reply_xmpp_id=None,
+            reply_to_jid=None,
         )
         component.send_xmpp_message.assert_not_awaited()
         self.assertEqual(["carbon"], call_order)

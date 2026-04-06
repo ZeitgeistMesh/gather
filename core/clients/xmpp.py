@@ -33,6 +33,7 @@ from core.messaging import ai, history, replies, reply_sync, utils
 from core.models import (
     ChatSession,
     Manipulation,
+    Message as StoredMessage,
     PatternMitigationAutoSettings,
     PatternMitigationCorrection,
     PatternMitigationGame,
@@ -109,6 +110,118 @@ def _unescape_xmpp_localpart(value):
 
 def _normalized_person_lookup_token(value):
     return re.sub(r"[^a-z0-9]+", "", str(value or "").strip().lower())
+
+
+def _latest_service_bridge_ref(message, service: str) -> dict:
+    if message is None:
+        return {}
+    payload = dict(getattr(message, "receipt_payload", {}) or {})
+    refs = dict(payload.get("bridge_refs") or {})
+    rows = list(refs.get(str(service or "").strip().lower()) or [])
+    best = {}
+    best_updated = -1
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        has_upstream = str(row.get("upstream_message_id") or "").strip() or int(
+            row.get("upstream_ts") or 0
+        )
+        if not has_upstream:
+            continue
+        updated_at = int(row.get("updated_at") or 0)
+        if updated_at >= best_updated:
+            best = dict(row)
+            best_updated = updated_at
+    return best
+
+
+def _build_signal_reply_metadata(reply_target, channel_identifier: str) -> dict:
+    if reply_target is None:
+        return {}
+
+    quote_timestamp = 0
+    source_message_id = str(
+        getattr(reply_target, "source_message_id", "") or ""
+    ).strip()
+    if source_message_id.isdigit():
+        quote_timestamp = int(source_message_id)
+    if not quote_timestamp:
+        bridge_ref = _latest_service_bridge_ref(reply_target, "signal")
+        upstream_id = str(bridge_ref.get("upstream_message_id") or "").strip()
+        if upstream_id.isdigit():
+            quote_timestamp = int(upstream_id)
+        if not quote_timestamp:
+            quote_timestamp = int(bridge_ref.get("upstream_ts") or 0)
+    if not quote_timestamp:
+        quote_timestamp = int(getattr(reply_target, "ts", 0) or 0)
+    if quote_timestamp <= 0:
+        return {}
+
+    quote_author = ""
+    sender_uuid = str(getattr(reply_target, "sender_uuid", "") or "").strip()
+    if sender_uuid:
+        quote_author = sender_uuid
+    source_chat_id = str(getattr(reply_target, "source_chat_id", "") or "").strip()
+    if quote_author and SIGNAL_UUID_PATTERN.match(quote_author) and source_chat_id:
+        quote_author = source_chat_id
+    if (
+        str(getattr(reply_target, "custom_author", "") or "").strip().upper()
+        in {"USER", "BOT"}
+        or not quote_author
+    ):
+        quote_author = (
+            str(getattr(settings, "SIGNAL_NUMBER", "") or "").strip() or quote_author
+        )
+    if not quote_author:
+        quote_author = source_chat_id or str(channel_identifier or "").strip()
+    if not quote_author:
+        return {}
+
+    payload = {
+        "quote_timestamp": int(quote_timestamp),
+        "quote_author": quote_author,
+    }
+    quote_text = str(getattr(reply_target, "text", "") or "").strip()
+    if quote_text:
+        payload["quote_text"] = quote_text[:512]
+    return payload
+
+
+async def _resolve_reply_target_from_text_hint(
+    *,
+    user,
+    identifier,
+    session,
+    service: str,
+    quoted_text: str,
+):
+    text_hint = str(quoted_text or "").strip()
+    if not text_hint:
+        return None
+
+    hint_match = transport.resolve_bridge_from_text_hint(
+        user_id=identifier.user_id,
+        person_id=identifier.person_id,
+        service=service,
+        text_hint=text_hint,
+    )
+    if not hint_match:
+        hint_match = await history.resolve_bridge_ref_by_text_hint(
+            user=user,
+            identifier=identifier,
+            source_service=service,
+            text_hint=text_hint,
+        )
+    local_message_id = str((hint_match or {}).get("local_message_id") or "").strip()
+    if not local_message_id:
+        return None
+    return await sync_to_async(
+        lambda: StoredMessage.objects.filter(
+            user=user,
+            session=session,
+            id=local_message_id,
+        ).first()
+    )()
 
 
 def _resolve_person_from_xmpp_localpart(*, user, localpart_value):
@@ -738,6 +851,7 @@ class XMPPComponent(ComponentXMPP):
         attachment_filename=None,
         attachment_content_type=None,
         reply_xmpp_id=None,
+        reply_to_jid=None,
         message_id=None,
     ):
         msg = self.make_message(mto=contact_jid, mfrom=user_jid, mtype="chat")
@@ -749,7 +863,7 @@ class XMPPComponent(ComponentXMPP):
         if reply_xmpp_id:
             reply_el = ET.Element("{urn:xmpp:reply:0}reply")
             reply_el.set("id", str(reply_xmpp_id))
-            reply_el.set("to", str(user_jid))
+            reply_el.set("to", str(reply_to_jid or user_jid))
             msg.xml.append(reply_el)
         if attachment_url:
             attachment_el = ET.Element("{urn:xmpp:attachments}attachment")
@@ -820,53 +934,70 @@ class XMPPComponent(ComponentXMPP):
             )
             return xmpp_message_id
 
-        try:
-            iq = self.make_iq_get(ito=server_domain)
-            iq_id = str(iq.get("id") or uuid.uuid4().hex)
-            iq["id"] = iq_id
-            query_el = ET.SubElement(iq.xml, f"{{{LOOKUP_NS}}}query")
-            user_el = ET.SubElement(query_el, f"{{{LOOKUP_NS}}}user")
-            user_el.text = str(user_jid).split("/")[0]  # bare JID
-            mid_el = ET.SubElement(query_el, f"{{{LOOKUP_NS}}}message-id")
-            mid_el.text = str(xmpp_message_id)
-            if contact_jid:
-                with_el = ET.SubElement(query_el, f"{{{LOOKUP_NS}}}with")
-                with_el.text = str(contact_jid).split("/")[0]  # bare JID
-            if xmpp_ts_ms:
-                ts_el = ET.SubElement(query_el, f"{{{LOOKUP_NS}}}ts")
-                ts_el.text = str(int(xmpp_ts_ms))
+        for attempt, delay_s in enumerate((0.0, 0.15, 0.35), start=1):
+            if delay_s > 0:
+                await asyncio.sleep(delay_s)
+            try:
+                iq = self.make_iq_get(ito=server_domain)
+                iq_id = str(iq.get("id") or uuid.uuid4().hex)
+                iq["id"] = iq_id
+                query_el = ET.SubElement(iq.xml, f"{{{LOOKUP_NS}}}query")
+                user_el = ET.SubElement(query_el, f"{{{LOOKUP_NS}}}user")
+                user_el.text = str(user_jid).split("/")[0]  # bare JID
+                mid_el = ET.SubElement(query_el, f"{{{LOOKUP_NS}}}message-id")
+                mid_el.text = str(xmpp_message_id)
+                if contact_jid:
+                    with_el = ET.SubElement(query_el, f"{{{LOOKUP_NS}}}with")
+                    with_el.text = str(contact_jid).split("/")[0]  # bare JID
+                if xmpp_ts_ms:
+                    ts_el = ET.SubElement(query_el, f"{{{LOOKUP_NS}}}ts")
+                    ts_el.text = str(int(xmpp_ts_ms))
 
-            self.log.debug(
-                "mam-lookup IQ sent user=%s message_id=%s with=%s ts_ms=%s",
-                user_jid,
-                xmpp_message_id,
-                contact_jid,
-                xmpp_ts_ms,
-            )
-            result_iq = await iq.send()
-            result_query = result_iq.xml.find(f".//{{{LOOKUP_NS}}}query")
-            if result_query is not None:
-                sid_el = result_query.find(f"{{{LOOKUP_NS}}}stanza-id")
-                if sid_el is not None and sid_el.text:
-                    stanza_id = str(sid_el.text).strip()
-                    if stanza_id:
-                        self._stanza_id_cache[xmpp_message_id] = stanza_id
-                        self.log.debug(
-                            "mam-lookup resolved xmpp_id=%s → stanza_id=%s",
-                            xmpp_message_id,
-                            stanza_id,
-                        )
-                        return stanza_id
-            self.log.debug(
-                "mam-lookup: no stanza-id returned for xmpp_id=%s; using original id",
-                xmpp_message_id,
-            )
-        except Exception as exc:
-            self.log.warning(
-                "mam-lookup IQ failed xmpp_id=%s: %s", xmpp_message_id, exc
-            )
+                self.log.debug(
+                    "mam-lookup IQ sent user=%s message_id=%s with=%s ts_ms=%s attempt=%s",
+                    user_jid,
+                    xmpp_message_id,
+                    contact_jid,
+                    xmpp_ts_ms,
+                    attempt,
+                )
+                result_iq = await iq.send()
+                result_query = result_iq.xml.find(f".//{{{LOOKUP_NS}}}query")
+                if result_query is not None:
+                    sid_el = result_query.find(f"{{{LOOKUP_NS}}}stanza-id")
+                    if sid_el is not None and sid_el.text:
+                        stanza_id = str(sid_el.text).strip()
+                        if stanza_id:
+                            self._stanza_id_cache[xmpp_message_id] = stanza_id
+                            self.log.debug(
+                                "mam-lookup resolved xmpp_id=%s → stanza_id=%s",
+                                xmpp_message_id,
+                                stanza_id,
+                            )
+                            return stanza_id
+                self.log.debug(
+                    "mam-lookup: no stanza-id returned for xmpp_id=%s attempt=%s",
+                    xmpp_message_id,
+                    attempt,
+                )
+            except Exception as exc:
+                self.log.warning(
+                    "mam-lookup IQ failed xmpp_id=%s attempt=%s: %s",
+                    xmpp_message_id,
+                    attempt,
+                    exc,
+                )
 
         return xmpp_message_id
+
+    def _resolve_reply_to_jid(self, *, user_jid, contact_jid, reply_target) -> str | None:
+        if reply_target is None:
+            return None
+        source_service = str(getattr(reply_target, "source_service", "") or "").strip().lower()
+        custom_author = str(getattr(reply_target, "custom_author", "") or "").strip().upper()
+        if custom_author in {"USER", "BOT"} or source_service in {"xmpp", "web"}:
+            return str(user_jid or "").split("/", 1)[0] or None
+        return str(contact_jid or "").split("/", 1)[0] or None
 
     async def send_sent_carbon_copy(
         self,
@@ -878,6 +1009,7 @@ class XMPPComponent(ComponentXMPP):
         attachment_filename=None,
         attachment_content_type=None,
         reply_xmpp_id=None,
+        reply_to_jid=None,
         message_id=None,
     ) -> str | None:
         """Send a privileged carbon copy of an outgoing message.
@@ -902,6 +1034,7 @@ class XMPPComponent(ComponentXMPP):
                 attachment_filename=attachment_filename,
                 attachment_content_type=attachment_content_type,
                 reply_xmpp_id=reply_xmpp_id,
+                reply_to_jid=reply_to_jid,
                 message_id=message_id,
             )
             xmpp_id = str(msg.get("id") or uuid.uuid4().hex)
@@ -936,6 +1069,7 @@ class XMPPComponent(ComponentXMPP):
         attachment_filename=None,
         attachment_content_type=None,
         reply_xmpp_id=None,
+        reply_to_jid=None,
         message_id=None,
     ) -> str | None:
         """Deliver a received-carbon copy of an inbound message to all user sessions.
@@ -965,7 +1099,7 @@ class XMPPComponent(ComponentXMPP):
             if reply_xmpp_id:
                 reply_el = ET.Element("{urn:xmpp:reply:0}reply")
                 reply_el.set("id", str(reply_xmpp_id))
-                reply_el.set("to", str(user_jid))
+                reply_el.set("to", str(reply_to_jid or user_jid))
                 msg.xml.append(reply_el)
             if attachment_url:
                 attachment_el = ET.Element("{urn:xmpp:attachments}attachment")
@@ -2864,24 +2998,41 @@ class XMPPComponent(ComponentXMPP):
                 session,
                 reply_ref,
             )
+            greentext_quote = (
+                _parse_greentext_quote(body)
+                if (not parsed_reply_target and recipient_service in {"signal", "whatsapp"})
+                else None
+            )
+            if not reply_target and greentext_quote:
+                reply_target = await _resolve_reply_target_from_text_hint(
+                    user=identifier.user,
+                    identifier=identifier,
+                    session=session,
+                    service=recipient_service,
+                    quoted_text=str(greentext_quote.get("quoted_text") or ""),
+                )
+                if reply_target is not None:
+                    reply_ref = {
+                        "reply_source_service": str(
+                            getattr(reply_target, "source_service", "") or recipient_service
+                        ),
+                        "reply_source_message_id": str(
+                            getattr(reply_target, "source_message_id", "")
+                            or getattr(reply_target, "id", "")
+                            or ""
+                        ),
+                    }
 
             # Build Signal quote metadata when the operator replies to a Signal message.
             signal_quote_meta = {}
             if recipient_service == "signal":
                 if parsed_reply_target and reply_target:
-                    # XEP-0461 native reply: resolve Signal ts + author from the target.
-                    target_source = str(reply_target.source_service or "")
-                    target_signal_ts = (
-                        int(reply_target.source_message_id or 0)
-                        if target_source == "signal"
-                        else 0
+                    # XEP-0461 native reply: use persisted Signal bridge refs when
+                    # the quoted local row originated on XMPP/web.
+                    signal_quote_meta = _build_signal_reply_metadata(
+                        reply_target,
+                        str(identifier.identifier or ""),
                     )
-                    if target_signal_ts > 0:
-                        signal_quote_meta = {
-                            "quote_timestamp": target_signal_ts,
-                            "quote_author": str(reply_target.sender_uuid or ""),
-                            "quote_text": str(reply_target.text or ""),
-                        }
                     # XEP-0461 clients often include a "> quoted\nreply" body for
                     # backward compat; strip it so Signal doesn't receive the prefix.
                     gq = _parse_greentext_quote(relay_body)
@@ -2889,23 +3040,36 @@ class XMPPComponent(ComponentXMPP):
                         relay_body = str(gq.get("reply_text") or "")
                 elif not parsed_reply_target:
                     # Text-based quote: "> quoted\nreply text" from clients lacking XEP-0461.
-                    gq = _parse_greentext_quote(relay_body)
+                    gq = greentext_quote or _parse_greentext_quote(relay_body)
                     if gq:
-                        hint_match = transport.resolve_bridge_from_text_hint(
-                            user_id=identifier.user_id,
-                            person_id=identifier.person_id,
-                            service=recipient_service,
-                            text_hint=str(gq.get("quoted_text") or ""),
-                        )
-                        qt = int((hint_match or {}).get("upstream_ts") or 0)
-                        if qt > 0:
-                            signal_quote_meta = {
-                                "quote_timestamp": qt,
-                                "quote_author": str(
-                                    (hint_match or {}).get("upstream_author") or ""
-                                ),
-                                "quote_text": str(gq.get("quoted_text") or ""),
-                            }
+                        if reply_target is not None:
+                            signal_quote_meta = _build_signal_reply_metadata(
+                                reply_target,
+                                str(identifier.identifier or ""),
+                            )
+                        else:
+                            hint_match = transport.resolve_bridge_from_text_hint(
+                                user_id=identifier.user_id,
+                                person_id=identifier.person_id,
+                                service=recipient_service,
+                                text_hint=str(gq.get("quoted_text") or ""),
+                            )
+                            if not hint_match:
+                                hint_match = await history.resolve_bridge_ref_by_text_hint(
+                                    user=identifier.user,
+                                    identifier=identifier,
+                                    source_service=recipient_service,
+                                    text_hint=str(gq.get("quoted_text") or ""),
+                                )
+                            qt = int((hint_match or {}).get("upstream_ts") or 0)
+                            if qt > 0:
+                                signal_quote_meta = {
+                                    "quote_timestamp": qt,
+                                    "quote_author": str(
+                                        (hint_match or {}).get("upstream_author") or ""
+                                    ),
+                                    "quote_text": str(gq.get("quoted_text") or ""),
+                                }
                         # Strip the "> quoted" prefix regardless of whether we found
                         # the timestamp, so Signal doesn't receive the literal prefix.
                         relay_body = str(gq.get("reply_text") or "")
@@ -2946,6 +3110,9 @@ class XMPPComponent(ComponentXMPP):
                     }
                 },
             )
+            if int(getattr(local_message, "delivered_ts", 0) or 0) > 0:
+                local_message.delivered_ts = None
+                await sync_to_async(local_message.save)(update_fields=["delivered_ts"])
             self.log.debug("Stored outbound XMPP message in history")
             await self.ur.message_received(
                 "xmpp",
@@ -2967,26 +3134,7 @@ class XMPPComponent(ComponentXMPP):
             )
             self.log.debug("Found %s active manipulations", manipulations.count())
             if not manipulations:
-                await self.ur.stopped_typing(
-                    "xmpp",
-                    identifier=identifier,
-                    payload={"reason": "message_sent"},
-                )
-                sent_carbon_xmpp_id = await self.send_sent_carbon_copy(
-                    user_jid=str(sender_bare_jid or sender_jid or ""),
-                    contact_jid=str(recipient_jid or ""),
-                    body_text=str(body or ""),
-                    reply_xmpp_id=parsed_reply_target or None,
-                    message_id=str(xmpp_message_id or "") or None,
-                )
-                if not sent_carbon_xmpp_id:
-                    self.log.warning(
-                        "xmpp outbound sent carbon missing user=%s contact=%s text=%r",
-                        str(sender_jid or ""),
-                        str(recipient_jid or ""),
-                        str(body or "")[:120],
-                    )
-                await identifier.send(
+                send_result = await identifier.send(
                     relay_body,
                     attachments,
                     metadata={
@@ -2997,12 +3145,41 @@ class XMPPComponent(ComponentXMPP):
                         **signal_quote_meta,
                     },
                 )
+                if send_result is False or send_result is None:
+                    await self.ur.stopped_typing(
+                        "xmpp",
+                        identifier=identifier,
+                        payload={"reason": "message_failed"},
+                    )
+                    self.log.warning(
+                        "Relayed XMPP message failed service=%s recipient=%s local_message_id=%s",
+                        recipient_service,
+                        identifier.identifier,
+                        str(local_message.id),
+                    )
+                    return
+                delivered_ts = 0
+                try:
+                    delivered_ts = int(send_result)
+                except Exception:
+                    delivered_ts = int(now().timestamp() * 1000)
+                local_message.delivered_ts = delivered_ts
+                await sync_to_async(local_message.save)(update_fields=["delivered_ts"])
+                await self.ur.stopped_typing(
+                    "xmpp",
+                    identifier=identifier,
+                    payload={"reason": "message_sent"},
+                )
                 self.log.info(
                     "Relayed XMPP message to %s attachment_count=%s text_len=%s quote=%s",
                     recipient_service,
                     len(attachments),
                     len(str(relay_body or "")),
                     bool(signal_quote_meta),
+                )
+                self.log.debug(
+                    "Skipped sent carbon for XMPP-originated message id=%s to avoid duplicate local echo",
+                    str(xmpp_message_id or "") or "-",
                 )
                 self.log.debug("Message sent unaltered")
                 return
@@ -3028,12 +3205,7 @@ class XMPPComponent(ComponentXMPP):
                 text=result,
                 ts=int(now().timestamp() * 1000),
             )
-            await self.ur.stopped_typing(
-                "xmpp",
-                identifier=identifier,
-                payload={"reason": "message_sent"},
-            )
-            await identifier.send(
+            send_result = await identifier.send(
                 result,
                 attachments,
                 metadata={
@@ -3043,6 +3215,35 @@ class XMPPComponent(ComponentXMPP):
                     "legacy_message_id": str(local_message.id),
                     **signal_quote_meta,
                 },
+            )
+            if send_result is False or send_result is None:
+                await self.ur.stopped_typing(
+                    "xmpp",
+                    identifier=identifier,
+                    payload={"reason": "message_failed"},
+                )
+                self.log.warning(
+                    "Relayed mutated XMPP message failed service=%s recipient=%s local_message_id=%s",
+                    recipient_service,
+                    identifier.identifier,
+                    str(local_message.id),
+                )
+                return
+            delivered_ts = 0
+            try:
+                delivered_ts = int(send_result)
+            except Exception:
+                delivered_ts = int(now().timestamp() * 1000)
+            local_message.delivered_ts = delivered_ts
+            await sync_to_async(local_message.save)(update_fields=["delivered_ts"])
+            await self.ur.stopped_typing(
+                "xmpp",
+                identifier=identifier,
+                payload={"reason": "message_sent"},
+            )
+            self.log.debug(
+                "Skipped sent carbon for mutated XMPP-originated message id=%s to avoid duplicate local echo",
+                str(xmpp_message_id or "") or "-",
             )
             self.log.debug("Message sent with modifications")
 
@@ -3056,6 +3257,7 @@ class XMPPComponent(ComponentXMPP):
         skip_direct_send=False,
         attachment_body_text="",
         reply_xmpp_id=None,
+        reply_to_jid=None,
     ):
         """
         Fetch attachment content and request an XMPP upload slot concurrently
@@ -3107,6 +3309,7 @@ class XMPPComponent(ComponentXMPP):
             skip_direct_send=skip_direct_send,
             attachment_body_text=attachment_body_text,
             reply_xmpp_id=reply_xmpp_id,
+            reply_to_jid=reply_to_jid,
         )
 
     async def request_upload_slots(self, recipient_jid, attachments):
@@ -3134,6 +3337,7 @@ class XMPPComponent(ComponentXMPP):
         skip_direct_send=False,
         attachment_body_text="",
         reply_xmpp_id=None,
+        reply_to_jid=None,
     ):
         """Uploads a file and immediately sends the corresponding XMPP message."""
         upload_url, put_url, auth_header = upload_slot
@@ -3180,6 +3384,7 @@ class XMPPComponent(ComponentXMPP):
                         attachment_filename=filename,
                         attachment_content_type=content_type,
                         reply_xmpp_id=reply_xmpp_id,
+                        reply_to_jid=reply_to_jid,
                     )
                 return {
                     "body_text": str(attachment_body_text or ""),
@@ -3205,6 +3410,7 @@ class XMPPComponent(ComponentXMPP):
         *,
         use_omemo_encryption=True,
         reply_xmpp_id=None,
+        reply_to_jid=None,
         message_id=None,
         replace_xmpp_id=None,
     ):
@@ -3221,7 +3427,7 @@ class XMPPComponent(ComponentXMPP):
         if reply_xmpp_id:
             reply_el = ET.Element("{urn:xmpp:reply:0}reply")
             reply_el.set("id", str(reply_xmpp_id))
-            reply_el.set("to", str(recipient_jid))
+            reply_el.set("to", str(reply_to_jid or recipient_jid))
             msg.xml.append(reply_el)
 
         if replace_xmpp_id:
@@ -3448,6 +3654,11 @@ class XMPPComponent(ComponentXMPP):
             contact_jid=sender_jid,
             reply_target=reply_target,
         )
+        reply_to_jid = self._resolve_reply_to_jid(
+            user_jid=recipient_jid,
+            contact_jid=sender_jid,
+            reply_target=reply_target,
+        )
         relay_encrypt_with_omemo = True
         try:
             from core.models import UserXmppSecuritySettings
@@ -3467,6 +3678,7 @@ class XMPPComponent(ComponentXMPP):
                 contact_jid=sender_jid,
                 body_text=text,
                 reply_xmpp_id=reply_xmpp_id,
+                reply_to_jid=reply_to_jid,
             )
             if not carbon_xmpp_id:
                 self.log.warning(
@@ -3516,6 +3728,7 @@ class XMPPComponent(ComponentXMPP):
                 text,
                 use_omemo_encryption=relay_encrypt_with_omemo,
                 reply_xmpp_id=reply_xmpp_id,
+                reply_to_jid=reply_to_jid,
             )
             if not is_outgoing_message:
                 await self.send_received_carbon_copy(
@@ -3523,6 +3736,7 @@ class XMPPComponent(ComponentXMPP):
                     contact_jid=sender_jid,
                     body_text=text,
                     reply_xmpp_id=reply_xmpp_id,
+                    reply_to_jid=reply_to_jid,
                     message_id=xmpp_id,
                 )
             transport.record_bridge_mapping(
@@ -3571,6 +3785,7 @@ class XMPPComponent(ComponentXMPP):
                     skip_direct_send=is_outgoing_message,
                     attachment_body_text=(text if idx == 0 else ""),
                     reply_xmpp_id=(reply_xmpp_id if idx == 0 else None),
+                    reply_to_jid=(reply_to_jid if idx == 0 else None),
                 )
                 for idx, (meta, fetch_aw) in enumerate(pending_attachments)
             ]
@@ -3598,6 +3813,7 @@ class XMPPComponent(ComponentXMPP):
                     skip_direct_send=is_outgoing_message,
                     attachment_body_text=(text if idx == 0 else ""),
                     reply_xmpp_id=(reply_xmpp_id if idx == 0 else None),
+                    reply_to_jid=(reply_to_jid if idx == 0 else None),
                 )
                 for idx, (att, slot) in enumerate(valid_uploads)
             ]
@@ -3621,12 +3837,14 @@ class XMPPComponent(ComponentXMPP):
                 text,
                 use_omemo_encryption=relay_encrypt_with_omemo,
                 reply_xmpp_id=reply_xmpp_id,
+                reply_to_jid=reply_to_jid,
             )
             await self.send_received_carbon_copy(
                 user_jid=recipient_jid,
                 contact_jid=sender_jid,
                 body_text=text,
                 reply_xmpp_id=reply_xmpp_id,
+                reply_to_jid=reply_to_jid,
                 message_id=fallback_xmpp_id,
             )
         for att_idx, row in enumerate(normalized_rows):
@@ -3640,6 +3858,7 @@ class XMPPComponent(ComponentXMPP):
                         attachment_filename=str(row.get("filename") or ""),
                         attachment_content_type=str(row.get("content_type") or ""),
                         reply_xmpp_id=(reply_xmpp_id if att_idx == 0 else None),
+                        reply_to_jid=(reply_to_jid if att_idx == 0 else None),
                     )
                     if carbon_xmpp_id:
                         row["xmpp_message_id"] = carbon_xmpp_id
@@ -3660,6 +3879,7 @@ class XMPPComponent(ComponentXMPP):
                         attachment_filename=str(row.get("filename") or ""),
                         attachment_content_type=str(row.get("content_type") or ""),
                         reply_xmpp_id=(reply_xmpp_id if att_idx == 0 else None),
+                        reply_to_jid=(reply_to_jid if att_idx == 0 else None),
                         message_id=str(row.get("xmpp_message_id") or "") or None,
                     )
                 except Exception as exc:

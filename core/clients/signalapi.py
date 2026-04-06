@@ -204,8 +204,14 @@ async def send_message_raw(
                 response_text = await response.text()
                 response_status = response.status
                 if response_status == status.HTTP_201_CREATED:
-                    ts = orjson.loads(response_text).get("timestamp", None)
-                    return ts if ts else False
+                    try:
+                        ts = orjson.loads(response_text).get("timestamp", None)
+                    except orjson.JSONDecodeError:
+                        ts = None
+                    try:
+                        return int(ts) if ts else False
+                    except (TypeError, ValueError):
+                        return False
                 if index == len(payloads) - 1:
                     log.warning(
                         "Signal send failed status=%s recipient=%s body=%s",

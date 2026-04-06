@@ -74,3 +74,18 @@ class SignalSendNormalizationTests(TestCase):
         self.assertGreaterEqual(len(_FakeClientSession.posted_payloads), 1)
         first_payload = _FakeClientSession.posted_payloads[0]
         self.assertEqual(["+447700900000"], first_payload.get("recipients"))
+
+    def test_send_message_raw_normalizes_string_timestamp_success(self):
+        _FakeClientSession.posted_payloads = []
+        _FakeClientSession.next_status = 201
+        _FakeClientSession.next_body = '{"timestamp":"1775142911677"}'
+
+        with patch("core.clients.signalapi.aiohttp.ClientSession", _FakeClientSession):
+            result = async_to_sync(signalapi.send_message_raw)(
+                recipient_uuid="147e75bd-91b7-4014-b9e5-12a44b978f7b",
+                text="hello",
+                attachments=[],
+                metadata={},
+            )
+
+        self.assertEqual(1775142911677, result)

@@ -2847,57 +2847,6 @@ class WhatsAppClient(ClientBase):
                     getattr(identifier, "user_id", None),
                 )
                 continue
-            if is_from_me:
-                self.log.info(
-                    "whatsapp sync carbon path: identifiers=%d text=%r has_attachments=%s msg_id=%s chat=%s",
-                    len(identifiers),
-                    str(text or "")[:80],
-                    bool(xmpp_attachments),
-                    str(msg_id or "") or "-",
-                    str(chat or sender or "") or "-",
-                )
-            uploaded_urls = await self.ur.xmpp.client.send_from_external(
-                identifier.user,
-                identifier,
-                text,
-                is_outgoing_message=is_from_me,
-                attachments=xmpp_attachments,
-                source_ref={
-                    "upstream_message_id": str(msg_id or ""),
-                    "upstream_author": str(sender or chat or ""),
-                    "upstream_ts": int(ts or 0),
-                },
-            )
-            if is_from_me:
-                self.log.info(
-                    "whatsapp sync carbon result: person=%s uploaded_urls=%s text_len=%s msg_id=%s",
-                    getattr(getattr(identifier, "person", None), "name", "?"),
-                    len(uploaded_urls or []),
-                    len(str(text or "")),
-                    str(msg_id or "") or "-",
-                )
-            display_text = text
-            if (not display_text) and uploaded_urls:
-                display_text = "\n".join(uploaded_urls)
-            if (not display_text) and attachments:
-                media_urls = [
-                    self._blob_key_to_compose_url((att or {}).get("blob_key"))
-                    for att in attachments
-                ]
-                media_urls = [url for url in media_urls if url]
-                if media_urls:
-                    display_text = "\n".join(media_urls)
-
-            duplicate_exists = await self._message_already_stored(
-                user=identifier.user,
-                session=session,
-                source_message_id=msg_id,
-                ts=ts,
-                sender_uuid=str(sender or chat or ""),
-                text=display_text,
-            )
-            if duplicate_exists:
-                continue
             reply_ref = reply_sync.extract_reply_ref(
                 self.service,
                 {
@@ -3006,6 +2955,63 @@ class WhatsAppClient(ClientBase):
                     },
                 },
             )
+            reply_target = await reply_sync.resolve_reply_target(
+                identifier.user,
+                session,
+                reply_ref,
+            )
+            if is_from_me:
+                self.log.info(
+                    "whatsapp sync carbon path: identifiers=%d text=%r has_attachments=%s msg_id=%s chat=%s",
+                    len(identifiers),
+                    str(text or "")[:80],
+                    bool(xmpp_attachments),
+                    str(msg_id or "") or "-",
+                    str(chat or sender or "") or "-",
+                )
+            uploaded_urls = await self.ur.xmpp.client.send_from_external(
+                identifier.user,
+                identifier,
+                text,
+                is_outgoing_message=is_from_me,
+                attachments=xmpp_attachments,
+                source_ref={
+                    "upstream_message_id": str(msg_id or ""),
+                    "upstream_author": str(sender or chat or ""),
+                    "upstream_ts": int(ts or 0),
+                },
+                reply_target=reply_target,
+            )
+            if is_from_me:
+                self.log.info(
+                    "whatsapp sync carbon result: person=%s uploaded_urls=%s text_len=%s msg_id=%s",
+                    getattr(getattr(identifier, "person", None), "name", "?"),
+                    len(uploaded_urls or []),
+                    len(str(text or "")),
+                    str(msg_id or "") or "-",
+                )
+            display_text = text
+            if (not display_text) and uploaded_urls:
+                display_text = "\n".join(uploaded_urls)
+            if (not display_text) and attachments:
+                media_urls = [
+                    self._blob_key_to_compose_url((att or {}).get("blob_key"))
+                    for att in attachments
+                ]
+                media_urls = [url for url in media_urls if url]
+                if media_urls:
+                    display_text = "\n".join(media_urls)
+
+            duplicate_exists = await self._message_already_stored(
+                user=identifier.user,
+                session=session,
+                source_message_id=msg_id,
+                ts=ts,
+                sender_uuid=str(sender or chat or ""),
+                text=display_text,
+            )
+            if duplicate_exists:
+                continue
             reply_debug = {}
             if self._chat_matches_reply_debug(chat):
                 reply_debug = reply_sync.extract_whatsapp_reply_debug(
@@ -3093,7 +3099,8 @@ class WhatsAppClient(ClientBase):
                 ),
                 message_meta=message_meta,
             )
-            if is_from_me and display_text:
+            bridge = None
+            if display_text or is_from_me:
                 bridge = transport.resolve_bridge_from_upstream(
                     user_id=identifier.user_id,
                     person_id=identifier.person_id,
@@ -3101,8 +3108,43 @@ class WhatsAppClient(ClientBase):
                     upstream_message_id=str(msg_id or ""),
                     upstream_ts=int(ts or 0),
                 )
+            if bridge:
+                try:
+                    await history.save_bridge_ref(
+                        user=identifier.user,
+                        identifier=identifier,
+                        source_service="whatsapp",
+                        local_message_id=str(local_message.id or ""),
+                        local_ts=int(ts or 0),
+                        xmpp_message_id=str(
+                            (bridge or {}).get("xmpp_message_id") or ""
+                        ),
+                        upstream_message_id=str(msg_id or ""),
+                        upstream_author=str(sender or chat or ""),
+                        upstream_ts=int(ts or 0),
+                    )
+                except Exception as exc:
+                    self.log.warning(
+                        "whatsapp sync bridge backfill failed identifier=%s msg_id=%s: %s",
+                        getattr(identifier, "identifier", "?"),
+                        str(msg_id or "") or "-",
+                        exc,
+                    )
+            if is_from_me and display_text:
                 if not bridge:
                     try:
+                        reply_xmpp_id = (
+                            await self.ur.xmpp.client._resolve_reply_xmpp_id(
+                                user_jid=self.ur.xmpp.client._user_jid(
+                                    identifier.user.username
+                                ),
+                                contact_jid=self.ur.xmpp.client._contact_component_jid(
+                                    identifier.person.name,
+                                    identifier.service,
+                                ),
+                                reply_target=reply_target,
+                            )
+                        )
                         carbon_xmpp_id = (
                             await self.ur.xmpp.client.send_sent_carbon_copy(
                                 user_jid=self.ur.xmpp.client._user_jid(
@@ -3113,6 +3155,7 @@ class WhatsAppClient(ClientBase):
                                     identifier.service,
                                 ),
                                 body_text=display_text,
+                                reply_xmpp_id=reply_xmpp_id or None,
                             )
                         )
                     except Exception as exc:

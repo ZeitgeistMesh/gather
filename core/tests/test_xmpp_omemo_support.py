@@ -2,10 +2,11 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from asgiref.sync import async_to_sync
-from django.test import SimpleTestCase, TestCase, override_settings
+from django.test import SimpleTestCase, TestCase, TransactionTestCase, override_settings
 
 from core.clients.xmpp import ET, XMPPComponent, _extract_sender_omemo_client_key
 from core.models import (
+    GatewayFeedback,
     Person,
     PersonIdentifier,
     User,
@@ -73,7 +74,7 @@ class XMPPOmemoObservationPersistenceTests(TestCase):
     XMPP_ADDRESS="127.0.0.1",
     XMPP_PORT=8888,
 )
-class XMPPGatewayReplyRoutingTests(TestCase):
+class XMPPGatewayReplyRoutingTests(TransactionTestCase):
     class _Reply:
         def __init__(self, owner, body):
             self.owner = owner
@@ -83,15 +84,22 @@ class XMPPGatewayReplyRoutingTests(TestCase):
             self.owner.sent_replies.append(self.body)
 
     class _Message:
-        def __init__(self, body: str):
+        def __init__(
+            self,
+            body: str,
+            *,
+            to_jid: str = "component.example.test",
+            from_jid: str = "xmpp-user@example.test/resource",
+            message_id: str = "xmpp-msg-1",
+        ):
             self._values = {
-                "id": "xmpp-msg-1",
-                "from": "xmpp-user@example.test/resource",
-                "to": "component.example.test",
+                "id": message_id,
+                "from": from_jid,
+                "to": to_jid,
                 "body": body,
             }
             self.xml = ET.fromstring(
-                "<message from='xmpp-user@example.test/resource' to='component.example.test'>"
+                f"<message from='{from_jid}' to='{to_jid}' id='{message_id}'>"
                 f"<body>{body}</body>"
                 "</message>"
             )
@@ -143,6 +151,96 @@ class XMPPGatewayReplyRoutingTests(TestCase):
         component.execute_gateway_command.assert_awaited_once()
         component.send_xmpp_message.assert_not_awaited()
         self.assertEqual(["[>] Cancelled 'test'."], stanza.sent_replies)
+
+    def test_feedback_mode_keeps_url_only_body_when_body_is_also_attachment(self):
+        user = User.objects.create_user("xmpp-user", "xmpp@example.com", "x")
+        component = XMPPComponent(
+            ur=MagicMock(),
+            jid="component.example.test",
+            secret="secret",
+            server="localhost",
+            port=5347,
+        )
+        component.log = MagicMock()
+        component._get_omemo_plugin = MagicMock(return_value=None)
+
+        start_stanza = self._Message(".f")
+        url_text = "https://share.zm.is/demo"
+        url_stanza = self._Message(url_text)
+
+        with patch(
+            "core.clients.xmpp._attachment_rows_from_body_urls",
+            return_value=[
+                {
+                    "url": url_text,
+                    "filename": "demo",
+                    "content_type": "image/png",
+                }
+            ],
+        ), patch("core.clients.xmpp.User.objects.get", return_value=user), patch(
+            "core.models.UserXmppSecuritySettings.objects.filter"
+        ) as mocked_security_filter:
+            mocked_security_filter.return_value.first.return_value = (
+                UserXmppSecuritySettings(
+                    user=user,
+                    require_omemo=False,
+                    encrypt_component_messages_with_omemo=False,
+                )
+            )
+            async_to_sync(component.message)(start_stanza)
+            async_to_sync(component.message)(url_stanza)
+
+        feedback = GatewayFeedback.objects.get(user=user)
+        self.assertEqual(GatewayFeedback.Status.DRAFT, feedback.status)
+        self.assertEqual(url_text, feedback.body)
+        self.assertIn("[>] Feedback noted (1 line).", url_stanza.sent_replies)
+
+    def test_routed_xmpp_message_does_not_send_duplicate_sent_carbon(self):
+        user = User.objects.create_user("xmpp-user", "xmpp@example.com", "x")
+        person = Person.objects.create(user=user, name="Mark")
+        PersonIdentifier.objects.create(
+            user=user,
+            person=person,
+            service="whatsapp",
+            identifier="447700900001@s.whatsapp.net",
+        )
+        component = XMPPComponent(
+            ur=MagicMock(),
+            jid="component.example.test",
+            secret="secret",
+            server="localhost",
+            port=5347,
+        )
+        component.log = MagicMock()
+        component._get_omemo_plugin = MagicMock(return_value=None)
+        component.send_sent_carbon_copy = AsyncMock(return_value="dup-carbon")
+        component.ur.message_received = AsyncMock()
+        component.ur.stopped_typing = AsyncMock()
+        stanza = self._Message(
+            "xmpp anchor",
+            to_jid="Mark|whatsapp@component.example.test",
+        )
+
+        settings_qs = MagicMock()
+        settings_qs.first.return_value = SimpleNamespace(
+            require_omemo=False,
+            encrypt_component_messages_with_omemo=False,
+        )
+
+        with (
+            patch("core.clients.xmpp.User.objects.get", return_value=user),
+            patch(
+                "core.models.UserXmppSecuritySettings.objects.filter",
+                return_value=settings_qs,
+            ),
+            patch(
+                "core.models.PersonIdentifier.send",
+                new=AsyncMock(return_value=1775142911677),
+            ),
+        ):
+            async_to_sync(component.message)(stanza)
+
+        component.send_sent_carbon_copy.assert_not_awaited()
 
 
 class XMPPOmemoEnforcementTests(TestCase):

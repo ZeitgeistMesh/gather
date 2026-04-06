@@ -416,6 +416,26 @@ async def resolve_reply_target(
         except (ValueError, TypeError):
             ts_val = 0
         if ts_val > 0:
+            identifier = getattr(session, "identifier", None)
+            if identifier is not None:
+                bridge = await history.resolve_bridge_ref(
+                    user=user,
+                    identifier=identifier,
+                    source_service="signal",
+                    upstream_message_id=reply_source_message_id,
+                    upstream_ts=ts_val,
+                )
+                local_message_id = _clean((bridge or {}).get("local_message_id"))
+                if local_message_id:
+                    bridged = await sync_to_async(
+                        lambda: Message.objects.filter(
+                            user=user,
+                            session=session,
+                            id=local_message_id,
+                        ).first()
+                    )()
+                    if bridged is not None:
+                        return bridged
             window_ms = 15000
 
             def _resolve_signal_timestamp_candidate():

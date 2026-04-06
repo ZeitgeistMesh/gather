@@ -3605,6 +3605,28 @@ class ComposeContactMatch(LoginRequiredMixin, View):
 class ComposeContactMatchWidget(ComposeContactMatch):
     widget_template = "mixins/wm/widget.html"
 
+    def _is_htmx_request(self, request) -> bool:
+        return str(request.headers.get("HX-Request") or "").lower() == "true"
+
+    def _page_redirect(self, request):
+        if request.method == "POST":
+            query = urlencode(
+                {
+                    key: value
+                    for key, value in {
+                        "service": _default_service(request.POST.get("service")),
+                        "identifier": str(request.POST.get("identifier") or "").strip(),
+                    }.items()
+                    if str(value or "").strip()
+                }
+            )
+        else:
+            query = request.GET.urlencode()
+        target = reverse("compose_contact_match")
+        if query:
+            target = f"{target}?{query}"
+        return HttpResponseRedirect(target)
+
     def _widget_context(self, request, notice="", level="info"):
         ctx = self._context(request, notice, level)
         ctx.update(
@@ -3620,10 +3642,13 @@ class ComposeContactMatchWidget(ComposeContactMatch):
 
     def get(self, request):
         self.request = request
+        if not self._is_htmx_request(request):
+            return self._page_redirect(request)
         return render(request, self.widget_template, self._widget_context(request))
 
     def post(self, request):
         self.request = request
+        htmx_request = self._is_htmx_request(request)
         # Reuse parent post logic but capture and re-render as widget.
         person_id = str(request.POST.get("person_id") or "").strip()
         person_name = str(request.POST.get("person_name") or "").strip()
@@ -3632,6 +3657,8 @@ class ComposeContactMatchWidget(ComposeContactMatch):
             return _render_transport_locked(request, service)
         identifier = str(request.POST.get("identifier") or "").strip()
         if not identifier:
+            if not htmx_request:
+                return self._page_redirect(request)
             return render(
                 request,
                 self.widget_template,
@@ -3643,6 +3670,8 @@ class ComposeContactMatchWidget(ComposeContactMatch):
         if person is None and person_name:
             person = Person.objects.create(user=request.user, name=person_name)
         if person is None:
+            if not htmx_request:
+                return self._page_redirect(request)
             return render(
                 request,
                 self.widget_template,
@@ -3696,6 +3725,8 @@ class ComposeContactMatchWidget(ComposeContactMatch):
                     f"{message} Skipped {skipped_companions} companion identifier"
                     f"{'' if skipped_companions == 1 else 's'} already linked to another person."
                 )
+        if not htmx_request:
+            return self._page_redirect(request)
         return render(
             request,
             self.widget_template,

@@ -267,7 +267,11 @@ start_stack() {
     --name "$SIGNAL_CONTAINER" \
     --pod "$POD_NAME" \
     --cpus "0.2" \
+    --user "0:0" \
     -e MODE=json-rpc \
+    -e SIGNAL_CLI_UID="$(id -u)" \
+    -e SIGNAL_CLI_GID="$(id -g)" \
+    -e SIGNAL_CLI_CHOWN_ON_STARTUP=false \
     -v "$ROOT_DIR/signal-cli-config:/home/.local/share/signal-cli" \
     docker.io/bbernhard/signal-cli-rest-api:latest >/dev/null
 

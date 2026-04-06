@@ -5,6 +5,7 @@ from django.test import TestCase
 
 from core.commands.base import CommandContext
 from core.commands.engine import _matches_trigger, process_inbound_message
+from core.messaging import history
 from core.messaging.reply_sync import extract_reply_ref, resolve_reply_target
 from core.models import (
     ChatSession,
@@ -124,6 +125,71 @@ class Phase1ReplyResolutionTests(TestCase):
             },
         )
         self.assertEqual(anchor.id, resolved.id if resolved else None)
+
+    def test_resolve_signal_reply_target_by_bridge_timestamp(self):
+        anchor = Message.objects.create(
+            user=self.user,
+            session=self.session,
+            sender_uuid="",
+            custom_author="USER",
+            text="xmpp-originated signal anchor",
+            ts=1774275060279,
+            source_service="xmpp",
+            source_message_id="xmpp-anchor-1",
+            source_chat_id="+15550000001",
+        )
+        async_to_sync(history.save_bridge_ref)(
+            self.user,
+            self.identifier,
+            source_service="signal",
+            local_message_id=str(anchor.id),
+            local_ts=int(anchor.ts),
+            xmpp_message_id="xmpp-anchor-1",
+            upstream_message_id="",
+            upstream_author="+15550000001",
+            upstream_ts=1774275062361,
+        )
+        resolved = async_to_sync(resolve_reply_target)(
+            self.user,
+            self.session,
+            {
+                "reply_source_service": "signal",
+                "reply_source_message_id": "1774275062361",
+            },
+        )
+        self.assertEqual(anchor.id, resolved.id if resolved else None)
+
+    def test_resolve_signal_bridge_ref_by_text_hint(self):
+        anchor = Message.objects.create(
+            user=self.user,
+            session=self.session,
+            sender_uuid="",
+            custom_author="USER",
+            text="xmpp-originated signal anchor",
+            ts=1774275060279,
+            source_service="xmpp",
+            source_message_id="xmpp-anchor-1",
+            source_chat_id="+15550000001",
+        )
+        async_to_sync(history.save_bridge_ref)(
+            self.user,
+            self.identifier,
+            source_service="signal",
+            local_message_id=str(anchor.id),
+            local_ts=int(anchor.ts),
+            xmpp_message_id="xmpp-anchor-1",
+            upstream_message_id="",
+            upstream_author="+15550000001",
+            upstream_ts=1774275062361,
+        )
+        bridge = async_to_sync(history.resolve_bridge_ref_by_text_hint)(
+            self.user,
+            self.identifier,
+            source_service="signal",
+            text_hint="xmpp-originated signal anchor",
+        )
+        self.assertEqual(str(anchor.id), str((bridge or {}).get("local_message_id") or ""))
+        self.assertEqual(1774275062361, int((bridge or {}).get("upstream_ts") or 0))
 
     def test_extract_reply_ref_xmpp(self):
         result = extract_reply_ref(

@@ -203,8 +203,12 @@ Wants=network-online.target
 Image=docker.io/bbernhard/signal-cli-rest-api:latest
 ContainerName={with_stack("signal-gather")}
 Pod={pod_ref}
+User=0:0
 Volume={signal_cli_dir}:/home/.local/share/signal-cli
 Environment=MODE=json-rpc
+Environment=SIGNAL_CLI_UID={host_uid}
+Environment=SIGNAL_CLI_GID={host_gid}
+Environment=SIGNAL_CLI_CHOWN_ON_STARTUP=false
 
 [Service]
 Restart=always

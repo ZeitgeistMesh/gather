@@ -9,6 +9,7 @@ from django.test import TestCase, TransactionTestCase
 
 from core.clients import transport
 from core.clients.signal import SignalClient
+from core.clients.xmpp import _build_signal_reply_metadata as _build_xmpp_signal_reply_metadata
 from core.messaging import history
 from core.models import Chat, ChatSession, Message, Person, PersonIdentifier, User
 from core.views.compose import _build_signal_reply_metadata
@@ -81,6 +82,35 @@ class SignalReplyMetadataTests(TestCase):
             self.assertEqual(expected_author, payload.get("quote_author"))
         else:
             self.assertEqual("+15550001000", payload.get("quote_author"))
+
+    def test_xmpp_signal_reply_metadata_uses_bridge_ref_for_xmpp_anchor(self):
+        outgoing = Message.objects.create(
+            user=self.user,
+            session=self.session,
+            sender_uuid="",
+            custom_author="USER",
+            text="my bridged xmpp anchor",
+            ts=1772538353900,
+            source_service="xmpp",
+            source_message_id="xmpp-anchor-1",
+            source_chat_id="+15550001000",
+            receipt_payload={
+                "bridge_refs": {
+                    "signal": [
+                        {
+                            "xmpp_message_id": "xmpp-anchor-1",
+                            "upstream_message_id": "",
+                            "upstream_author": "+15550001000",
+                            "upstream_ts": 1772538354901,
+                            "updated_at": 1772538354901,
+                        }
+                    ]
+                }
+            },
+        )
+        payload = _build_xmpp_signal_reply_metadata(outgoing, "+15550001000")
+        self.assertEqual(1772538354901, payload.get("quote_timestamp"))
+        self.assertTrue(str(payload.get("quote_author") or "").strip())
 
 
 class SignalTransportSendTests(TestCase):
@@ -190,6 +220,38 @@ class SignalInboundReplyLinkTests(TransactionTestCase):
         self.assertIsNotNone(created)
         self.assertEqual(self.anchor.id, created.reply_to_id)
         self.assertEqual("1772545458187", created.reply_source_message_id)
+
+    def test_process_raw_inbound_event_relays_source_message_id_to_xmpp_bridge(self):
+        fake_ur = Mock()
+        fake_ur.message_received = AsyncMock(return_value=None)
+        fake_ur.xmpp = Mock()
+        fake_ur.xmpp.client = Mock()
+        fake_ur.xmpp.client.send_from_external = AsyncMock(return_value=[])
+        client = SignalClient.__new__(SignalClient)
+        client.service = "signal"
+        client.ur = fake_ur
+        client.log = Mock()
+        client.client = Mock()
+        client.client.bot_uuid = ""
+        client.client.phone_number = ""
+        client._resolve_signal_identifiers = AsyncMock(return_value=[self.identifier])
+        client._auto_link_single_user_signal_identifier = AsyncMock(return_value=[])
+
+        payload = {
+            "envelope": {
+                "sourceNumber": "+15550002000",
+                "sourceUuid": "756078fd-d447-426d-a620-581a86d64f51",
+                "timestamp": 1772545462051,
+                "dataMessage": {
+                    "message": "anchor inbound",
+                },
+            }
+        }
+        async_to_sync(client._process_raw_inbound_event)(json.dumps(payload))
+
+        kwargs = fake_ur.xmpp.client.send_from_external.await_args.kwargs
+        source_ref = dict(kwargs.get("source_ref") or {})
+        self.assertEqual("1772545462051", str(source_ref.get("upstream_message_id") or ""))
 
     def test_process_raw_inbound_event_applies_reaction(self):
         fake_ur = Mock()

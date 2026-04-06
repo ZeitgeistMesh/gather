@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, patch
 from django.core.management import call_command
 from django.test import TestCase, TransactionTestCase
 
+from core.clients import transport
 from core.clients.whatsapp import WhatsAppClient
 from core.messaging import history, media_bridge
 from core.models import (
@@ -21,6 +22,12 @@ from core.presence.inference import now_ms
 
 
 class _DummyXMPPClient:
+    def _user_jid(self, username):
+        return f"{username}@example.test"
+
+    def _contact_component_jid(self, person_name, service):
+        return f"{person_name}|{service}@component.example.test"
+
     async def apply_external_reaction(self, *args, **kwargs):
         return None
 
@@ -28,6 +35,9 @@ class _DummyXMPPClient:
         return []
 
     async def send_sent_carbon_copy(self, *args, **kwargs):
+        return ""
+
+    async def _resolve_reply_xmpp_id(self, *args, **kwargs):
         return ""
 
 
@@ -56,7 +66,7 @@ class _DummyUR:
         self.stopped_typing_calls.append((protocol, kwargs))
 
 
-class WhatsAppReactionHandlingTests(TestCase):
+class WhatsAppReactionHandlingTests(TransactionTestCase):
     def setUp(self):
         self.user = User.objects.create_user("wa-rx-user", "wa-rx@example.com", "x")
         self.person = Person.objects.create(user=self.user, name="WA Person")
@@ -213,6 +223,112 @@ class WhatsAppReactionHandlingTests(TestCase):
         self.assertIn("120363402761690215@g.us", values)
         self.assertIn("120363402761690215", values)
         self.assertNotIn("447356114729@s.whatsapp.net", values)
+
+    def test_self_chat_reply_sync_passes_resolved_reply_target_to_xmpp(self):
+        anchor = Message.objects.create(
+            user=self.user,
+            session=self.session,
+            ts=self.base_ts + 10,
+            text="xmpp anchor",
+            source_service="web",
+            source_message_id=str(self.base_ts + 10),
+            source_chat_id=self.identifier.identifier,
+            custom_author="USER",
+        )
+        async_to_sync(history.save_bridge_ref)(
+            self.user,
+            self.identifier,
+            source_service="whatsapp",
+            local_message_id=str(anchor.id),
+            local_ts=int(anchor.ts),
+            xmpp_message_id="xmpp-anchor-1",
+            upstream_message_id="wa-anchor-1",
+            upstream_author=self.identifier.identifier,
+            upstream_ts=int(anchor.ts),
+        )
+        self.ur.xmpp.client.send_from_external = AsyncMock(return_value=[])
+
+        event = {
+            "Info": {
+                "ID": "wa-reply-1",
+                "Timestamp": int((self.base_ts + 50) / 1000),
+                "MessageSource": {
+                    "IsFromMe": True,
+                    "Sender": self.identifier.identifier,
+                    "Chat": self.identifier.identifier,
+                },
+            },
+            "Message": {
+                "extendedTextMessage": {
+                    "text": "reply from whatsapp",
+                    "contextInfo": {
+                        "stanzaId": "wa-anchor-1",
+                        "participant": self.identifier.identifier,
+                    },
+                }
+            },
+        }
+
+        async_to_sync(self.client._handle_message_event)(event)
+
+        self.ur.xmpp.client.send_from_external.assert_awaited_once()
+        reply_target = self.ur.xmpp.client.send_from_external.await_args.kwargs.get(
+            "reply_target"
+        )
+        self.assertIsNotNone(reply_target)
+        self.assertEqual(anchor.id, reply_target.id)
+
+    def test_inbound_message_backfills_whatsapp_bridge_ref_after_store(self):
+        inbound_ts = self.base_ts + 120
+
+        async def _fake_send_from_external(user, identifier, text, is_outgoing_message, **kwargs):
+            source_ref = dict(kwargs.get("source_ref") or {})
+            transport.record_bridge_mapping(
+                user_id=user.id,
+                person_id=identifier.person_id,
+                service="whatsapp",
+                xmpp_message_id="xmpp-wa-in-1",
+                xmpp_ts=inbound_ts,
+                upstream_message_id=str(source_ref.get("upstream_message_id") or ""),
+                upstream_author=str(source_ref.get("upstream_author") or ""),
+                upstream_ts=int(source_ref.get("upstream_ts") or 0),
+                text_preview=str(text or ""),
+            )
+            return []
+
+        self.ur.xmpp.client.send_from_external = AsyncMock(side_effect=_fake_send_from_external)
+
+        event = {
+            "Info": {
+                "ID": "wa-in-1",
+                "Timestamp": int(inbound_ts / 1000),
+                "MessageSource": {
+                    "IsFromMe": False,
+                    "Sender": self.identifier.identifier,
+                    "Chat": self.identifier.identifier,
+                },
+            },
+            "Message": {
+                "conversation": "wa inbound anchor",
+            },
+        }
+
+        async_to_sync(self.client._handle_message_event)(event)
+
+        created = (
+            Message.objects.filter(
+                user=self.user,
+                session=self.session,
+                source_message_id="wa-in-1",
+            )
+            .order_by("-ts")
+            .first()
+        )
+        self.assertIsNotNone(created)
+        refs = list((created.receipt_payload or {}).get("bridge_refs", {}).get("whatsapp") or [])
+        self.assertEqual(1, len(refs))
+        self.assertEqual("xmpp-wa-in-1", refs[0].get("xmpp_message_id"))
+        self.assertEqual("wa-in-1", refs[0].get("upstream_message_id"))
 
 
 class RecalculateContactAvailabilityTests(TestCase):

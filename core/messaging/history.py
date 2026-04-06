@@ -1,3 +1,4 @@
+import re
 import time
 import uuid
 
@@ -1255,4 +1256,105 @@ async def resolve_bridge_ref(
                         **hydrated,
                     }
                     best_key = key
+    return best
+
+
+def _normalize_bridge_text_hint(value: str) -> str:
+    return re.sub(r"\s+", " ", str(value or "").strip().lower())
+
+
+async def resolve_bridge_ref_by_text_hint(
+    user,
+    identifier,
+    *,
+    source_service,
+    text_hint="",
+):
+    source_key = str(source_service or "").strip().lower()
+    hint = _normalize_bridge_text_hint(text_hint)
+    if not source_key or not hint:
+        return None
+
+    rows = await sync_to_async(list)(
+        Message.objects.filter(
+            user=user,
+            session__identifier=identifier,
+        )
+        .order_by("-ts")
+        .only("id", "ts", "text", "receipt_payload")[:300]
+    )
+
+    def _is_partial_bridge_row(item):
+        has_xmpp = bool(str((item or {}).get("xmpp_message_id") or "").strip())
+        has_upstream = bool(str((item or {}).get("upstream_message_id") or "").strip())
+        return has_xmpp != has_upstream
+
+    def _merge_bridge_rows(left, right):
+        merged_row = dict(left or {})
+        incoming = dict(right or {})
+        for key_name in ("xmpp_message_id", "upstream_message_id", "upstream_author"):
+            value = str(incoming.get(key_name) or "").strip()
+            if value:
+                merged_row[key_name] = value
+        for key_name in ("upstream_ts", "updated_at"):
+            try:
+                current_val = int(merged_row.get(key_name) or 0)
+            except Exception:
+                current_val = 0
+            try:
+                incoming_val = int(incoming.get(key_name) or 0)
+            except Exception:
+                incoming_val = 0
+            merged_row[key_name] = max(current_val, incoming_val)
+        return merged_row
+
+    def _hydrate_bridge_row(refs, ref):
+        hydrated = dict(ref or {})
+        if not hydrated or not _is_partial_bridge_row(hydrated):
+            return hydrated
+        needs_xmpp = not str(hydrated.get("xmpp_message_id") or "").strip()
+        for sibling in refs:
+            sibling_row = dict(sibling or {})
+            if not _is_partial_bridge_row(sibling_row):
+                continue
+            sibling_has_xmpp = bool(
+                str(sibling_row.get("xmpp_message_id") or "").strip()
+            )
+            if sibling_has_xmpp == needs_xmpp:
+                hydrated = _merge_bridge_rows(hydrated, sibling_row)
+        return hydrated
+
+    best = None
+    best_key = None
+    for message in rows:
+        refs = _iter_bridge_refs(message.receipt_payload or {}, source_key)
+        if not refs:
+            continue
+        text_value = _normalize_bridge_text_hint(getattr(message, "text", "") or "")
+        if not text_value:
+            continue
+        if text_value == hint:
+            match_rank = 0
+        elif hint in text_value:
+            match_rank = 1
+        elif text_value in hint:
+            match_rank = 2
+        else:
+            continue
+
+        for ref in refs:
+            hydrated = _hydrate_bridge_row(refs, ref)
+            key = (
+                match_rank,
+                abs(len(text_value) - len(hint)),
+                -int(hydrated.get("updated_at") or 0),
+                -int(message.ts or 0),
+            )
+            if best is None or key < best_key:
+                best = {
+                    "local_message_id": str(message.id),
+                    "local_ts": int(message.ts or 0),
+                    **hydrated,
+                }
+                best_key = key
     return best

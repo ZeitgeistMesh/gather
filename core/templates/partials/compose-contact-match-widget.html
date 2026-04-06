@@ -10,7 +10,13 @@
   <div class="column is-4">
     <article class="box" style="padding: 0.75rem;">
       <h2 class="title is-6" style="margin-bottom: 0.6rem;">Create Or Link Identifier</h2>
-      <form id="compose-contact-link-form" method="post" action="{% url 'compose_contact_match_widget' %}">
+      <form
+        id="compose-contact-link-form"
+        method="post"
+        action="{% url 'compose_contact_match_widget' %}"
+        hx-post="{% url 'compose_contact_match_widget' %}"
+        hx-target="#widget-compose-contact-match"
+        hx-swap="outerHTML">
         {% csrf_token %}
         <div class="field">
           <label class="label is-small">Service</label>
@@ -47,28 +53,28 @@
             <input id="link-person-name" class="input is-small" type="text" name="person_name" placeholder="New person name">
           </div>
         </div>
-        <div class="field is-grouped" style="margin-top: 0.5rem;">
-          <div class="control">
-            <button class="button is-link is-small" type="submit">
-              <span class="icon is-small"><i class="fa-solid fa-link"></i></span>
-              <span>Save Match</span>
-            </button>
-          </div>
-          <div class="control">
-            <form id="create-all-form" method="post" action="{% url 'compose_contact_create_all' %}" style="display:inline;">
-              {% csrf_token %}
-              <button
-                type="submit"
-                class="button is-info is-light is-small js-create-all"
-                id="create-all-btn"
-                title="Create persons for all unlinked contacts with detected names">
-                <span class="icon is-small"><i class="fa-solid fa-user-plus"></i></span>
-                <span>Create All</span>
-              </button>
-            </form>
-          </div>
-        </div>
       </form>
+      <div class="field is-grouped" style="margin-top: 0.5rem;">
+        <div class="control">
+          <button class="button is-link is-small" type="submit" form="compose-contact-link-form">
+            <span class="icon is-small"><i class="fa-solid fa-link"></i></span>
+            <span>Save Match</span>
+          </button>
+        </div>
+        <div class="control">
+          <form id="create-all-form" method="post" action="{% url 'compose_contact_create_all' %}" style="display:inline-flex;">
+            {% csrf_token %}
+            <button
+              type="submit"
+              class="button is-info is-light is-small js-create-all"
+              id="create-all-btn"
+              title="Create persons for all unlinked contacts with detected names">
+              <span class="icon is-small"><i class="fa-solid fa-user-plus"></i></span>
+              <span>Create All</span>
+            </button>
+          </form>
+        </div>
+      </div>
     </article>
   </div>
 
@@ -76,7 +82,7 @@
     <section class="osint-table-shell gia-contact-match-results">
       <h2 class="title is-6" style="margin-bottom: 0.6rem;">Discovered Contacts</h2>
       {% if candidates %}
-        <div id="discovered-contacts-shell" class="osint-table-shell">
+        <div id="discovered-contacts-shell">
           <div class="field has-addons is-flex-wrap-wrap" style="margin-bottom: 0.5rem;">
             <div class="control is-expanded" style="min-width: 10rem;">
               <input
@@ -144,7 +150,7 @@
             </p>
           </div>
 
-          <div class="table-container gia-contact-match-table-wrap">
+          <div class="gia-contact-match-table-wrap">
             <table id="discovered-contacts-table" class="table is-fullwidth is-hoverable is-striped is-narrow is-size-7">
               <thead>
                 <tr>
@@ -182,7 +188,13 @@
                       {% if not row.linked_person %}
                         <div class="buttons are-small">
                           {% if row.detected_name %}
-                            <form method="post" action="{% url 'compose_contact_create' %}" style="display: inline-flex;">
+                            <form
+                              method="post"
+                              action="{% url 'compose_contact_create' %}"
+                              style="display: inline-flex;"
+                              hx-post="{% url 'compose_contact_match_widget' %}"
+                              hx-target="#widget-compose-contact-match"
+                              hx-swap="outerHTML">
                               {% csrf_token %}
                               <input type="hidden" name="service" value="{{ row.service }}">
                               <input type="hidden" name="identifier" value="{{ row.identifier }}">
@@ -201,7 +213,13 @@
                           {% endif %}
                           {% if row.suggestions %}
                             {% for suggestion in row.suggestions %}
-                              <form method="post" action="{% url 'compose_contact_match_widget' %}" style="display: inline-flex;">
+                              <form
+                                method="post"
+                                action="{% url 'compose_contact_match_widget' %}"
+                                style="display: inline-flex;"
+                                hx-post="{% url 'compose_contact_match_widget' %}"
+                                hx-target="#widget-compose-contact-match"
+                                hx-swap="outerHTML">
                                 {% csrf_token %}
                                 <input type="hidden" name="service" value="{{ row.service }}">
                                 <input type="hidden" name="identifier" value="{{ row.identifier }}">

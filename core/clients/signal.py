@@ -902,7 +902,7 @@ class HandleMessage(Command):
                         is_outgoing_message,
                         pending_attachments=list(zip(attachment_list, fetch_tasks)),
                         source_ref={
-                            "upstream_message_id": "",
+                            "upstream_message_id": str(signal_source_message_id or ""),
                             "upstream_author": str(
                                 effective_source_uuid or effective_source_number or ""
                             ),
@@ -935,7 +935,7 @@ class HandleMessage(Command):
                     is_outgoing_message,
                     pending_attachments=list(zip(attachment_list, fetch_tasks)),
                     source_ref={
-                        "upstream_message_id": "",
+                        "upstream_message_id": str(signal_source_message_id or ""),
                         "upstream_author": str(
                             effective_source_uuid or effective_source_number or ""
                         ),
@@ -1903,6 +1903,7 @@ class SignalClient(ClientBase):
         source_number,
         source_name="",
         ts,
+        source_message_id="",
         reply_ref=None,
     ):
         resolved_text_by_session = {}
@@ -1939,7 +1940,7 @@ class SignalClient(ClientBase):
                         False,
                         pending_attachments=list(zip(att_metas, fetch_tasks)),
                         source_ref={
-                            "upstream_message_id": "",
+                            "upstream_message_id": str(source_message_id or ""),
                             "upstream_author": str(source_uuid or source_number or ""),
                             "upstream_ts": int(ts or 0),
                         },
@@ -1984,7 +1985,7 @@ class SignalClient(ClientBase):
                 False,
                 pending_attachments=list(zip(att_metas, fetch_tasks)),
                 source_ref={
-                    "upstream_message_id": "",
+                    "upstream_message_id": str(source_message_id or ""),
                     "upstream_author": str(source_uuid or source_number or ""),
                     "upstream_ts": int(ts or 0),
                 },
@@ -2651,6 +2652,7 @@ class SignalClient(ClientBase):
             source_number=source_number,
             source_name=source_name,
             ts=ts,
+            source_message_id=source_message_id,
             reply_ref=reply_ref,
         )
 
