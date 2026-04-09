@@ -10,6 +10,8 @@ from django.contrib.auth import get_user_model
 from django.http import HttpRequest, HttpResponse
 from django.views import View
 
+from core.models import UserXmppSecuritySettings
+
 
 class ProsodyAuthBridge(View):
     """
@@ -89,6 +91,18 @@ class ProsodyAuthBridge(View):
             return False
         return str(body.get("status") or "").upper() == "OK"
 
+    def _xmpp_login_password_ok(self, username: str, password: str) -> bool:
+        if not username or not password:
+            return False
+        settings_row = (
+            UserXmppSecuritySettings.objects.select_related("user")
+            .filter(user__username=username)
+            .first()
+        )
+        if settings_row is None:
+            return False
+        return settings_row.check_xmpp_login_password(password)
+
     def post(self, request: HttpRequest) -> HttpResponse:
         remote_addr = str(request.META.get("REMOTE_ADDR") or "").strip()
         # Unix-socket requests from the Prosody helper do not carry REMOTE_ADDR.
@@ -121,7 +135,10 @@ class ProsodyAuthBridge(View):
             if not password:
                 return self._denied()
             User = get_user_model()
-            if not self._authelia_firstfactor_ok(username, password):
+            auth_ok = self._xmpp_login_password_ok(username, password)
+            if not auth_ok:
+                auth_ok = self._authelia_firstfactor_ok(username, password)
+            if not auth_ok:
                 return self._denied()
             user = User.objects.filter(username=username).first()
             if user is None:

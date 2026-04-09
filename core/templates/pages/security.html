@@ -3,6 +3,16 @@
 {% block content %}
   <section class="section">
     <div class="container">
+      {% if security_notice %}
+        <article class="notification is-success is-light">
+          {{ security_notice }}
+        </article>
+      {% endif %}
+      {% if security_error %}
+        <article class="notification is-danger is-light">
+          {{ security_error }}
+        </article>
+      {% endif %}
       {% if show_encryption %}
         <div class="columns is-desktop is-variable is-8">
           <div class="column">
@@ -65,6 +75,59 @@
                 </div>
                 <button class="button is-link is-small" type="submit">Save</button>
               </form>
+            </div>
+            <div class="box">
+              <h2 class="title is-6">XMPP Login Password</h2>
+              <p class="is-size-7 has-text-grey mb-3">
+                This password is only for XMPP client login through the Gather gateway. It does not affect your web sign-in method.
+              </p>
+              <table class="table is-fullwidth is-size-7">
+                <tbody>
+                  <tr>
+                    <th>Status</th>
+                    <td>
+                      {% if security_settings.has_xmpp_login_password %}
+                        <span class="tag is-success">Configured</span>
+                      {% else %}
+                        <span class="tag is-light">Not set</span>
+                      {% endif %}
+                    </td>
+                  </tr>
+                  <tr>
+                    <th>Last updated</th>
+                    <td>{{ security_settings.xmpp_login_password_set_at|default:"—" }}</td>
+                  </tr>
+                </tbody>
+              </table>
+              <form method="post">
+                {% csrf_token %}
+                <input type="hidden" name="xmpp_password_submit" value="1">
+                <input type="hidden" name="xmpp_password_action" value="set">
+                <div class="field">
+                  <label class="label is-size-7">New XMPP login password</label>
+                  <div class="control">
+                    <input class="input" type="password" name="xmpp_password1" autocomplete="new-password">
+                  </div>
+                </div>
+                <div class="field">
+                  <label class="label is-size-7">Confirm XMPP login password</label>
+                  <div class="control">
+                    <input class="input" type="password" name="xmpp_password2" autocomplete="new-password">
+                  </div>
+                </div>
+                <p class="help is-size-7 has-text-grey mb-3">Use this only for XMPP/Prosody login. Minimum length: 12 characters.</p>
+                <div class="buttons">
+                  <button class="button is-link is-small" type="submit">Save XMPP Password</button>
+                </div>
+              </form>
+              {% if security_settings.has_xmpp_login_password %}
+                <form method="post" class="mt-3">
+                  {% csrf_token %}
+                  <input type="hidden" name="xmpp_password_submit" value="1">
+                  <input type="hidden" name="xmpp_password_action" value="clear">
+                  <button class="button is-small is-light" type="submit">Clear XMPP Password</button>
+                </form>
+              {% endif %}
             </div>
           </div>
           <div class="column">

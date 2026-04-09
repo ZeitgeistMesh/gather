@@ -1,3 +1,4 @@
+import os
 import tempfile
 from unittest.mock import Mock, patch
 
@@ -27,19 +28,12 @@ class SignalUnlinkFallbackTests(TestCase):
             self.assertTrue(os.path.exists(keep_file))
             self.assertFalse(os.path.exists(account_dir))
 
-    @patch("requests.get")
-    def test_signal_list_accounts_uses_fast_timeout(self, mock_get):
-        ok_response = Mock()
-        ok_response.ok = True
-        ok_response.text = "[]"
-        mock_get.return_value = ok_response
+    def test_signal_list_accounts_returns_runtime_state_accounts(self):
+        transport.update_runtime_state("signal", accounts=["+447700900000"])
 
         result = transport.list_accounts("signal")
 
-        self.assertEqual([], result)
-        mock_get.assert_called_once()
-        _, kwargs = mock_get.call_args
-        self.assertEqual(5, int(kwargs.get("timeout") or 0))
+        self.assertEqual(["+447700900000"], result)
 
     @patch("core.clients.transport._wipe_signal_cli_local_state")
     @patch("requests.delete")
@@ -58,23 +52,27 @@ class SignalUnlinkFallbackTests(TestCase):
         self.assertTrue(mock_delete.called)
         mock_wipe.assert_not_called()
 
+    @patch("core.clients.transport.list_accounts")
     @patch("core.clients.transport._wipe_signal_cli_local_state")
     @patch("requests.delete")
     def test_signal_unlink_falls_back_to_local_wipe(
         self,
         mock_delete,
         mock_wipe,
+        mock_list_accounts,
     ):
         bad_response = Mock()
         bad_response.ok = False
         mock_delete.return_value = bad_response
         mock_wipe.return_value = True
+        mock_list_accounts.return_value = []
 
         result = transport.unlink_account("signal", "+447700900000")
 
         self.assertTrue(result)
         self.assertEqual(2, mock_delete.call_count)
         mock_wipe.assert_called_once()
+        mock_list_accounts.assert_called_once_with("signal")
 
     @patch("core.clients.transport.list_accounts")
     @patch("core.clients.transport._wipe_signal_cli_local_state")

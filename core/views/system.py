@@ -1,5 +1,8 @@
 import time
+from urllib.parse import urlencode
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.http import HttpResponseRedirect, JsonResponse
 from django.shortcuts import render
@@ -695,6 +698,13 @@ class SecurityPage(LoginRequiredMixin, View):
         row, _ = UserXmppSecuritySettings.objects.get_or_create(user=request.user)
         return row
 
+    def _redirect_with_query(self, request, **params):
+        query = urlencode([(key, value) for key, value in params.items() if value])
+        target = str(request.path or "/")
+        if query:
+            target = f"{target}?{query}"
+        return HttpResponseRedirect(target)
+
     def _omemo_discovered_keys(self, request, xmpp_state, omemo_row):
         discovered = []
 
@@ -953,6 +963,50 @@ class SecurityPage(LoginRequiredMixin, View):
 
     def post(self, request):
         row = self._security_settings(request)
+        if str(request.POST.get("xmpp_password_submit") or "").strip() == "1":
+            action = str(request.POST.get("xmpp_password_action") or "set").strip()
+            if action == "clear":
+                row.clear_xmpp_login_password()
+                row.save(
+                    update_fields=[
+                        "xmpp_login_password_hash",
+                        "xmpp_login_password_set_at",
+                        "updated_at",
+                    ]
+                )
+                return self._redirect_with_query(
+                    request,
+                    security_notice="XMPP login password cleared.",
+                )
+            password1 = str(request.POST.get("xmpp_password1") or "")
+            password2 = str(request.POST.get("xmpp_password2") or "")
+            if not password1:
+                return self._redirect_with_query(
+                    request,
+                    security_error="Enter an XMPP login password.",
+                )
+            if len(password1) < 12:
+                return self._redirect_with_query(
+                    request,
+                    security_error="XMPP login password must be at least 12 characters.",
+                )
+            if password1 != password2:
+                return self._redirect_with_query(
+                    request,
+                    security_error="XMPP login password fields do not match.",
+                )
+            row.set_xmpp_login_password(password1)
+            row.save(
+                update_fields=[
+                    "xmpp_login_password_hash",
+                    "xmpp_login_password_set_at",
+                    "updated_at",
+                ]
+            )
+            return self._redirect_with_query(
+                request,
+                security_notice="XMPP login password saved.",
+            )
         if str(request.POST.get("encryption_settings_submit") or "").strip() == "1":
             row.require_omemo = _to_bool(request.POST.get("require_omemo"), False)
             row.encrypt_component_messages_with_omemo = _to_bool(
@@ -1127,6 +1181,8 @@ class SecurityPage(LoginRequiredMixin, View):
                 "omemo_plan": omemo_plan,
                 "show_encryption": show_encryption,
                 "show_permission": show_permission,
+                "security_notice": str(request.GET.get("security_notice") or "").strip(),
+                "security_error": str(request.GET.get("security_error") or "").strip(),
             },
         )
 
@@ -1144,6 +1200,7 @@ class AccessibilitySettings(LoginRequiredMixin, View):
             self.template_name,
             {
                 "accessibility_settings": self._row(request),
+                "selected_timezone": str(getattr(request.user, "timezone", "") or ""),
             },
         )
 
@@ -1151,6 +1208,19 @@ class AccessibilitySettings(LoginRequiredMixin, View):
         row = self._row(request)
         row.disable_animations = _to_bool(request.POST.get("disable_animations"), False)
         row.save(update_fields=["disable_animations", "updated_at"])
+        timezone_name = str(request.POST.get("timezone") or "").strip()
+        if timezone_name:
+            try:
+                ZoneInfo(timezone_name)
+            except ZoneInfoNotFoundError:
+                messages.error(
+                    request,
+                    "Enter a valid IANA timezone such as Europe/London or America/New_York.",
+                )
+                return HttpResponseRedirect(reverse("accessibility_settings"))
+        request.user.timezone = timezone_name
+        request.user.save(update_fields=["timezone"])
+        messages.success(request, "Accessibility and timezone settings saved.")
         return HttpResponseRedirect(reverse("accessibility_settings"))
 
 

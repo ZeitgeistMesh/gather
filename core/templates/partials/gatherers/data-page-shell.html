@@ -19,9 +19,9 @@
     <section class="box">
       <form method="get" action="{{ page_url }}" hx-get="{{ page_url }}" hx-target="#gia-gather-data-shell" hx-trigger="input delay:250ms from:#gather-data-search" hx-push-url="true">
         <div class="field mb-0">
-          <label class="label is-size-7" for="gather-data-search">Find a gatherer</label>
+          <label class="label is-size-7" for="gather-data-search">Search gatherers and tags</label>
           <div class="control has-icons-left">
-            <input id="gather-data-search" class="input" type="search" name="q" value="{{ search_query }}" placeholder="Start typing a gatherer name">
+            <input id="gather-data-search" class="input" type="search" name="q" value="{{ search_query }}" placeholder="Start typing a gatherer or tag">
             <span class="icon is-small is-left"><i class="fa-solid fa-magnifying-glass"></i></span>
           </div>
         </div>
@@ -102,7 +102,7 @@
                 <span>Edit saved data</span>
               </summary>
               <div class="gia-inline-help-panel gia-command-help-panel">
-                <form method="post" action="{{ page_url }}">
+                <form method="post" action="{{ page_url }}" hx-post="{{ page_url }}" hx-swap="none">
                   {% csrf_token %}
                   <input type="hidden" name="action" value="update_entry">
                   <input type="hidden" name="entry_id" value="{{ entry.id }}">

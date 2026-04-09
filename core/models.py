@@ -3,9 +3,11 @@ import logging
 import uuid
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.hashers import check_password, make_password
 from django.contrib.auth.models import AbstractUser
 from django.core.exceptions import ValidationError
 from django.db import models
+from django.utils import timezone
 
 from core.clients import transport
 from core.lib.notify import raw_sendmsg
@@ -3314,8 +3316,30 @@ class UserXmppSecuritySettings(models.Model):
     require_omemo = models.BooleanField(default=False)
     encrypt_component_messages_with_omemo = models.BooleanField(default=True)
     encrypt_contact_messages_with_omemo = models.BooleanField(default=True)
+    xmpp_login_password_hash = models.CharField(max_length=255, blank=True, default="")
+    xmpp_login_password_set_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+    @property
+    def has_xmpp_login_password(self) -> bool:
+        return bool(str(self.xmpp_login_password_hash or "").strip())
+
+    def set_xmpp_login_password(self, raw_password: str) -> None:
+        self.xmpp_login_password_hash = make_password(str(raw_password or ""))
+        self.xmpp_login_password_set_at = timezone.now()
+
+    def clear_xmpp_login_password(self) -> None:
+        self.xmpp_login_password_hash = ""
+        self.xmpp_login_password_set_at = None
+
+    def check_xmpp_login_password(self, raw_password: str) -> bool:
+        if not self.has_xmpp_login_password:
+            return False
+        return check_password(
+            str(raw_password or ""),
+            str(self.xmpp_login_password_hash or ""),
+        )
 
 
 class UserAccessibilitySettings(models.Model):

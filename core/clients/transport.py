@@ -2,6 +2,7 @@ import asyncio
 import base64
 import io
 import os
+import re
 import secrets
 import shutil
 import time
@@ -636,6 +637,55 @@ def _wipe_signal_cli_local_state() -> bool:
     return removed_any
 
 
+def _whatsapp_session_db_candidates() -> list[str]:
+    candidates: list[str] = []
+    runtime_client = get_runtime_client("whatsapp")
+    runtime_path = str(getattr(runtime_client, "session_db", "") or "").strip()
+    if runtime_path:
+        candidates.append(runtime_path)
+
+    database_url = str(getattr(settings, "WHATSAPP_DATABASE_URL", "") or "").strip()
+    if database_url and "://" not in database_url:
+        candidates.append(database_url)
+
+    if not database_url:
+        client_name = (
+            str(getattr(settings, "WHATSAPP_CLIENT_NAME", "gia_whatsapp")).strip()
+            or "gia_whatsapp"
+        )
+        safe_name = re.sub(r"[^a-zA-Z0-9_.-]+", "_", client_name) or "gia_whatsapp"
+        db_dir = (
+            str(getattr(settings, "WHATSAPP_DB_DIR", "/var/tmp/whatsapp")).strip()
+            or "/var/tmp/whatsapp"
+        )
+        candidates.append(str(Path(db_dir) / f"{safe_name}_neonize_v2.db"))
+
+    out: list[str] = []
+    seen = set()
+    for value in candidates:
+        path = str(value or "").strip()
+        if not path or path in seen:
+            continue
+        seen.add(path)
+        out.append(path)
+    return out
+
+
+def _wipe_whatsapp_local_state() -> bool:
+    removed_any = False
+    for db_path in _whatsapp_session_db_candidates():
+        for suffix in ("", "-shm", "-wal", "-journal"):
+            path = f"{db_path}{suffix}"
+            if not os.path.exists(path):
+                continue
+            try:
+                os.remove(path)
+                removed_any = True
+            except Exception:
+                continue
+    return removed_any
+
+
 def unlink_account(service: str, account: str) -> bool:
     service_key = _service_key(service)
     account_value = str(account or "").strip()
@@ -684,27 +734,35 @@ def unlink_account(service: str, account: str) -> bool:
     if service_key in {"whatsapp", "instagram"}:
         state = get_runtime_state(service_key)
         key = _account_key(account_value)
+        if service_key == "whatsapp":
+            wiped = _wipe_whatsapp_local_state()
+            if not wiped and (state.get("accounts") or []):
+                return False
 
         raw_accounts = state.get("accounts") or []
-        accounts = []
-        for row in raw_accounts:
-            value = str(row or "").strip()
-            if not value:
-                continue
-            if _account_key(value) == key:
-                continue
-            accounts.append(value)
+        if service_key == "whatsapp":
+            accounts = []
+            contacts = []
+        else:
+            accounts = []
+            for row in raw_accounts:
+                value = str(row or "").strip()
+                if not value:
+                    continue
+                if _account_key(value) == key:
+                    continue
+                accounts.append(value)
 
-        raw_contacts = state.get("contacts") or []
-        contacts = []
-        for row in raw_contacts:
-            if not isinstance(row, dict):
-                continue
-            identifier = str(row.get("identifier") or "").strip()
-            jid = str(row.get("jid") or "").strip()
-            if _account_key(identifier) == key or _account_key(jid) == key:
-                continue
-            contacts.append(row)
+            raw_contacts = state.get("contacts") or []
+            contacts = []
+            for row in raw_contacts:
+                if not isinstance(row, dict):
+                    continue
+                identifier = str(row.get("identifier") or "").strip()
+                jid = str(row.get("jid") or "").strip()
+                if _account_key(identifier) == key or _account_key(jid) == key:
+                    continue
+                contacts.append(row)
 
         update_runtime_state(
             service_key,
@@ -713,6 +771,8 @@ def unlink_account(service: str, account: str) -> bool:
             connected=bool(accounts),
             pair_status=("connected" if accounts else ""),
             pair_qr="",
+            history_anchors=({} if service_key == "whatsapp" else state.get("history_anchors") or {}),
+            groups=([] if service_key == "whatsapp" else state.get("groups") or []),
             warning=(
                 "" if accounts else "Account unlinked. Add account to link again."
             ),
@@ -731,6 +791,16 @@ def get_service_warning(service: str) -> str:
 
     state = get_runtime_state(service_key)
     warning = str(state.get("warning") or "").strip()
+    accounts = state.get("accounts") or []
+    pair_status = str(state.get("pair_status") or "").strip().lower()
+    is_connected = bool(state.get("connected")) or pair_status == "connected"
+    if (
+        service_key == "whatsapp"
+        and is_connected
+        and accounts
+        and warning == "Account unlinked. Add account to link again."
+    ):
+        return ""
     if warning:
         return warning
 
@@ -755,6 +825,17 @@ def request_pairing(service: str, device_name: str = ""):
     existing_accounts = state.get("accounts") or []
     is_connected = bool(state.get("connected"))
     pair_status = str(state.get("pair_status") or "").strip().lower()
+    if service_key == "whatsapp" and existing_accounts:
+        update_runtime_state(
+            service_key,
+            warning="Account already linked. Unlink the current device to relink.",
+            connected=(True if is_connected or pair_status == "connected" else is_connected),
+            pair_status=("connected" if is_connected or pair_status == "connected" else pair_status),
+            pair_qr="",
+            last_event="pair_request_rejected_already_linked",
+            last_error="",
+        )
+        return
     if existing_accounts and (is_connected or pair_status == "connected"):
         update_runtime_state(
             service_key,
@@ -770,6 +851,8 @@ def request_pairing(service: str, device_name: str = ""):
         pair_requested_at=int(time.time()),
         pair_status="pending",
         pair_qr="",
+        qr_received_at=0,
+        qr_probe_result="",
         pair_request_source="web",
     )
 

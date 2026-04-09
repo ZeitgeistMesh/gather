@@ -255,6 +255,23 @@ class WhatsAppClient(ClientBase):
         if requested_at <= 0 or requested_at <= self._last_pair_request:
             return
         self._last_pair_request = requested_at
+        if self._session_has_device():
+            account = await self._resolve_account_identifier()
+            account_list = [account] if account else list(self._accounts or [])
+            if not account_list:
+                account_list = [self.client_name]
+            self._connected = True
+            self._publish_state(
+                connected=True,
+                accounts=account_list,
+                pair_qr="",
+                warning="Account already linked. Unlink the current device to relink.",
+                last_event="pair_request_ignored_already_linked",
+                pair_status="connected",
+                last_error="",
+                connected_at=int(time.time()),
+            )
+            return
         self._publish_state(
             connected=False,
             pair_qr="",
@@ -337,18 +354,26 @@ class WhatsAppClient(ClientBase):
                     self._publish_state(
                         connected=True,
                         accounts=account_list,
+                        warning="",
+                        pair_qr="",
                         pair_status="connected",
                         last_event="connected_probe",
                         connected_at=now_ts,
+                        qr_probe_result="connected",
+                        last_error="",
                     )
+                    await self._sync_contacts_from_client()
+                    return
         except Exception as exc:
             self._publish_state(
                 last_event="connected_probe_failed",
                 last_error=str(exc),
             )
+            return
 
         if self._connected:
             await self._sync_contacts_from_client()
+            return
 
         # Neonize does not always emit QR callbacks after reconnect. Try explicit
         # QR-link fetch when available to surface pair data to the UI.
@@ -2823,6 +2848,11 @@ class WhatsAppClient(ClientBase):
                 *[transport.fetch_attachment(self.service, att) for att in attachments]
             )
             xmpp_attachments = [row for row in fetched if row]
+        compose_media_urls = [
+            self._blob_key_to_compose_url((att or {}).get("blob_key"))
+            for att in attachments
+        ]
+        compose_media_urls = [url for url in compose_media_urls if url]
 
         payload = {
             "sender": str(sender or ""),
@@ -2832,13 +2862,16 @@ class WhatsAppClient(ClientBase):
 
         for identifier in identifiers:
             session = await history.get_chat_session(identifier.user, identifier)
+            display_text = text
+            if (not display_text) and compose_media_urls:
+                display_text = "\n".join(compose_media_urls)
             if await self._message_already_stored(
                 user=identifier.user,
                 session=session,
                 source_message_id=msg_id,
                 ts=ts,
                 sender_uuid=str(sender or chat or ""),
-                text=str(text or ""),
+                text=display_text,
             ):
                 self.log.info(
                     "whatsapp replay skip duplicate msg_id=%s chat=%s user_id=%s",
@@ -2964,7 +2997,7 @@ class WhatsAppClient(ClientBase):
                 self.log.info(
                     "whatsapp sync carbon path: identifiers=%d text=%r has_attachments=%s msg_id=%s chat=%s",
                     len(identifiers),
-                    str(text or "")[:80],
+                    str(display_text or text or "")[:80],
                     bool(xmpp_attachments),
                     str(msg_id or "") or "-",
                     str(chat or sender or "") or "-",
@@ -2987,20 +3020,11 @@ class WhatsAppClient(ClientBase):
                     "whatsapp sync carbon result: person=%s uploaded_urls=%s text_len=%s msg_id=%s",
                     getattr(getattr(identifier, "person", None), "name", "?"),
                     len(uploaded_urls or []),
-                    len(str(text or "")),
+                    len(str(display_text or text or "")),
                     str(msg_id or "") or "-",
                 )
-            display_text = text
             if (not display_text) and uploaded_urls:
                 display_text = "\n".join(uploaded_urls)
-            if (not display_text) and attachments:
-                media_urls = [
-                    self._blob_key_to_compose_url((att or {}).get("blob_key"))
-                    for att in attachments
-                ]
-                media_urls = [url for url in media_urls if url]
-                if media_urls:
-                    display_text = "\n".join(media_urls)
 
             duplicate_exists = await self._message_already_stored(
                 user=identifier.user,
@@ -4046,6 +4070,13 @@ class WhatsAppClient(ClientBase):
     def get_link_qr_png(self, device_name):
         _ = (device_name or "").strip()
         if not self._last_qr_payload:
+            return None
+        state = transport.get_runtime_state(self.service) or {}
+        requested_at = int(state.get("pair_requested_at") or 0)
+        received_at = int(state.get("qr_received_at") or 0)
+        if requested_at > 0 and received_at > 0 and received_at < requested_at:
+            return None
+        if requested_at > 0 and received_at <= 0:
             return None
         try:
             return transport._as_qr_png(self._last_qr_payload)

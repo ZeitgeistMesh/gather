@@ -472,10 +472,11 @@
   .gia-contact-match-table-wrap {
     max-height: 55vh;
     overflow-y: auto;
-    overflow-x: visible;
+    overflow-x: auto;
   }
   #discovered-contacts-table {
-    table-layout: fixed;
+    min-width: 52rem;
+    table-layout: auto;
   }
   #discovered-contacts-table code {
     white-space: normal;
@@ -515,5 +516,16 @@
   #discovered-contact-popover .compose-ai-title {
     font-size: 0.74rem; font-weight: 700; text-transform: uppercase;
     letter-spacing: 0.04em; color: #4a4a4a; margin-bottom: 0.4rem;
+  }
+  @media (max-width: 768px) {
+    .gia-contact-match-results {
+      padding: 0.65rem;
+    }
+    #discovered-contacts-shell .field.has-addons {
+      gap: 0.35rem;
+    }
+    #discovered-contacts-table {
+      min-width: 46rem;
+    }
   }
 </style>

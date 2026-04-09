@@ -51,6 +51,23 @@ class _DummyDownloadClient:
         return self.payload
 
 
+class _ProbeClient:
+    def __init__(self, connected=True):
+        self._connected = connected
+
+    async def is_connected(self):
+        return self._connected
+
+    async def get_contact_qr_link(self):
+        return "stale-qr-should-not-win"
+
+
+class _NoopUR:
+    def __init__(self):
+        self.loop = asyncio.new_event_loop()
+        self.xmpp = type("X", (), {"client": _DummyXMPPClient()})()
+
+
 class _DummyUR:
     def __init__(self, loop):
         self.loop = loop
@@ -95,6 +112,31 @@ class WhatsAppReactionHandlingTests(TransactionTestCase):
         self.client = WhatsAppClient(self.ur, self.loop, "whatsapp")
         self.ur.xmpp.client.send_from_external = AsyncMock(return_value=[])
         self.ur.xmpp.client.send_sent_carbon_copy = AsyncMock(return_value="")
+
+    def test_after_connect_probe_keeps_connected_state_and_skips_qr_regression(self):
+        self.client._client = _ProbeClient(connected=True)
+        self.client._connected = False
+
+        async_to_sync(self.client._after_connect_probe)()
+
+        state = transport.get_runtime_state("whatsapp")
+        self.assertTrue(bool(state.get("connected")))
+        self.assertEqual("connected", state.get("pair_status"))
+        self.assertEqual("", str(state.get("pair_qr") or ""))
+        self.assertEqual("connected", state.get("qr_probe_result"))
+
+    def test_get_link_qr_png_ignores_stale_cached_qr_after_new_request(self):
+        client = WhatsAppClient(_NoopUR(), asyncio.new_event_loop(), "whatsapp")
+        client._last_qr_payload = "stale-qr-payload"
+        transport.update_runtime_state(
+            "whatsapp",
+            pair_requested_at=200,
+            qr_received_at=150,
+            pair_status="pending",
+            pair_qr="",
+        )
+
+        self.assertIsNone(client.get_link_qr_png("Gather Device"))
 
     def tearDown(self):
         try:
@@ -329,6 +371,70 @@ class WhatsAppReactionHandlingTests(TransactionTestCase):
         self.assertEqual(1, len(refs))
         self.assertEqual("xmpp-wa-in-1", refs[0].get("xmpp_message_id"))
         self.assertEqual("wa-in-1", refs[0].get("upstream_message_id"))
+
+    def test_outgoing_attachment_replay_skips_xmpp_relay_when_compose_url_duplicate_exists(
+        self,
+    ):
+        image_ts = self.client._normalize_timestamp(int((self.base_ts + 240) / 1000))
+        compose_url = self.client._blob_key_to_compose_url("blob-existing")
+        Message.objects.create(
+            user=self.user,
+            session=self.session,
+            ts=image_ts,
+            text=compose_url,
+            source_service="whatsapp",
+            source_chat_id=self.identifier.identifier,
+            sender_uuid=self.identifier.identifier,
+            custom_author="USER",
+        )
+        self.ur.xmpp.client.send_from_external = AsyncMock(
+            return_value=["https://files.example.test/u/demo.jpg"]
+        )
+
+        event = {
+            "Info": {
+                "ID": "wa-image-replay-1",
+                "Timestamp": int(image_ts / 1000),
+                "MessageSource": {
+                    "IsFromMe": True,
+                    "Sender": self.identifier.identifier,
+                    "Chat": self.identifier.identifier,
+                },
+            },
+            "Message": {
+                "imageMessage": {
+                    "mimetype": "image/jpeg",
+                },
+            },
+        }
+
+        with patch.object(
+            self.client,
+            "_download_event_media",
+            new=AsyncMock(return_value=[{"blob_key": "blob-existing"}]),
+        ), patch(
+            "core.clients.transport.fetch_attachment",
+            new=AsyncMock(
+                return_value={
+                    "filename": "demo.jpg",
+                    "content_type": "image/jpeg",
+                    "size": 4,
+                    "content": b"jpeg",
+                }
+            ),
+        ):
+            async_to_sync(self.client._handle_message_event)(event)
+
+        self.ur.xmpp.client.send_from_external.assert_not_awaited()
+        self.assertEqual(
+            1,
+            Message.objects.filter(
+                user=self.user,
+                session=self.session,
+                ts=image_ts,
+                sender_uuid=self.identifier.identifier,
+            ).count(),
+        )
 
 
 class RecalculateContactAvailabilityTests(TestCase):

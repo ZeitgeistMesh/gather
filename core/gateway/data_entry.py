@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation, ROUND_FLOOR
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from asgiref.sync import sync_to_async
 from django.conf import settings
@@ -30,6 +31,7 @@ from core.models import (
     DataEntryEntry,
     DataEntryEntryTag,
     DataEntryFragment,
+    GatewayFeedback,
     DataEntryRun,
     Message,
     OpenCodeSessionLink,
@@ -38,6 +40,20 @@ from core.models import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _timezone_for_user(user):
+    timezone_name = str(getattr(user, "timezone", "") or "").strip()
+    if timezone_name:
+        try:
+            return ZoneInfo(timezone_name)
+        except ZoneInfoNotFoundError:
+            logger.warning(
+                "Invalid user timezone %r for user_id=%s",
+                timezone_name,
+                getattr(user, "id", None),
+            )
+    return timezone.get_current_timezone()
 
 _OPENCODE_RELAY_TASK = None
 _OPENCODE_RELAY_STATE: dict[str, dict] = {}
@@ -794,13 +810,41 @@ async def _notify_run_xmpp(run: DataEntryRun, lines: list[str]) -> bool:
 async def _send_run_xmpp_message(
     run: DataEntryRun, text: str, *, quoted: bool = False, replace_id: str = ""
 ) -> str:
-    active = await get_active_run(run.user)
+    user_id = getattr(run, "user_id", None)
+    active = await sync_to_async(
+        lambda: (
+            DataEntryRun.objects.filter(
+                user_id=user_id,
+                status__in=ACTIVE_RUN_STATUSES,
+            )
+            .order_by("-updated_at", "-created_at")
+            .first()
+        )
+    )()
     if active is None or str(active.id) != str(run.id):
         await _queue_run_output(run, text=text, quoted=quoted)
         return ""
+    active_feedback = await sync_to_async(
+        lambda: (
+            GatewayFeedback.objects.filter(
+                user_id=user_id,
+                status=GatewayFeedback.Status.DRAFT,
+            )
+            .order_by("-updated_at", "-created_at")
+            .first()
+        )
+    )()
+    if active_feedback is not None:
+        await _queue_run_output(run, text=text, quoted=quoted)
+        return ""
+    fallback_recipient = ""
+    if not str(getattr(run, "channel_identifier", "") or "").strip() and user_id:
+        fallback_recipient = await sync_to_async(
+            lambda: xmpp_jid_for_user(User.objects.get(id=user_id))
+        )()
     recipient = str(
         getattr(run, "channel_identifier", "") or ""
-    ).strip() or xmpp_jid_for_user(run.user)
+    ).strip() or fallback_recipient
     if not recipient:
         return ""
     normalized = str(text or "").strip()
@@ -847,7 +891,7 @@ async def _queue_run_output(run: DataEntryRun, *, text: str, quoted: bool) -> No
 
 
 async def has_foreign_pending_outputs(
-    user, *, current_run: DataEntryRun | None = None
+    user, *, current_run: DataEntryRun | None = None, include_current: bool = False
 ) -> bool:
     current_id = str(getattr(current_run, "id", "") or "")
 
@@ -855,7 +899,7 @@ async def has_foreign_pending_outputs(
         for run in DataEntryRun.objects.filter(user=user).exclude(
             status=DataEntryRun.Status.CANCELLED
         ):
-            if current_id and str(run.id) == current_id:
+            if current_id and not include_current and str(run.id) == current_id:
                 continue
             payload = dict(getattr(run, "settings", {}) or {})
             if list(payload.get(RUN_PENDING_OUTPUTS_KEY) or []):
@@ -865,39 +909,67 @@ async def has_foreign_pending_outputs(
     return await sync_to_async(_check)()
 
 
-async def drain_foreign_pending_outputs(
-    user, *, current_run: DataEntryRun | None = None
-) -> list[str]:
+async def drain_pending_output_items(
+    user, *, current_run: DataEntryRun | None = None, include_current: bool = False
+) -> list[dict[str, object]]:
     current_id = str(getattr(current_run, "id", "") or "")
 
     def _drain():
-        lines: list[str] = []
+        items: list[dict[str, object]] = []
         runs = list(
             DataEntryRun.objects.filter(user=user).exclude(
                 status=DataEntryRun.Status.CANCELLED
             )
         )
         for run in runs:
-            if current_id and str(run.id) == current_id:
+            if current_id and not include_current and str(run.id) == current_id:
                 continue
             payload = dict(getattr(run, "settings", {}) or {})
             queued = list(payload.get(RUN_PENDING_OUTPUTS_KEY) or [])
             if not queued:
                 continue
-            header = f"Queued from '{run.definition.name}':"
-            lines.append(header)
+            run_name = str(getattr(run.definition, "name", "") or "").strip() or "run"
             for item in queued:
                 text = str(dict(item or {}).get("text") or "").strip()
                 quoted = bool(dict(item or {}).get("quoted"))
                 if not text:
                     continue
-                lines.append(text if quoted else f"[>] {text}")
+                items.append(
+                    {
+                        "run_name": run_name,
+                        "text": text,
+                        "quoted": quoted,
+                    }
+                )
             payload[RUN_PENDING_OUTPUTS_KEY] = []
             run.settings = payload
             run.save(update_fields=["settings", "updated_at"])
-        return lines
+        return items
 
     return await sync_to_async(_drain)()
+
+
+async def drain_foreign_pending_outputs(
+    user, *, current_run: DataEntryRun | None = None, include_current: bool = False
+) -> list[str]:
+    lines: list[str] = []
+    current_header = ""
+    items = await drain_pending_output_items(
+        user,
+        current_run=current_run,
+        include_current=include_current,
+    )
+    for item in items:
+        run_name = str(dict(item or {}).get("run_name") or "").strip() or "run"
+        if run_name != current_header:
+            lines.append(f"Queued from '{run_name}':")
+            current_header = run_name
+        text = str(dict(item or {}).get("text") or "").strip()
+        quoted = bool(dict(item or {}).get("quoted"))
+        if not text:
+            continue
+        lines.append(text if quoted else f"[>] {text}")
+    return lines
 
 
 def apply_pending_prefix(text: str, *, has_pending: bool) -> str:
@@ -2809,15 +2881,17 @@ def next_due_at_for_definition(definition: DataEntryDefinition):
         or getattr(latest_run, "created_at", None)
         or definition.created_at
     )
+    user_timezone = _timezone_for_user(getattr(definition, "user", None))
     daily_time = parse_daily_time_expression(definition.schedule_expression)
     if daily_time is not None:
-        candidate = anchor.astimezone(timezone.get_current_timezone()).replace(
+        local_anchor = anchor.astimezone(user_timezone)
+        candidate = local_anchor.replace(
             hour=daily_time.hour,
             minute=daily_time.minute,
             second=daily_time.second,
             microsecond=0,
         )
-        if candidate <= anchor:
+        if candidate <= local_anchor:
             candidate += timedelta(days=1)
         return candidate
     interval = parse_schedule_expression(definition.schedule_expression)
@@ -5327,7 +5401,9 @@ def enqueue_due_runs(*, now=None, service: str = "xmpp") -> dict:
         window_start = definition.schedule_window_start
         window_end = definition.schedule_window_end
         if window_start is not None and window_end is not None:
-            local_hour = current_time.astimezone(timezone.get_current_timezone()).hour
+            local_hour = current_time.astimezone(
+                _timezone_for_user(definition.user)
+            ).hour
             if window_start <= window_end:
                 in_window = window_start <= local_hour < window_end
             else:

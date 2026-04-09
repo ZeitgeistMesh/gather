@@ -76,6 +76,7 @@ class WhatsApp(SuperUserRequiredMixin, View):
             "type": list_type,
             "context_object_name_singular": "WhatsApp Account",
             "context_object_name": "WhatsApp Accounts",
+            **WhatsAppAccounts._account_add_context(list_type),
         }
         return render(request, "partials/signal-accounts.html", context)
 
@@ -88,6 +89,15 @@ class WhatsAppAccounts(SuperUserRequiredMixin, ObjectList):
     context_object_name = "WhatsApp Accounts"
     list_url_name = "whatsapp_accounts"
     list_url_args = ["type"]
+
+    @staticmethod
+    def _account_add_context(list_type: str) -> dict:
+        if list_type == "page":
+            return {
+                "account_add_target": "#whatsapp-accounts-account-add-panel",
+                "account_add_panel_id": "whatsapp-accounts-account-add-panel",
+            }
+        return {}
 
     def _normalize_accounts(self, rows):
         out = []
@@ -115,6 +125,7 @@ class WhatsAppAccounts(SuperUserRequiredMixin, ObjectList):
             "contacts_url_name": "whatsapp_contacts",
             "chats_url_name": "whatsapp_chats",
             "service_warning": transport.get_service_warning("whatsapp"),
+            **self._account_add_context(str(kwargs.get("type") or "")),
         }
         return self._normalize_accounts(transport.list_accounts("whatsapp"))
 
@@ -155,6 +166,7 @@ class WhatsAppAccountUnlink(SuperUserRequiredMixin, View):
             "type": kwargs["type"],
             "context_object_name_singular": "WhatsApp Account",
             "context_object_name": "WhatsApp Accounts",
+            **WhatsAppAccounts._account_add_context(str(kwargs.get("type") or "")),
         }
         return render(request, "partials/signal-accounts.html", context)
 

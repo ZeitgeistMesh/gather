@@ -33,6 +33,8 @@ class ComposeContactMatchWidgetTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'id="widget-compose-contact-match"')
+        self.assertContains(response, "overflow-x: auto;")
+        self.assertContains(response, "min-width: 52rem;")
 
     def test_widget_post_redirects_cleanly_for_non_htmx_submit(self):
         person = Person.objects.create(user=self.user, name="Mark")

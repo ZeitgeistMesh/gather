@@ -10,6 +10,7 @@ from asgiref.sync import async_to_sync
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.core import signing
+from django.db.models import Q
 from django.shortcuts import get_object_or_404, redirect, render
 from django.templatetags.static import static
 from django.urls import reverse
@@ -187,7 +188,12 @@ def _entries_for_group(user, group, *, query: str = ""):
     )
     term = str(query or "").strip()
     if term:
-        queryset = queryset.filter(definition__name__icontains=term)
+        normalized = _normalize_data_tag_name(term)
+        queryset = queryset.filter(
+            Q(definition__name__icontains=term)
+            | Q(tags__name__icontains=term)
+            | Q(tags__normalized_name__icontains=normalized)
+        ).distinct()
     rows = list(queryset[:100])
     for row in rows:
         row.has_ai_output = bool(
@@ -1474,6 +1480,36 @@ class DataEntryDataPage(LoginRequiredMixin, View):
         )
         return render(request, template_name, self._context(request, group=group))
 
+    def _notify_response(self, request, message_text, *, level=messages.INFO, refresh=False):
+        level_name = messages.DEFAULT_TAGS.get(level, "info")
+        response = render(
+            request,
+            "partials/toast-stack.html",
+            {
+                "toast_messages": [
+                    {
+                        "message": str(message_text or ""),
+                        "tags": level_name,
+                    }
+                ],
+                "oob": True,
+            },
+        )
+        if refresh:
+            response["HX-Trigger"] = json.dumps({"dataChanged": True})
+        return response
+
+    def _respond(self, request, group, message_text, *, level=messages.INFO, refresh=False):
+        if getattr(request, "htmx", False):
+            return self._notify_response(
+                request,
+                message_text,
+                level=level,
+                refresh=refresh,
+            )
+        messages.add_message(request, level, message_text)
+        return redirect("data_entry_group_data", group_id=group.id)
+
     def post(self, request, *args, **kwargs):
         group = get_object_or_404(
             DataEntryGroup, id=kwargs.get("group_id"), user=request.user
@@ -1489,8 +1525,12 @@ class DataEntryDataPage(LoginRequiredMixin, View):
             name = " ".join(str(request.POST.get("tag_name") or "").strip().split())
             normalized = _normalize_data_tag_name(name)
             if not normalized:
-                messages.error(request, "Tag name is required.")
-                return redirect("data_entry_group_data", group_id=group.id)
+                return self._respond(
+                    request,
+                    group,
+                    "Tag name is required.",
+                    level=messages.ERROR,
+                )
             variant = str(
                 request.POST.get("content_variant")
                 or DataEntryEntryTag.ContentVariant.ORIGINAL
@@ -1504,8 +1544,12 @@ class DataEntryDataPage(LoginRequiredMixin, View):
                 variant == DataEntryEntryTag.ContentVariant.TRANSFORMED
                 and not str(entry.transformed_text or "").strip()
             ):
-                messages.error(request, "AI output is not available for that record.")
-                return redirect("data_entry_group_data", group_id=group.id)
+                return self._respond(
+                    request,
+                    group,
+                    "AI output is not available for that record.",
+                    level=messages.ERROR,
+                )
             DataEntryEntryTag.objects.update_or_create(
                 user=request.user,
                 normalized_name=normalized,
@@ -1515,8 +1559,12 @@ class DataEntryDataPage(LoginRequiredMixin, View):
                     "content_variant": variant,
                 },
             )
-            messages.success(request, f"Saved tag '{name}'.")
-            return redirect("data_entry_group_data", group_id=group.id)
+            return self._respond(
+                request,
+                group,
+                f"Saved tag '{name}'.",
+                refresh=True,
+            )
         if action == "update_entry":
             entry = get_object_or_404(
                 DataEntryEntry.objects.select_related("definition", "run"),
@@ -1526,8 +1574,12 @@ class DataEntryDataPage(LoginRequiredMixin, View):
             )
             original_text = _clean_entry_text(request.POST.get("original_text"))
             if not original_text:
-                messages.error(request, "Original data cannot be empty.")
-                return redirect("data_entry_group_data", group_id=group.id)
+                return self._respond(
+                    request,
+                    group,
+                    "Original data cannot be empty.",
+                    level=messages.ERROR,
+                )
 
             if data_entry_gateway.entry_type_supports_ai(entry.definition.entry_type):
                 transformed_text = _clean_entry_text(
@@ -1543,8 +1595,12 @@ class DataEntryDataPage(LoginRequiredMixin, View):
                     transformed_text=transformed_text,
                 )
             except ValueError as exc:
-                messages.error(request, str(exc))
-                return redirect("data_entry_group_data", group_id=group.id)
+                return self._respond(
+                    request,
+                    group,
+                    str(exc),
+                    level=messages.ERROR,
+                )
 
             entry.original_text = original_text
             entry.transformed_text = transformed_text
@@ -1557,8 +1613,12 @@ class DataEntryDataPage(LoginRequiredMixin, View):
                     "updated_at",
                 ]
             )
-            messages.success(request, "Updated gather data.")
-            return redirect("data_entry_group_data", group_id=group.id)
+            return self._respond(
+                request,
+                group,
+                "Updated gather data.",
+                refresh=True,
+            )
         if action == "delete_tag":
             tag = get_object_or_404(
                 DataEntryEntryTag.objects.select_related("entry", "entry__definition"),
@@ -1568,10 +1628,18 @@ class DataEntryDataPage(LoginRequiredMixin, View):
             )
             tag_name = str(tag.name or "").strip()
             tag.delete()
-            messages.success(request, f"Removed tag '{tag_name}'.")
-            return redirect("data_entry_group_data", group_id=group.id)
-        messages.error(request, "Unknown action.")
-        return redirect("data_entry_group_data", group_id=group.id)
+            return self._respond(
+                request,
+                group,
+                f"Removed tag '{tag_name}'.",
+                refresh=True,
+            )
+        return self._respond(
+            request,
+            group,
+            "Unknown action.",
+            level=messages.ERROR,
+        )
 
 
 class GatherGraphsPage(LoginRequiredMixin, View):

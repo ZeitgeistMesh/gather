@@ -30,7 +30,7 @@ aiograpi==0.0.4
 aiomysql==0.2.0
 slixmpp==1.10.0
 slixmpp-omemo==2.1.0
-neonize==0.3.15.post0
+neonize==0.3.16.post0
 playwright>=1.52,<2
 watchdog==6.0.0
 uvicorn==0.34.0

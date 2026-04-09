@@ -640,6 +640,21 @@ class OpenCodeSettingsPageTests(TestCase):
         self.assertEqual("web", feedback.source_service)
         self.assertEqual("settings/help", feedback.channel_identifier)
 
+    def test_accessibility_page_can_save_user_timezone(self):
+        response = self.client.post(
+            reverse("accessibility_settings"),
+            {
+                "disable_animations": "1",
+                "timezone": "America/New_York",
+            },
+            follow=True,
+        )
+
+        self.assertEqual(200, response.status_code)
+        self.user.refresh_from_db()
+        self.assertEqual("America/New_York", self.user.timezone)
+        self.assertContains(response, "Accessibility and timezone settings saved.")
+
     def test_admin_agent_settings_can_select_global_server(self):
         admin = User.objects.create_superuser("admin", "admin@example.com", "x")
         self.client.force_login(admin)
@@ -1406,6 +1421,67 @@ class OpenCodeSettingsPageTests(TestCase):
         self.assertContains(response, "gia-readable-pre")
         self.assertNotContains(response, "#f7f7f7")
 
+    def test_group_data_page_search_matches_tags(self):
+        group = self._default_group()
+        definition = DataEntryDefinition.objects.create(
+            user=self.user,
+            group=group,
+            name="manual",
+            normalized_name="manual",
+            entry_type=DataEntryDefinition.EntryType.MANUAL_TEXT,
+        )
+        run = DataEntryRun.objects.create(
+            user=self.user,
+            definition=definition,
+            status=DataEntryRun.Status.SUBMITTED,
+        )
+        other_run = DataEntryRun.objects.create(
+            user=self.user,
+            definition=definition,
+            status=DataEntryRun.Status.SUBMITTED,
+        )
+        tagged_entry = DataEntryEntry.objects.create(
+            user=self.user,
+            definition=definition,
+            run=run,
+            original_text="raw text",
+            transformed_text="ai text",
+        )
+        other_entry = DataEntryEntry.objects.create(
+            user=self.user,
+            definition=definition,
+            run=other_run,
+            original_text="other text",
+            transformed_text="other ai text",
+        )
+        DataEntryEntryTag.objects.create(
+            user=self.user,
+            entry=tagged_entry,
+            name="brief snapshot",
+            normalized_name="brief snapshot",
+            content_variant=DataEntryEntryTag.ContentVariant.TRANSFORMED,
+        )
+
+        response = self.client.get(
+            reverse("data_entry_group_data", kwargs={"group_id": group.id}),
+            {"q": "brief snapshot"},
+        )
+
+        self.assertEqual(200, response.status_code)
+        self.assertContains(response, "raw text")
+        self.assertNotContains(response, "other text")
+
+    def test_group_data_page_search_label_mentions_tags(self):
+        group = self._default_group()
+
+        response = self.client.get(
+            reverse("data_entry_group_data", kwargs={"group_id": group.id})
+        )
+
+        self.assertEqual(200, response.status_code)
+        self.assertContains(response, "Search gatherers and tags")
+        self.assertContains(response, "Start typing a gatherer or tag")
+
     def test_can_tag_data_entry_from_group_data_page(self):
         group = self._default_group()
         definition = DataEntryDefinition.objects.create(
@@ -1531,6 +1607,134 @@ class OpenCodeSettingsPageTests(TestCase):
             entry.structured_payload,
         )
         self.assertContains(response, "Updated gather data.")
+
+    def test_group_data_edit_htmx_returns_toast_and_refresh_trigger(self):
+        group = self._default_group()
+        definition = DataEntryDefinition.objects.create(
+            user=self.user,
+            group=group,
+            name="manual",
+            normalized_name="manual",
+            entry_type=DataEntryDefinition.EntryType.MANUAL_TEXT,
+        )
+        run = DataEntryRun.objects.create(
+            user=self.user,
+            definition=definition,
+            status=DataEntryRun.Status.SUBMITTED,
+        )
+        entry = DataEntryEntry.objects.create(
+            user=self.user,
+            definition=definition,
+            run=run,
+            original_text="raw text",
+            transformed_text="ai text",
+            structured_payload={"text": "raw text", "transformed_text": "ai text"},
+        )
+
+        response = self.client.post(
+            reverse("data_entry_group_data", kwargs={"group_id": group.id}),
+            {
+                "action": "update_entry",
+                "entry_id": str(entry.id),
+                "original_text": "updated raw",
+                "transformed_text": "updated ai",
+            },
+            HTTP_HX_REQUEST="true",
+        )
+
+        self.assertEqual(200, response.status_code)
+        self.assertJSONEqual(response["HX-Trigger"], {"dataChanged": True})
+        self.assertContains(response, "hx-swap-oob=")
+        self.assertContains(response, "Updated gather data.")
+        entry.refresh_from_db()
+        self.assertEqual("updated raw", entry.original_text)
+        self.assertEqual("updated ai", entry.transformed_text)
+
+    def test_group_data_tag_htmx_returns_toast_and_refresh_trigger(self):
+        group = self._default_group()
+        definition = DataEntryDefinition.objects.create(
+            user=self.user,
+            group=group,
+            name="manual",
+            normalized_name="manual",
+            entry_type=DataEntryDefinition.EntryType.MANUAL_TEXT,
+        )
+        run = DataEntryRun.objects.create(
+            user=self.user,
+            definition=definition,
+            status=DataEntryRun.Status.SUBMITTED,
+        )
+        entry = DataEntryEntry.objects.create(
+            user=self.user,
+            definition=definition,
+            run=run,
+            original_text="raw text",
+            transformed_text="ai text",
+        )
+
+        response = self.client.post(
+            reverse("data_entry_group_data", kwargs={"group_id": group.id}),
+            {
+                "action": "tag_entry",
+                "entry_id": str(entry.id),
+                "tag_name": "brief",
+                "content_variant": "transformed",
+            },
+            HTTP_HX_REQUEST="true",
+        )
+
+        self.assertEqual(200, response.status_code)
+        self.assertJSONEqual(response["HX-Trigger"], {"dataChanged": True})
+        self.assertContains(response, "Saved tag &#x27;brief&#x27;.")
+        self.assertTrue(
+            DataEntryEntryTag.objects.filter(
+                user=self.user,
+                entry=entry,
+                normalized_name="brief",
+            ).exists()
+        )
+
+    def test_group_data_delete_tag_htmx_returns_toast_and_refresh_trigger(self):
+        group = self._default_group()
+        definition = DataEntryDefinition.objects.create(
+            user=self.user,
+            group=group,
+            name="manual",
+            normalized_name="manual",
+            entry_type=DataEntryDefinition.EntryType.MANUAL_TEXT,
+        )
+        run = DataEntryRun.objects.create(
+            user=self.user,
+            definition=definition,
+            status=DataEntryRun.Status.SUBMITTED,
+        )
+        entry = DataEntryEntry.objects.create(
+            user=self.user,
+            definition=definition,
+            run=run,
+            original_text="raw text",
+        )
+        tag = DataEntryEntryTag.objects.create(
+            user=self.user,
+            entry=entry,
+            name="brief",
+            normalized_name="brief",
+            content_variant=DataEntryEntryTag.ContentVariant.ORIGINAL,
+        )
+
+        response = self.client.post(
+            reverse("data_entry_group_data", kwargs={"group_id": group.id}),
+            {
+                "action": "delete_tag",
+                "tag_id": str(tag.id),
+            },
+            HTTP_HX_REQUEST="true",
+        )
+
+        self.assertEqual(200, response.status_code)
+        self.assertJSONEqual(response["HX-Trigger"], {"dataChanged": True})
+        self.assertContains(response, "Removed tag &#x27;brief&#x27;.")
+        self.assertFalse(DataEntryEntryTag.objects.filter(id=tag.id).exists())
 
     def test_group_data_edit_rejects_unrecognized_boolean_values(self):
         group = self._default_group()

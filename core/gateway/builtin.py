@@ -373,8 +373,10 @@ async def dispatch_builtin_gateway_command(
     active_run = await data_entry.get_active_run(user)
     active_feedback = await gateway_feedback.get_active_feedback_draft(user)
     _active_run_id_before = active_run.id if active_run is not None else None
-    pending_foreign_outputs = await data_entry.has_foreign_pending_outputs(
-        user, current_run=active_run
+    pending_outputs = await data_entry.has_foreign_pending_outputs(
+        user,
+        current_run=active_run,
+        include_current=active_feedback is not None,
     )
 
     # Load user profile for help-level and elitism tier decisions.
@@ -429,9 +431,32 @@ async def dispatch_builtin_gateway_command(
             # Strip tags before delivery in non-elitist mode.
             _real_emit(
                 data_entry.apply_pending_prefix(
-                    _strip_tag(str(msg or "")), has_pending=pending_foreign_outputs
+                    _strip_tag(str(msg or "")), has_pending=pending_outputs
                 )
             )
+
+    async def _absorb_pending_feedback_outputs() -> None:
+        if active_feedback is None:
+            return
+        items = await data_entry.drain_pending_output_items(
+            user,
+            current_run=active_run,
+            include_current=True,
+        )
+        absorbed_lines: list[str] = []
+        for item in items:
+            text = str(dict(item or {}).get("text") or "").strip()
+            quoted = bool(dict(item or {}).get("quoted"))
+            if not text:
+                continue
+            if quoted:
+                absorbed_lines.append(
+                    "\n".join(f"> {line}" for line in text.splitlines())
+                )
+            else:
+                absorbed_lines.append(text)
+        if absorbed_lines:
+            await gateway_feedback.append_feedback(user, "\n".join(absorbed_lines))
 
     async def _flush_elitist() -> None:
         if not elitist or not _elitist_buf:
@@ -612,6 +637,7 @@ async def dispatch_builtin_gateway_command(
         return result.handled
 
     async def _done_handler(_ctx, out):
+        await _absorb_pending_feedback_outputs()
         result = await gateway_feedback.save_feedback(user)
         if not result.handled:
             result = await data_entry.finalize_run(user)
@@ -638,7 +664,11 @@ async def dispatch_builtin_gateway_command(
 
     async def _pending_handler(_ctx, out):
         active = await data_entry.get_active_run(user)
-        lines = await data_entry.drain_foreign_pending_outputs(user, current_run=active)
+        lines = await data_entry.drain_foreign_pending_outputs(
+            user,
+            current_run=active,
+            include_current=active_feedback is not None,
+        )
         if not lines:
             out("No queued gather output.")
             return True
@@ -934,6 +964,7 @@ async def dispatch_builtin_gateway_command(
             return True
         if active_run is not None:
             if active_feedback is not None:
+                await _absorb_pending_feedback_outputs()
                 result = await gateway_feedback.append_feedback(user, text)
                 _emit_result(result)
                 await _flush_elitist()
@@ -951,6 +982,7 @@ async def dispatch_builtin_gateway_command(
             await _flush_elitist()
             return result.handled
         if active_feedback is not None:
+            await _absorb_pending_feedback_outputs()
             result = await gateway_feedback.append_feedback(user, text)
             _emit_result(result)
             await _flush_elitist()

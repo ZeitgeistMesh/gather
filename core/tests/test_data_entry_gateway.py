@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone as dt_timezone
 from itertools import count
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -158,6 +159,26 @@ class DataEntryGatewayTests(TestCase):
         self._dispatch(".start consent")
 
         rows = self._dispatch("hi")
+
+        self.assertEqual(
+            [
+                "Expected a boolean value. Try yes/no, y/n, true/false, on/off, or 1/0."
+            ],
+            rows,
+        )
+        self.assertFalse(DataEntryEntry.objects.filter(user=self.user).exists())
+        self.assertTrue(
+            DataEntryRun.objects.filter(
+                user=self.user,
+                status=DataEntryRun.Status.COLLECTING,
+            ).exists()
+        )
+
+    def test_boolean_auto_submit_rejects_mixed_truthy_phrase(self):
+        self._dispatch(".create consent boolean")
+        self._dispatch(".start consent")
+
+        rows = self._dispatch("truthy or other")
 
         self.assertEqual(
             [
@@ -999,6 +1020,64 @@ class DataEntryGatewayTests(TestCase):
         self.assertIn("ai invocation says always ai cannot be completed", feedback.body)
         self.assertEqual("journal", feedback.context["active_run"]["definition_name"])
 
+    @patch("core.gateway.data_entry.transport.send_message_raw", new_callable=AsyncMock)
+    def test_feedback_mode_queues_current_run_output_instead_of_sending(
+        self, mocked_send_message_raw
+    ):
+        self._dispatch(".create journal text")
+        self._dispatch(".start journal")
+        self._dispatch(".f")
+        run = DataEntryRun.objects.get(
+            user=self.user, status=DataEntryRun.Status.COLLECTING
+        )
+
+        message_id = async_to_sync(data_entry._send_run_xmpp_message)(
+            run, "OpenCode addressing"
+        )
+
+        self.assertEqual("", message_id)
+        mocked_send_message_raw.assert_not_awaited()
+        queued = async_to_sync(data_entry.drain_pending_output_items)(
+            self.user,
+            current_run=run,
+            include_current=True,
+        )
+        self.assertEqual(
+            [{"run_name": "journal", "text": "OpenCode addressing", "quoted": False}],
+            queued,
+        )
+
+    def test_feedback_mode_absorbs_queued_current_run_output_on_append(self):
+        self._dispatch(".create journal text")
+        self._dispatch(".start journal")
+        self._dispatch(".f")
+        run = DataEntryRun.objects.get(
+            user=self.user, status=DataEntryRun.Status.COLLECTING
+        )
+        async_to_sync(data_entry._send_run_xmpp_message)(run, "OpenCode addressing")
+
+        rows = self._dispatch("this breaks")
+
+        self.assertEqual(["[+>] Feedback noted (2 lines)."], rows)
+        feedback = GatewayFeedback.objects.get(user=self.user)
+        self.assertEqual("OpenCode addressing\nthis breaks", feedback.body)
+
+    def test_feedback_mode_absorbs_queued_current_run_output_on_save(self):
+        self._dispatch(".create journal text")
+        self._dispatch(".start journal")
+        self._dispatch(".f")
+        run = DataEntryRun.objects.get(
+            user=self.user, status=DataEntryRun.Status.COLLECTING
+        )
+        async_to_sync(data_entry._send_run_xmpp_message)(run, "OpenCode addressing")
+
+        rows = self._dispatch(".save")
+
+        self.assertTrue(any("Submitted feedback #" in row for row in rows))
+        feedback = GatewayFeedback.objects.get(user=self.user)
+        self.assertEqual(GatewayFeedback.Status.SUBMITTED, feedback.status)
+        self.assertEqual("OpenCode addressing", feedback.body)
+
     def test_cancel_prefers_feedback_draft_when_feedback_mode_is_active(self):
         self._dispatch(".f")
         self._dispatch("this should be discarded")
@@ -1289,6 +1368,54 @@ class DataEntryGatewayTests(TestCase):
             DataEntryRun.objects.filter(
                 user=self.user,
                 definition=due_definition,
+                status=DataEntryRun.Status.SCHEDULED,
+            ).exists()
+        )
+
+    def test_daily_schedule_uses_user_timezone(self):
+        self.user.timezone = "America/New_York"
+        self.user.save(update_fields=["timezone"])
+        definition = DataEntryDefinition.objects.create(
+            user=self.user,
+            name="journal",
+            normalized_name="journal",
+            entry_type=DataEntryDefinition.EntryType.MANUAL_TEXT,
+            schedule_expression="daily@09:00:00",
+        )
+        definition.created_at = datetime(2026, 4, 8, 12, 0, tzinfo=dt_timezone.utc)
+        definition.save(update_fields=["created_at", "updated_at"])
+
+        due_at = data_entry.next_due_at_for_definition(definition)
+
+        self.assertEqual(
+            datetime(2026, 4, 8, 13, 0, tzinfo=dt_timezone.utc),
+            due_at.astimezone(dt_timezone.utc),
+        )
+
+    def test_schedule_window_uses_user_timezone(self):
+        self.user.timezone = "America/New_York"
+        self.user.save(update_fields=["timezone"])
+        definition = DataEntryDefinition.objects.create(
+            user=self.user,
+            name="journal",
+            normalized_name="journal",
+            entry_type=DataEntryDefinition.EntryType.MANUAL_TEXT,
+            schedule_expression="daily@09:00:00",
+            schedule_window_start=9,
+            schedule_window_end=10,
+        )
+        definition.created_at = datetime(2026, 4, 7, 12, 0, tzinfo=dt_timezone.utc)
+        definition.save(update_fields=["created_at", "updated_at"])
+
+        summary = data_entry.enqueue_due_runs(
+            now=datetime(2026, 4, 8, 13, 5, tzinfo=dt_timezone.utc)
+        )
+
+        self.assertEqual(1, summary["created"])
+        self.assertTrue(
+            DataEntryRun.objects.filter(
+                user=self.user,
+                definition=definition,
                 status=DataEntryRun.Status.SCHEDULED,
             ).exists()
         )

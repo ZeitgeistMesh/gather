@@ -108,7 +108,7 @@
   <form
     hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'
     hx-post="{% url account_add_url_name type=account_add_type|default:type %}"
-    hx-target="{% if account_add_target %}{{ account_add_target }}{% else %}#widgets-here{% endif %}"
+    hx-target="{% if account_add_target %}{{ account_add_target }}{% elif type == 'page' %}#{{ context_object_name|slugify }}-account-add-panel{% else %}#widgets-here{% endif %}"
     hx-swap="{% if account_add_swap %}{{ account_add_swap }}{% else %}innerHTML{% endif %}">
     {% csrf_token %}
     <div class="field has-addons">
@@ -136,4 +136,13 @@
       </div>
     </div>
   </form>
+  {% if account_add_panel_id %}
+    <div
+      id="{{ account_add_panel_id }}"
+      style="margin-top: 0.75rem;"></div>
+  {% elif type == 'page' and not account_add_target %}
+    <div
+      id="{{ context_object_name|slugify }}-account-add-panel"
+      style="margin-top: 0.75rem;"></div>
+  {% endif %}
 </div>

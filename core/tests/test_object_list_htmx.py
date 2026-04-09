@@ -4,6 +4,7 @@ from django.test import RequestFactory, TestCase
 
 from core.models import User
 from core.views.signal import SignalAccounts
+from core.views.whatsapp import WhatsAppAccounts
 
 
 class ObjectListHtmxTests(TestCase):
@@ -25,3 +26,23 @@ class ObjectListHtmxTests(TestCase):
 
         self.assertEqual(200, response.status_code)
         self.assertContains(response, "Signal account")
+
+    def test_whatsapp_accounts_page_uses_visible_inline_add_account_panel(self):
+        request = self.factory.get("/services/whatsapp/page/", HTTP_HX_REQUEST="true")
+        request.user = self.user
+        request.htmx = True
+
+        response = WhatsAppAccounts.as_view()(request, type="page")
+        response.render()
+
+        self.assertEqual(200, response.status_code)
+        self.assertContains(
+            response,
+            'hx-target="#whatsapp-accounts-account-add-panel"',
+            html=False,
+        )
+        self.assertContains(
+            response,
+            'id="whatsapp-accounts-account-add-panel"',
+            html=False,
+        )
