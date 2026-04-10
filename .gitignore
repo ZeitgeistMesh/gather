@@ -159,7 +159,8 @@ core/static/admin
 core/static/debug_toolbar
 signal-cli-config/
 docker/data/
-/static/
+/static/*
+!/static/AGENTS.md
 auth_debug.log
 genv
 oom
@@ -178,3 +179,4 @@ CLAUDE.md
 oom
 uwsgi.ini
 .podman/*/uwsgi.ini
+.depwire/
