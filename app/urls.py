@@ -449,6 +449,11 @@ urlpatterns = [
         name="signal_account_add",
     ),
     path(
+        "services/signal/<str:type>/status/",
+        signal.SignalAccountStatus.as_view(),
+        name="signal_account_status",
+    ),
+    path(
         "services/signal/<str:type>/unlink/<path:account>/",
         signal.SignalAccountUnlink.as_view(),
         name="signal_account_unlink",

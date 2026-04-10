@@ -62,6 +62,25 @@ class _ProbeClient:
         return "stale-qr-should-not-win"
 
 
+class _ReactionClient:
+    def __init__(self):
+        self.build_calls = []
+        self.send_calls = []
+
+    async def build_reaction(self, chat, sender, message_id, reaction):
+        self.build_calls.append((chat, sender, message_id, reaction))
+        return {
+            "chat": chat,
+            "sender": sender,
+            "message_id": message_id,
+            "reaction": reaction,
+        }
+
+    async def send_message(self, chat, message):
+        self.send_calls.append((chat, message))
+        return {"ID": "wa-rx-out-1", "Timestamp": 1775800000}
+
+
 class _NoopUR:
     def __init__(self):
         self.loop = asyncio.new_event_loop()
@@ -192,6 +211,32 @@ class WhatsAppReactionHandlingTests(TransactionTestCase):
         payload = self.ur.presence_calls[-1][1].get("payload") or {}
         self.assertEqual("offline", payload.get("presence"))
         self.assertTrue(int(payload.get("last_seen_ts") or 0) > 0)
+
+    def test_send_reaction_uses_build_reaction_with_target_author(self):
+        runtime_client = _ReactionClient()
+        self.client._client = runtime_client
+        self.client._connected = True
+        self.client._build_jid = None
+
+        ok = async_to_sync(self.client.send_reaction)(
+            self.identifier.identifier,
+            emoji="👍",
+            target_message_id="wa-target-1",
+            target_author="15551234567@s.whatsapp.net",
+        )
+
+        self.assertTrue(ok)
+        self.assertEqual(1, len(runtime_client.build_calls))
+        self.assertEqual(
+            (
+                "15551234567@s.whatsapp.net",
+                "15551234567@s.whatsapp.net",
+                "wa-target-1",
+                "👍",
+            ),
+            runtime_client.build_calls[0],
+        )
+        self.assertEqual(1, len(runtime_client.send_calls))
 
     def test_download_event_media_unwraps_device_sent_image(self):
         downloader = _DummyDownloadClient(b"png-bytes")

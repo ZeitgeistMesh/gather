@@ -71,6 +71,10 @@ def main() -> int:
     signal_public_port = int(
         env.get("SIGNAL_PUBLIC_PORT") or (8080 + stack_port_offset)
     )
+    signal_image = str(
+        env.get("SIGNAL_IMAGE") or "docker.io/bbernhard/signal-cli-rest-api:0.98"
+    ).strip()
+    signal_mode = str(env.get("SIGNAL_MODE") or "native").strip() or "native"
 
     repo_dir = abs_from(repo_root, env.get("REPO_DIR", "."), ".")
     host_uid = int(os.getuid())
@@ -200,12 +204,12 @@ After=network-online.target
 Wants=network-online.target
 
 [Container]
-Image=docker.io/bbernhard/signal-cli-rest-api:latest
+Image={signal_image}
 ContainerName={with_stack("signal-gather")}
 Pod={pod_ref}
 User=0:0
 Volume={signal_cli_dir}:/home/.local/share/signal-cli
-Environment=MODE=json-rpc
+Environment=MODE={signal_mode}
 Environment=SIGNAL_CLI_UID={host_uid}
 Environment=SIGNAL_CLI_GID={host_gid}
 Environment=SIGNAL_CLI_CHOWN_ON_STARTUP=false

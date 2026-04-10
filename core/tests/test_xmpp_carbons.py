@@ -1,7 +1,10 @@
+import asyncio
+import socket
 import xml.etree.ElementTree as ET
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import aiohttp
 from asgiref.sync import async_to_sync
 from django.test import TestCase, override_settings
 from slixmpp.plugins.xep_0356.permissions import MessagePermission
@@ -141,6 +144,62 @@ class XMPPCarbonTests(TestCase):
             reply_to_jid=None,
         )
         self.assertEqual("https://files.example.test/u/demo.png", result["url"])
+
+    def test_upload_and_send_retries_over_ipv4_after_timeout(self):
+        component = self._component()
+        component.send_xmpp_message = AsyncMock(return_value="xmpp-id")
+
+        first_put_ctx = AsyncMock()
+        first_put_ctx.__aenter__.side_effect = asyncio.TimeoutError("ipv6 timeout")
+        first_put_ctx.__aexit__.return_value = False
+
+        second_response = AsyncMock()
+        second_response.status = 201
+        second_response.text = AsyncMock(return_value="")
+        second_put_ctx = AsyncMock()
+        second_put_ctx.__aenter__.return_value = second_response
+        second_put_ctx.__aexit__.return_value = False
+
+        first_session = MagicMock()
+        first_session.put.return_value = first_put_ctx
+        first_session_ctx = AsyncMock()
+        first_session_ctx.__aenter__.return_value = first_session
+        first_session_ctx.__aexit__.return_value = False
+
+        second_session = MagicMock()
+        second_session.put.return_value = second_put_ctx
+        second_session_ctx = AsyncMock()
+        second_session_ctx.__aenter__.return_value = second_session
+        second_session_ctx.__aexit__.return_value = False
+
+        with patch(
+            "core.clients.xmpp.aiohttp.ClientSession",
+            side_effect=[first_session_ctx, second_session_ctx],
+        ) as mock_client_session:
+            result = async_to_sync(component.upload_and_send)(
+                {
+                    "filename": "demo.png",
+                    "content_type": "image/png",
+                    "size": 4,
+                    "content": b"png!",
+                },
+                (
+                    "https://files.example.test/u/demo.png",
+                    "https://share.zm.is/file_share/demo.png",
+                    "",
+                ),
+                "user@example.test",
+                "contact|signal@component.example.test",
+            )
+
+        self.assertEqual("https://files.example.test/u/demo.png", result["url"])
+        self.assertEqual(2, mock_client_session.call_count)
+        self.assertNotIn("connector", mock_client_session.call_args_list[0].kwargs)
+        retry_connector = mock_client_session.call_args_list[1].kwargs.get("connector")
+        self.assertIsInstance(retry_connector, aiohttp.TCPConnector)
+        self.assertEqual(socket.AF_INET, getattr(retry_connector, "_family", None))
+        self.assertEqual(1, first_session.put.call_count)
+        self.assertEqual(1, second_session.put.call_count)
 
     def test_send_from_external_attaches_caption_to_first_attachment(self):
         component = self._component()

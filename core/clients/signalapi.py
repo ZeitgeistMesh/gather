@@ -47,22 +47,80 @@ def normalize_signal_recipient(recipient: str) -> str:
     return raw
 
 
-async def start_typing(uuid):
-    base = getattr(settings, "SIGNAL_HTTP_URL", "http://signal:8080").rstrip("/")
-    url = f"{base}/v1/typing_indicator/{settings.SIGNAL_NUMBER}"
-    data = {"recipient": uuid}
+def _normalize_signal_accounts(rows) -> list[str]:
+    out: list[str] = []
+    seen = set()
+    if not isinstance(rows, list):
+        return out
+    for item in rows:
+        if isinstance(item, dict):
+            value = str(
+                item.get("number")
+                or item.get("id")
+                or item.get("jid")
+                or item.get("account")
+                or ""
+            ).strip()
+        else:
+            value = str(item or "").strip()
+        if not value or value in seen:
+            continue
+        seen.add(value)
+        out.append(value)
+    return out
 
+
+async def _resolve_signal_sender_number(
+    session: aiohttp.ClientSession | None = None,
+) -> str:
+    configured = str(getattr(settings, "SIGNAL_NUMBER", "") or "").strip()
+    configured_normalized = normalize_signal_recipient(configured)
+    base = getattr(settings, "SIGNAL_HTTP_URL", "http://signal:8080").rstrip("/")
+    owns_session = session is None
+    client = session or aiohttp.ClientSession()
+    try:
+        async with client.get(f"{base}/v1/accounts") as response:
+            if response.status != 200:
+                return configured
+            payload = await response.json(content_type=None)
+    except Exception:
+        return configured
+    finally:
+        if owns_session:
+            await client.close()
+
+    accounts = _normalize_signal_accounts(payload)
+    if not accounts:
+        return ""
+    if configured:
+        for candidate in accounts:
+            if candidate == configured:
+                return candidate
+            if normalize_signal_recipient(candidate) == configured_normalized:
+                return candidate
+    return accounts[0]
+
+
+async def start_typing(uuid):
     async with aiohttp.ClientSession() as session:
+        sender_number = await _resolve_signal_sender_number(session)
+        if not sender_number:
+            return ""
+        base = getattr(settings, "SIGNAL_HTTP_URL", "http://signal:8080").rstrip("/")
+        url = f"{base}/v1/typing_indicator/{sender_number}"
+        data = {"recipient": uuid}
         async with session.put(url, json=data) as response:
             return await response.text()  # Optional: Return response content
 
 
 async def stop_typing(uuid):
-    base = getattr(settings, "SIGNAL_HTTP_URL", "http://signal:8080").rstrip("/")
-    url = f"{base}/v1/typing_indicator/{settings.SIGNAL_NUMBER}"
-    data = {"recipient": uuid}
-
     async with aiohttp.ClientSession() as session:
+        sender_number = await _resolve_signal_sender_number(session)
+        if not sender_number:
+            return ""
+        base = getattr(settings, "SIGNAL_HTTP_URL", "http://signal:8080").rstrip("/")
+        url = f"{base}/v1/typing_indicator/{sender_number}"
+        data = {"recipient": uuid}
         async with session.delete(url, json=data) as response:
             return await response.text()  # Optional: Return response content
 
@@ -129,7 +187,7 @@ async def send_message_raw(
     normalized_recipient = normalize_signal_recipient(recipient_uuid)
     data = {
         "recipients": [normalized_recipient],
-        "number": settings.SIGNAL_NUMBER,
+        "number": str(getattr(settings, "SIGNAL_NUMBER", "") or "").strip(),
         "base64_attachments": [],
     }
     meta = dict(metadata or {})
@@ -180,25 +238,34 @@ async def send_message_raw(
     quote_text = str(meta.get("quote_text") or "").strip()
     has_quote = quote_timestamp > 0 and bool(quote_author)
 
-    payloads = [dict(data)]
-    if has_quote:
-        flat_quote_payload = dict(data)
-        flat_quote_payload["quote_timestamp"] = int(quote_timestamp)
-        flat_quote_payload["quote_author"] = quote_author
-        if quote_text:
-            flat_quote_payload["quote_message"] = quote_text
-
-        nested_quote_payload = dict(data)
-        nested_quote_payload["quote"] = {
-            "id": int(quote_timestamp),
-            "author": quote_author,
-        }
-        if quote_text:
-            nested_quote_payload["quote"]["text"] = quote_text
-
-        payloads = [flat_quote_payload, nested_quote_payload, dict(data)]
-
     async with aiohttp.ClientSession() as session:
+        data["number"] = await _resolve_signal_sender_number(session)
+        if not data["number"]:
+            if detailed:
+                return {
+                    "ok": False,
+                    "status": 0,
+                    "error": "Signal runtime has no linked account.",
+                    "recipient": normalized_recipient,
+                }
+            return False
+        payloads = [dict(data)]
+        if has_quote:
+            flat_quote_payload = dict(data)
+            flat_quote_payload["quote_timestamp"] = int(quote_timestamp)
+            flat_quote_payload["quote_author"] = quote_author
+            if quote_text:
+                flat_quote_payload["quote_message"] = quote_text
+
+            nested_quote_payload = dict(data)
+            nested_quote_payload["quote"] = {
+                "id": int(quote_timestamp),
+                "author": quote_author,
+            }
+            if quote_text:
+                nested_quote_payload["quote"]["text"] = quote_text
+
+            payloads = [flat_quote_payload, nested_quote_payload, dict(data)]
         for index, payload in enumerate(payloads):
             async with session.post(url, json=payload) as response:
                 response_text = await response.text()

@@ -78,6 +78,14 @@ container_is_running() {
   [[ "$(code_podman "inspect '$PROSODY_CONTAINER' --format '{{.State.Running}}'" 2>/dev/null || true)" == "true" ]]
 }
 
+container_runtime_uid() {
+  code_podman "exec '$PROSODY_CONTAINER' sh -lc 'id -u'" 2>/dev/null | tr -d '[:space:]'
+}
+
+container_runtime_gid() {
+  code_podman "exec '$PROSODY_CONTAINER' sh -lc 'id -g'" 2>/dev/null | tr -d '[:space:]'
+}
+
 ensure_running_container() {
   if ! container_exists; then
     echo "Prosody container '$PROSODY_CONTAINER' not found for user 'code'; attempting startup..." >&2
@@ -126,13 +134,20 @@ fi
 
 ensure_running_container
 
+CONTAINER_UID="$(container_runtime_uid)"
+CONTAINER_GID="$(container_runtime_gid)"
+if [[ -z "$CONTAINER_UID" || -z "$CONTAINER_GID" ]]; then
+  echo "Unable to resolve Prosody container runtime uid/gid for $PROSODY_CONTAINER" >&2
+  exit 1
+fi
+
 cat "$FULLCHAIN_PATH" "$KEY_PATH" \
   | sed '/^$/d' \
   | su -s /bin/sh code -c "podman exec --user 0 -i '$PROSODY_CONTAINER' sh -lc 'cat > \"$CERT_PATH_IN_CONTAINER\"'"
 
 su -s /bin/sh code -c "podman exec --user 0 '$PROSODY_CONTAINER' sh -lc '
   set -e
-  chown prosody:prosody \"$CERT_PATH_IN_CONTAINER\"
+  chown \"$CONTAINER_UID:$CONTAINER_GID\" \"$CERT_PATH_IN_CONTAINER\"
   chmod 0600 \"$CERT_PATH_IN_CONTAINER\"
   if prosodyctl reload >/dev/null 2>&1; then
     exit 0

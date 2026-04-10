@@ -49,6 +49,8 @@ limits = {
 }
 
 authentication = "gia"
+c2s_require_encryption = true
+allow_unencrypted_plain_auth = false
 archive_expires_after = "1w"
 
 log = {

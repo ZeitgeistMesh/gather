@@ -1652,16 +1652,29 @@ def _resolve_reaction_target(
         )
         target_ts = delivered_ts or local_ts
         bridge_ref = _latest_whatsapp_bridge_ref(message)
+        target_author = sender_uuid
         if not target_message_id:
             target_message_id = str(bridge_ref.get("upstream_message_id") or "").strip()
             if not target_ts:
                 target_ts = int(bridge_ref.get("upstream_ts") or 0)
+        if not target_author:
+            target_author = str(bridge_ref.get("upstream_author") or "").strip()
+        if (
+            str(getattr(message, "custom_author", "") or "").strip().upper()
+            in {"USER", "BOT"}
+            or not target_author
+        ):
+            runtime_accounts = list(
+                (transport.get_runtime_state("whatsapp") or {}).get("accounts") or []
+            )
+            if runtime_accounts:
+                target_author = str(runtime_accounts[0] or "").strip() or target_author
         if not target_message_id:
             return {"error": "whatsapp_target_unresolvable"}
         return {
             "target_message_id": target_message_id,
             "target_ts": int(target_ts or 0),
-            "target_author": "",
+            "target_author": target_author,
         }
 
     return {"error": "service_not_supported"}
@@ -2403,7 +2416,7 @@ def _manual_contact_rows(user):
     signal_state = transport.get_runtime_state("signal") or {}
     signal_accounts = [
         str(value or "").strip()
-        for value in (signal_state.get("accounts") or [])
+        for value in transport.list_accounts("signal")
         if str(value or "").strip()
     ]
     signal_account_set = set(signal_accounts)

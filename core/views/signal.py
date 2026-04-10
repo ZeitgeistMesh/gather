@@ -41,6 +41,23 @@ def _sanitize_signal_rows(rows):
     return safe_rows
 
 
+def _signal_account_rows():
+    rows = []
+    for item in transport.list_accounts("signal"):
+        if isinstance(item, dict):
+            value = (
+                item.get("number")
+                or item.get("id")
+                or item.get("jid")
+                or item.get("account")
+            )
+            if value:
+                rows.append(str(value))
+        elif item:
+            rows.append(str(item))
+    return rows
+
+
 class CustomObjectRead(ObjectRead):
     def post(self, request, *args, **kwargs):
         self.request = request
@@ -153,20 +170,6 @@ class SignalAccountUnlink(SuperUserRequiredMixin, View):
         else:
             messages.warning(request, "No Signal account selected to relink.")
 
-        rows = []
-        for item in transport.list_accounts("signal"):
-            if isinstance(item, dict):
-                value = (
-                    item.get("number")
-                    or item.get("id")
-                    or item.get("jid")
-                    or item.get("account")
-                )
-                if value:
-                    rows.append(str(value))
-            elif item:
-                rows.append(str(item))
-
         context = {
             "service": "signal",
             "service_label": "Signal",
@@ -183,7 +186,7 @@ class SignalAccountUnlink(SuperUserRequiredMixin, View):
                 getattr(settings, "SIGNAL_HTTP_URL", "http://signal:8080")
             ).rstrip("/"),
             "service_warning": transport.get_service_warning("signal"),
-            "object_list": rows,
+            "object_list": _signal_account_rows(),
             "list_url": reverse("signal_accounts", kwargs={"type": kwargs["type"]}),
             "type": kwargs["type"],
             "context_object_name_singular": "Signal Account",
@@ -440,6 +443,30 @@ class SignalMessagesList(SuperUserRequiredMixin, ObjectList):
     pass
 
 
+class SignalAccountStatus(SuperUserRequiredMixin, View):
+    template_name = "partials/signal-account-link-status.html"
+
+    def get(self, request, *args, **kwargs):
+        device_name = str(request.GET.get("device") or "").strip()
+        state = transport.get_signal_link_state()
+        status_url = reverse("signal_account_status", kwargs={"type": kwargs["type"]})
+        if device_name or state.get("device"):
+            status_url = f"{status_url}?{urlencode({'device': device_name or state.get('device') or ''})}"
+        response = render(
+            request,
+            self.template_name,
+            {
+                "object": state,
+                "status_url": status_url,
+            },
+        )
+        if state.get("linked"):
+            response["HX-Trigger"] = orjson.dumps(
+                {"signal-accounts-event": True}
+            ).decode("utf-8")
+        return response
+
+
 class SignalAccountAdd(SuperUserRequiredMixin, CustomObjectRead):
     detail_template = "partials/signal-account-add.html"
     service = "signal"
@@ -454,7 +481,7 @@ class SignalAccountAdd(SuperUserRequiredMixin, CustomObjectRead):
 
     def get_object(self, **kwargs):
         form_args = self.request.POST.dict()
-        device_name = form_args["device"]
+        device_name = str(form_args.get("device") or "").strip() or "Gather Device"
         try:
             image_bytes = transport.get_link_qr(self.service, device_name)
         except Exception as exc:
@@ -470,6 +497,12 @@ class SignalAccountAdd(SuperUserRequiredMixin, CustomObjectRead):
                     "class": "danger",
                 },
             )
-        base64_image = transport.image_bytes_to_base64(image_bytes)
+        status_url = reverse("signal_account_status", kwargs={"type": kwargs["type"]})
+        status_url = f"{status_url}?{urlencode({'device': device_name})}"
 
-        return base64_image
+        return {
+            "ok": True,
+            "image_b64": transport.image_bytes_to_base64(image_bytes),
+            "device": device_name,
+            "status_url": status_url,
+        }

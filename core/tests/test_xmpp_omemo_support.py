@@ -42,6 +42,70 @@ class XMPPOmemoSupportTests(SimpleTestCase):
         self.assertEqual("sid:77,rid:88", parsed.get("client_key"))
 
 
+@override_settings(
+    XMPP_JID="component.example.test",
+    XMPP_SECRET="secret",
+    XMPP_ADDRESS="127.0.0.1",
+    XMPP_PORT=8888,
+)
+class XMPPChatStateTests(SimpleTestCase):
+    def _component(self):
+        component = XMPPComponent(
+            ur=SimpleNamespace(stopped_typing=AsyncMock()),
+            jid="component.example.test",
+            secret="secret",
+            server="localhost",
+            port=5347,
+        )
+        component.log = MagicMock()
+        return component
+
+    def test_send_chat_state_uses_active_to_clear_typing_indicator(self):
+        component = self._component()
+        message = MagicMock()
+        message.xml = []
+        component.make_message = MagicMock(return_value=message)
+
+        async_to_sync(component.send_chat_state)(
+            "xmpp-user@example.test",
+            "Mark|whatsapp@component.example.test",
+            False,
+        )
+
+        state_tags = [str(child.tag) for child in message.xml]
+        self.assertIn(
+            "{http://jabber.org/protocol/chatstates}active",
+            state_tags,
+        )
+        self.assertNotIn(
+            "{http://jabber.org/protocol/chatstates}paused",
+            state_tags,
+        )
+        message.send.assert_called_once_with()
+
+    def test_chatstate_active_clears_typing(self):
+        component = self._component()
+        identifier = SimpleNamespace(identifier="xmpp-user@example.test/mobile")
+        component.get_identifier = MagicMock(return_value=identifier)
+
+        with patch("core.clients.xmpp.asyncio.create_task") as mock_create_task:
+            component.on_chatstate_active({"from": "xmpp-user@example.test/mobile"})
+
+        mock_create_task.assert_called_once()
+        mock_create_task.call_args[0][0].close()
+
+    def test_chatstate_inactive_clears_typing(self):
+        component = self._component()
+        identifier = SimpleNamespace(identifier="xmpp-user@example.test/mobile")
+        component.get_identifier = MagicMock(return_value=identifier)
+
+        with patch("core.clients.xmpp.asyncio.create_task") as mock_create_task:
+            component.on_chatstate_inactive({"from": "xmpp-user@example.test/mobile"})
+
+        mock_create_task.assert_called_once()
+        mock_create_task.call_args[0][0].close()
+
+
 class XMPPOmemoObservationPersistenceTests(TestCase):
     def test_records_latest_user_omemo_observation(self):
         user = User.objects.create_user(

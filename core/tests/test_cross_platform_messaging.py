@@ -18,6 +18,7 @@ from django.test import SimpleTestCase, TestCase
 
 from core.clients import transport
 from core.clients.xmpp import (
+    _build_whatsapp_reply_metadata,
     _extract_xmpp_reaction,
     _extract_xmpp_reply_target_id,
     _parse_greentext_reaction,
@@ -222,6 +223,83 @@ class WhatsAppOutboundReplyTests(TestCase):
         _, call_kwargs = mock_client.send_message_raw.call_args
         meta = call_kwargs.get("metadata") or {}
         self.assertEqual("wa-anchor-001", meta.get("quote_id"))
+
+
+class WhatsAppXMPPReplyMetadataTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="wa-xmpp-reply-meta-user",
+            email="wa-xmpp-reply-meta@example.com",
+            password="x",
+        )
+        self.person = Person.objects.create(user=self.user, name="WA XMPP Reply")
+        self.identifier = PersonIdentifier.objects.create(
+            user=self.user,
+            person=self.person,
+            service="whatsapp",
+            identifier="447700900001",
+        )
+        self.session = ChatSession.objects.create(
+            user=self.user,
+            identifier=self.identifier,
+        )
+
+    def test_build_whatsapp_reply_metadata_uses_whatsapp_source(self):
+        incoming = Message.objects.create(
+            user=self.user,
+            session=self.session,
+            sender_uuid="447700900001@s.whatsapp.net",
+            text="quoted body",
+            ts=1772538353497,
+            source_service="whatsapp",
+            source_message_id="wa-anchor-001",
+            source_chat_id="447700900001@s.whatsapp.net",
+        )
+        payload = _build_whatsapp_reply_metadata(
+            incoming, "447700900001@s.whatsapp.net"
+        )
+        self.assertEqual("wa-anchor-001", payload.get("reply_to_upstream_message_id"))
+        self.assertEqual(
+            "447700900001@s.whatsapp.net", payload.get("reply_to_participant")
+        )
+        self.assertEqual(
+            "447700900001@s.whatsapp.net", payload.get("reply_to_remote_jid")
+        )
+
+    def test_build_whatsapp_reply_metadata_uses_bridge_ref_for_xmpp_anchor(self):
+        outgoing = Message.objects.create(
+            user=self.user,
+            session=self.session,
+            sender_uuid="",
+            custom_author="USER",
+            text="my bridged xmpp anchor",
+            ts=1772538353900,
+            source_service="xmpp",
+            source_message_id="xmpp-anchor-1",
+            source_chat_id="447700900001@s.whatsapp.net",
+            receipt_payload={
+                "bridge_refs": {
+                    "whatsapp": [
+                        {
+                            "xmpp_message_id": "xmpp-anchor-1",
+                            "upstream_message_id": "wa-anchor-bridge-1",
+                            "upstream_author": "447700900001@s.whatsapp.net",
+                            "upstream_ts": 1772538354901,
+                            "updated_at": 1772538354901,
+                        }
+                    ]
+                }
+            },
+        )
+        payload = _build_whatsapp_reply_metadata(
+            outgoing, "447700900001@s.whatsapp.net"
+        )
+        self.assertEqual(
+            "wa-anchor-bridge-1", payload.get("reply_to_upstream_message_id")
+        )
+        self.assertEqual(
+            "447700900001@s.whatsapp.net", payload.get("reply_to_participant")
+        )
 
 
 # ---------------------------------------------------------------------------

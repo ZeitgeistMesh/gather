@@ -62,3 +62,75 @@ class SignalRelinkTests(TestCase):
         self.assertContains(response, "modal is-active")
         self.assertContains(response, "Signal QR link is unavailable right now")
         self.assertContains(response, "timeout")
+
+    @patch("core.views.signal.transport.get_link_qr")
+    def test_signal_account_add_renders_qr_and_status_probe(self, mock_get_link_qr):
+        mock_get_link_qr.return_value = b"png-bytes"
+
+        response = self.client.post(
+            reverse(
+                "signal_account_add",
+                kwargs={"type": "modal"},
+            ),
+            {"device": "Main"},
+            HTTP_HX_REQUEST="true",
+            HTTP_HX_TARGET="modals-here",
+        )
+
+        self.assertEqual(200, response.status_code)
+        self.assertContains(response, "Signal QR code")
+        self.assertContains(
+            response,
+            reverse("signal_account_status", kwargs={"type": "modal"}),
+        )
+        self.assertContains(response, "Waiting for Signal to finish linking this runtime.")
+
+    @patch("core.views.signal.transport.get_signal_link_state")
+    def test_signal_account_status_triggers_accounts_refresh_when_linked(
+        self,
+        mock_get_signal_link_state,
+    ):
+        mock_get_signal_link_state.return_value = {
+            "linked": True,
+            "accounts": ["+447000000001"],
+            "device": "Main",
+            "poll": False,
+            "status_class": "success",
+            "title": "Signal Linked",
+            "message": "Signal linked as +447000000001.",
+        }
+
+        response = self.client.get(
+            reverse("signal_account_status", kwargs={"type": "modal"}),
+            {"device": "Main"},
+            HTTP_HX_REQUEST="true",
+        )
+
+        self.assertEqual(200, response.status_code)
+        self.assertContains(response, "Signal linked as +447000000001.")
+        self.assertIn("HX-Trigger", response)
+
+    @patch("core.views.signal.transport.get_signal_link_state")
+    def test_signal_account_status_keeps_polling_while_pending(
+        self,
+        mock_get_signal_link_state,
+    ):
+        mock_get_signal_link_state.return_value = {
+            "linked": False,
+            "accounts": [],
+            "device": "Main",
+            "poll": True,
+            "status_class": "warning",
+            "title": "Waiting For Signal",
+            "message": "Waiting for Signal to finish linking this runtime.",
+        }
+
+        response = self.client.get(
+            reverse("signal_account_status", kwargs={"type": "modal"}),
+            {"device": "Main"},
+            HTTP_HX_REQUEST="true",
+        )
+
+        self.assertEqual(200, response.status_code)
+        self.assertContains(response, "Waiting for Signal to finish linking this runtime.")
+        self.assertContains(response, 'hx-trigger="load delay:1800ms"', html=False)

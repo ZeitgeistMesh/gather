@@ -38,6 +38,8 @@ PROSODY_CERTS_DIR="${QUADLET_PROSODY_CERTS_DIR:-$ROOT_DIR/.podman/gia_prosody_ce
 PROSODY_DATA_DIR="${QUADLET_PROSODY_DATA_DIR:-$ROOT_DIR/.podman/gia_prosody_data}"
 PROSODY_LOGS_DIR="${QUADLET_PROSODY_LOGS_DIR:-$ROOT_DIR/.podman/gia_prosody_logs}"
 PROSODY_IMAGE="${PROSODY_IMAGE:-docker.io/prosody/prosody:latest}"
+SIGNAL_IMAGE="${SIGNAL_IMAGE:-docker.io/bbernhard/signal-cli-rest-api:0.98}"
+SIGNAL_MODE="${SIGNAL_MODE:-native}"
 if id code >/dev/null 2>&1; then
   PROSODY_RUN_USER_DEFAULT="$(id -u code):$(id -g code)"
 else
@@ -47,7 +49,7 @@ PROSODY_RUN_USER="${PROSODY_RUN_USER:-$PROSODY_RUN_USER_DEFAULT}"
 PROSODY_ENABLED="${PROSODY_ENABLED:-false}"
 ENSURE_XMPP_SECRET_SCRIPT="$ROOT_DIR/utilities/prosody/ensure_xmpp_secret.sh"
 GLOBAL_ADD_HOSTS=(
-  "share.zm.is:10.88.0.1"
+  "share.zm.is:${SHARE_HOST_IP:-100.75.12.34}"
   "c.zm.is:100.75.12.34"
 )
 GLOBAL_DNS_SERVERS=(
@@ -268,12 +270,12 @@ start_stack() {
     --pod "$POD_NAME" \
     --cpus "0.2" \
     --user "0:0" \
-    -e MODE=json-rpc \
+    -e "MODE=$SIGNAL_MODE" \
     -e SIGNAL_CLI_UID="$(id -u)" \
     -e SIGNAL_CLI_GID="$(id -g)" \
     -e SIGNAL_CLI_CHOWN_ON_STARTUP=false \
     -v "$ROOT_DIR/signal-cli-config:/home/.local/share/signal-cli" \
-    docker.io/bbernhard/signal-cli-rest-api:latest >/dev/null
+    "$SIGNAL_IMAGE" >/dev/null
 
   if [[ "$PROSODY_ENABLED" == "true" ]]; then
     podman run -d \

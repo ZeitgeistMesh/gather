@@ -572,6 +572,8 @@ def list_accounts(service: str):
     Return account identifiers for service UI list.
     """
     service_key = _service_key(service)
+    if service_key == "signal":
+        return probe_signal_accounts(refresh_runtime=True, fallback_to_runtime=True)
     state = get_runtime_state(service_key)
     accounts = state.get("accounts") or []
     if isinstance(accounts, list):
@@ -584,6 +586,158 @@ def _account_key(value: str) -> str:
     if "@" in raw:
         raw = raw.split("@", 1)[0]
     return raw
+
+
+def _normalize_account_rows(rows: list[Any] | tuple[Any, ...] | None) -> list[str]:
+    out: list[str] = []
+    seen = set()
+    for item in rows or []:
+        value = ""
+        if isinstance(item, dict):
+            value = str(
+                item.get("number")
+                or item.get("id")
+                or item.get("jid")
+                or item.get("account")
+                or ""
+            ).strip()
+        else:
+            value = str(item or "").strip()
+        if not value or value in seen:
+            continue
+        seen.add(value)
+        out.append(value)
+    return out
+
+
+def _runtime_accounts(service: str) -> list[str]:
+    state = get_runtime_state(service)
+    return _normalize_account_rows(state.get("accounts") or [])
+
+
+def _signal_http_base() -> str:
+    return str(getattr(settings, "SIGNAL_HTTP_URL", "http://signal:8080")).rstrip("/")
+
+
+def probe_signal_accounts(
+    *,
+    refresh_runtime: bool = True,
+    fallback_to_runtime: bool = True,
+    timeout: int = 10,
+) -> list[str]:
+    import requests
+
+    state = get_runtime_state("signal")
+    runtime_accounts = _runtime_accounts("signal")
+    pair_status = str(state.get("pair_status") or "").strip().lower()
+    pending = pair_status == "pending"
+    try:
+        response = requests.get(f"{_signal_http_base()}/v1/accounts", timeout=timeout)
+        response.raise_for_status()
+        payload = response.json()
+        accounts = _normalize_account_rows(payload if isinstance(payload, list) else [])
+    except Exception as exc:
+        if refresh_runtime:
+            update_runtime_state(
+                "signal",
+                connected=bool(runtime_accounts),
+                pair_status=("connected" if runtime_accounts else ("pending" if pending else "")),
+                warning=(
+                    str(state.get("warning") or "").strip()
+                    or (
+                        "Waiting for Signal device link confirmation after QR scan."
+                        if pending
+                        else "Signal runtime could not be queried. Check signal-cli-rest-api."
+                    )
+                ),
+                last_event="accounts_probe_error",
+                last_error=str(exc)[:500],
+            )
+        if fallback_to_runtime:
+            return runtime_accounts
+        raise
+
+    warning = ""
+    if not accounts:
+        warning = (
+            "Waiting for Signal device link confirmation after QR scan."
+            if pending
+            else "Signal runtime has no linked account. Use Add account to generate a QR code."
+        )
+    if refresh_runtime:
+        update_runtime_state(
+            "signal",
+            accounts=accounts,
+            connected=bool(accounts),
+            pair_status=("connected" if accounts else ("pending" if pending else "")),
+            warning=warning,
+            last_event=("accounts_probe_connected" if accounts else "accounts_probe_empty"),
+            last_error="",
+        )
+    return accounts
+
+
+def get_signal_link_state() -> dict[str, Any]:
+    state = get_runtime_state("signal")
+    try:
+        accounts = probe_signal_accounts(
+            refresh_runtime=True,
+            fallback_to_runtime=False,
+        )
+        probe_error = ""
+    except Exception as exc:
+        accounts = []
+        probe_error = str(exc)[:500]
+        state = get_runtime_state("signal")
+
+    pending = str(state.get("pair_status") or "").strip().lower() == "pending"
+    device = str(state.get("pair_device") or "").strip()
+    linked = bool(accounts)
+    if linked:
+        if len(accounts) == 1:
+            message = f"Signal linked as {accounts[0]}."
+        else:
+            message = f"Signal linked as {', '.join(accounts[:3])}."
+        return {
+            "linked": True,
+            "accounts": accounts,
+            "device": device,
+            "poll": False,
+            "status_class": "success",
+            "title": "Signal Linked",
+            "message": message,
+            "probe_error": "",
+        }
+
+    if probe_error:
+        return {
+            "linked": False,
+            "accounts": [],
+            "device": device,
+            "poll": True,
+            "status_class": "danger",
+            "title": "Signal Status Unavailable",
+            "message": f"Signal runtime could not confirm link state: {probe_error}",
+            "probe_error": probe_error,
+        }
+
+    if pending:
+        message = "Waiting for Signal to finish linking this runtime."
+        if device:
+            message += f" Requested device name: {device}."
+    else:
+        message = "Signal runtime has no linked account yet."
+
+    return {
+        "linked": False,
+        "accounts": [],
+        "device": device,
+        "poll": True,
+        "status_class": "warning",
+        "title": "Waiting For Signal",
+        "message": message,
+        "probe_error": "",
+    }
 
 
 def _wipe_signal_cli_local_state() -> bool:
@@ -695,20 +849,36 @@ def unlink_account(service: str, account: str) -> bool:
     if service_key == "signal":
         import requests
 
-        base = str(getattr(settings, "SIGNAL_HTTP_URL", "http://signal:8080")).rstrip(
-            "/"
-        )
+        base = _signal_http_base()
         target = quote_plus(account_value)
         unlinked = False
-        for path in (f"/v1/accounts/{target}", f"/v1/account/{target}"):
+        request_specs = (
+            ("DELETE", f"/v1/devices/{target}/local-data", {"ignore_registered": True}),
+            ("POST", f"/v1/unregister/{target}", {"delete_account": False, "delete_local_data": True}),
+            ("DELETE", f"/v1/accounts/{target}", None),
+            ("DELETE", f"/v1/account/{target}", None),
+        )
+        for method, path, payload in request_specs:
             try:
-                response = requests.delete(f"{base}{path}", timeout=20)
+                response = requests.request(
+                    method,
+                    f"{base}{path}",
+                    json=payload,
+                    timeout=20,
+                )
                 if response.ok:
                     unlinked = True
                     break
             except Exception:
                 continue
         if unlinked:
+            remaining_accounts = probe_signal_accounts(
+                refresh_runtime=True,
+                fallback_to_runtime=True,
+            )
+            for row in remaining_accounts:
+                if _account_key(str(row or "")) == _account_key(account_value):
+                    return False
             return True
         wiped = _wipe_signal_cli_local_state()
         if not wiped:
@@ -716,7 +886,10 @@ def unlink_account(service: str, account: str) -> bool:
         # Best-effort verification: if the REST API still reports the same account,
         # the runtime likely still holds active linked state and the UI should not
         # claim relink is ready yet.
-        remaining_accounts = list_accounts("signal")
+        remaining_accounts = probe_signal_accounts(
+            refresh_runtime=True,
+            fallback_to_runtime=True,
+        )
         for row in remaining_accounts:
             if isinstance(row, dict):
                 candidate = (
@@ -787,7 +960,8 @@ def unlink_account(service: str, account: str) -> bool:
 def get_service_warning(service: str) -> str:
     service_key = _service_key(service)
     if service_key == "signal":
-        return ""
+        link_state = get_signal_link_state()
+        return "" if link_state.get("linked") else str(link_state.get("message") or "")
 
     state = get_runtime_state(service_key)
     warning = str(state.get("warning") or "").strip()
@@ -1214,6 +1388,7 @@ async def send_reaction(
                     emoji=str(emoji or ""),
                     target_message_id=str(target_message_id or ""),
                     target_timestamp=(int(target_timestamp) if target_timestamp else 0),
+                    target_author=str(target_author or ""),
                     remove=bool(remove),
                 )
                 if result:
@@ -1229,6 +1404,7 @@ async def send_reaction(
                 "emoji": str(emoji or ""),
                 "target_message_id": str(target_message_id or ""),
                 "target_timestamp": int(target_timestamp or 0),
+                "target_author": str(target_author or ""),
                 "remove": bool(remove),
             },
         )
@@ -1400,15 +1576,46 @@ def get_link_qr(service: str, device_name: str):
     if service_key == "signal":
         import requests
 
-        base = str(getattr(settings, "SIGNAL_HTTP_URL", "http://signal:8080")).rstrip(
-            "/"
+        linked_accounts = probe_signal_accounts(
+            refresh_runtime=True,
+            fallback_to_runtime=True,
         )
-        response = requests.get(
-            f"{base}/v1/qrcodelink",
-            params={"device_name": device},
-            timeout=5,
+        if linked_accounts:
+            raise RuntimeError(
+                "Signal account already linked in this runtime. "
+                "Relink the current account before generating a new QR code."
+            )
+        update_runtime_state(
+            service_key,
+            pair_device=device,
+            pair_requested_at=int(time.time()),
+            pair_status="pending",
+            connected=False,
+            warning="Waiting for Signal device link confirmation after QR scan.",
+            last_event="pair_request_started",
+            last_error="",
         )
-        response.raise_for_status()
+        base = _signal_http_base()
+        try:
+            response = requests.get(
+                f"{base}/v1/qrcodelink",
+                params={"device_name": device},
+                timeout=5,
+            )
+            response.raise_for_status()
+        except Exception as exc:
+            update_runtime_state(
+                service_key,
+                warning=f"Signal QR link is unavailable right now: {exc}",
+                last_event="pair_request_error",
+                last_error=str(exc)[:500],
+            )
+            raise
+        update_runtime_state(
+            service_key,
+            last_event="pair_qr_served",
+            last_error="",
+        )
         return response.content
 
     if service_key in {"whatsapp", "instagram"}:

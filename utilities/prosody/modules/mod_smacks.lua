@@ -454,18 +454,35 @@ module:hook("delivery/failure", function(event)
 			end
 			-- do nothing here for normal messages and don't send out "message delivery errors",
 			-- because messages are already in MAM at this point (no need to frighten users)
-			local stanza_id = get_stanza_id(stanza, jid.bare(session.full_jid));
-			if session.mam_requested and stanza_id ~= nil then
-				session.log("debug", "mod_smacks delivery/failure returning true for mam-handled stanza: mam-archive-id=%s", tostring(stanza_id));
-				return true;		-- stanza handled, don't send an error
-			end
-			-- store message in offline store, if this client does not use mam *and* was the last client online
-			local sessions = prosody.hosts[module.host].sessions[session.username] and
-					prosody.hosts[module.host].sessions[session.username].sessions or nil;
-			if sessions and next(sessions) == session.resource and next(sessions, session.resource) == nil then
-				local ok = module:fire_event("message/offline/handle", { origin = session, username = session.username, stanza = stanza });
-				session.log("debug", "mod_smacks delivery/failuere returning %s for offline-handled stanza", tostring(ok));
-				return ok;			-- if stanza was handled, don't send an error
+				local stanza_id = get_stanza_id(stanza, jid.bare(session.full_jid));
+				if session.mam_requested and stanza_id ~= nil then
+					session.log(
+						"info",
+						"mod_smacks delivery/failure relying on MAM replay username=%s resource=%s stanza_id=%s message_id=%s to=%s",
+						tostring(session.username or "?"),
+						tostring(session.resource or "?"),
+						tostring(stanza_id),
+						tostring((stanza.attr and stanza.attr.id) or "-"),
+						tostring((stanza.attr and stanza.attr.to) or "-")
+					);
+					session.log("debug", "mod_smacks delivery/failure returning true for mam-handled stanza: mam-archive-id=%s", tostring(stanza_id));
+					return true;		-- stanza handled, don't send an error
+				end
+				-- store message in offline store, if this client does not use mam *and* was the last client online
+				local sessions = prosody.hosts[module.host].sessions[session.username] and
+						prosody.hosts[module.host].sessions[session.username].sessions or nil;
+				if sessions and next(sessions) == session.resource and next(sessions, session.resource) == nil then
+					session.log(
+						"info",
+						"mod_smacks delivery/failure storing offline username=%s resource=%s message_id=%s to=%s",
+						tostring(session.username or "?"),
+						tostring(session.resource or "?"),
+						tostring((stanza.attr and stanza.attr.id) or "-"),
+						tostring((stanza.attr and stanza.attr.to) or "-")
+					);
+					local ok = module:fire_event("message/offline/handle", { origin = session, username = session.username, stanza = stanza });
+					session.log("debug", "mod_smacks delivery/failuere returning %s for offline-handled stanza", tostring(ok));
+					return ok;			-- if stanza was handled, don't send an error
 			end
 		end
 	end

@@ -5,6 +5,7 @@ import logging
 import mimetypes
 import os
 import re
+import socket
 import time
 import uuid
 from pathlib import Path
@@ -184,6 +185,49 @@ def _build_signal_reply_metadata(reply_target, channel_identifier: str) -> dict:
     quote_text = str(getattr(reply_target, "text", "") or "").strip()
     if quote_text:
         payload["quote_text"] = quote_text[:512]
+    return payload
+
+
+def _build_whatsapp_reply_metadata(reply_target, channel_identifier: str) -> dict:
+    if reply_target is None:
+        return {}
+
+    target_message_id = ""
+    participant = ""
+    remote_jid = str(getattr(reply_target, "source_chat_id", "") or "").strip()
+
+    source_service = str(getattr(reply_target, "source_service", "") or "").strip().lower()
+    if source_service == "whatsapp":
+        target_message_id = str(
+            getattr(reply_target, "source_message_id", "") or ""
+        ).strip()
+        participant = str(getattr(reply_target, "sender_uuid", "") or "").strip()
+
+    if not target_message_id:
+        bridge_ref = _latest_service_bridge_ref(reply_target, "whatsapp")
+        target_message_id = str(bridge_ref.get("upstream_message_id") or "").strip()
+        participant = participant or str(bridge_ref.get("upstream_author") or "").strip()
+        remote_jid = remote_jid or str(bridge_ref.get("upstream_chat_id") or "").strip()
+
+    if not target_message_id:
+        return {}
+
+    if not remote_jid:
+        remote_jid = str(channel_identifier or "").strip()
+    if remote_jid and "@" not in remote_jid:
+        digits = re.sub(r"[^0-9]", "", remote_jid)
+        if digits and len(digits) >= 15 and digits.startswith("120"):
+            remote_jid = f"{digits}@g.us"
+        else:
+            remote_jid = ""
+
+    payload = {
+        "reply_to_upstream_message_id": target_message_id,
+    }
+    if participant:
+        payload["reply_to_participant"] = participant
+    if remote_jid:
+        payload["reply_to_remote_jid"] = remote_jid
     return payload
 
 
@@ -1976,7 +2020,14 @@ class XMPPComponent(ComponentXMPP):
         """
         self.log.debug("Chat state active from %s", msg["from"])
 
-        self.get_identifier(msg)
+        identifier = self.get_identifier(msg)
+        if identifier:
+            asyncio.create_task(
+                self.ur.stopped_typing(
+                    "xmpp",
+                    identifier=identifier,
+                )
+            )
 
     def on_chatstate_composing(self, msg):
         """
@@ -2014,7 +2065,14 @@ class XMPPComponent(ComponentXMPP):
         """
         self.log.debug("Chat state inactive from %s", msg["from"])
 
-        self.get_identifier(msg)
+        identifier = self.get_identifier(msg)
+        if identifier:
+            asyncio.create_task(
+                self.ur.stopped_typing(
+                    "xmpp",
+                    identifier=identifier,
+                )
+            )
 
     def on_chatstate_gone(self, msg):
         """
@@ -3025,6 +3083,7 @@ class XMPPComponent(ComponentXMPP):
 
             # Build Signal quote metadata when the operator replies to a Signal message.
             signal_quote_meta = {}
+            whatsapp_reply_meta = {}
             if recipient_service == "signal":
                 if parsed_reply_target and reply_target:
                     # XEP-0461 native reply: use persisted Signal bridge refs when
@@ -3072,6 +3131,20 @@ class XMPPComponent(ComponentXMPP):
                                 }
                         # Strip the "> quoted" prefix regardless of whether we found
                         # the timestamp, so Signal doesn't receive the literal prefix.
+                        relay_body = str(gq.get("reply_text") or "")
+            elif recipient_service == "whatsapp":
+                if reply_target is not None:
+                    whatsapp_reply_meta = _build_whatsapp_reply_metadata(
+                        reply_target,
+                        str(
+                            getattr(reply_target, "source_chat_id", "")
+                            or identifier.identifier
+                            or ""
+                        ),
+                    )
+                if not parsed_reply_target:
+                    gq = greentext_quote or _parse_greentext_quote(relay_body)
+                    if gq:
                         relay_body = str(gq.get("reply_text") or "")
 
             local_message = await history.store_message(
@@ -3143,6 +3216,7 @@ class XMPPComponent(ComponentXMPP):
                         "xmpp_body": relay_body,
                         "legacy_message_id": str(local_message.id),
                         **signal_quote_meta,
+                        **whatsapp_reply_meta,
                     },
                 )
                 if send_result is False or send_result is None:
@@ -3172,11 +3246,11 @@ class XMPPComponent(ComponentXMPP):
                 )
                 self.log.info(
                     "Relayed XMPP message to %s attachment_count=%s text_len=%s quote=%s",
-                    recipient_service,
-                    len(attachments),
-                    len(str(relay_body or "")),
-                    bool(signal_quote_meta),
-                )
+                        recipient_service,
+                        len(attachments),
+                        len(str(relay_body or "")),
+                        bool(signal_quote_meta or whatsapp_reply_meta),
+                    )
                 self.log.debug(
                     "Skipped sent carbon for XMPP-originated message id=%s to avoid duplicate local echo",
                     str(xmpp_message_id or "") or "-",
@@ -3359,45 +3433,83 @@ class XMPPComponent(ComponentXMPP):
         if auth_header:
             headers["Authorization"] = auth_header
 
-        async with aiohttp.ClientSession() as session:
+        async def _put_attachment(*, force_ipv4=False):
+            session_kwargs = {}
+            connector = None
+            if force_ipv4:
+                connector = aiohttp.TCPConnector(family=socket.AF_INET)
+                session_kwargs["connector"] = connector
             try:
-                async with session.put(
-                    put_url, data=att["content"], headers=headers
-                ) as response:
-                    if response.status not in (200, 201):
-                        self.log.error(
-                            f"Upload failed: {response.status} {await response.text()}"
-                        )
-                        return None
-                self.log.debug("Successfully uploaded %s to %s", filename, upload_url)
+                async with aiohttp.ClientSession(**session_kwargs) as session:
+                    async with session.put(
+                        put_url, data=att["content"], headers=headers
+                    ) as response:
+                        if response.status not in (200, 201):
+                            raise RuntimeError(
+                                f"Upload failed: {response.status} {await response.text()}"
+                            )
+            finally:
+                if connector is not None:
+                    await connector.close()
 
-                # Send XMPP message immediately after successful upload.
-                # For outgoing (sync carbon) messages skip the direct send — the
-                # caller sends a forged sent-carbon via send_sent_carbon_copy.
-                xmpp_msg_id = None
-                if not skip_direct_send:
-                    xmpp_msg_id = await self.send_xmpp_message(
-                        recipient_jid,
-                        sender_jid,
-                        str(attachment_body_text or ""),
-                        attachment_url=upload_url,
-                        attachment_filename=filename,
-                        attachment_content_type=content_type,
-                        reply_xmpp_id=reply_xmpp_id,
-                        reply_to_jid=reply_to_jid,
+        try:
+            await _put_attachment(force_ipv4=False)
+        except Exception as exc:
+            retry_host = str(urlsplit(put_url).hostname or "").strip()
+            retryable = isinstance(
+                exc,
+                (
+                    asyncio.TimeoutError,
+                    aiohttp.ClientConnectorError,
+                    aiohttp.ClientConnectionError,
+                    OSError,
+                ),
+            )
+            if retryable and retry_host:
+                self.log.warning(
+                    "Retrying XMPP upload over IPv4 host=%s filename=%s after error=%s",
+                    retry_host,
+                    filename,
+                    exc,
+                )
+                try:
+                    await _put_attachment(force_ipv4=True)
+                except Exception as retry_exc:
+                    self.log.error(
+                        "Error uploading %s to XMPP after IPv4 retry: %s",
+                        att["filename"],
+                        retry_exc,
                     )
-                return {
-                    "body_text": str(attachment_body_text or ""),
-                    "url": upload_url,
-                    "xmpp_message_id": xmpp_msg_id,
-                    "filename": filename,
-                    "content_type": content_type,
-                    "reply_xmpp_id": str(reply_xmpp_id or ""),
-                }
-
-            except Exception as e:
-                self.log.error(f"Error uploading {att['filename']} to XMPP: {e}")
+                    return None
+            else:
+                self.log.error(f"Error uploading {att['filename']} to XMPP: {exc}")
                 return None
+
+        self.log.debug("Successfully uploaded %s to %s", filename, upload_url)
+
+        # Send XMPP message immediately after successful upload.
+        # For outgoing (sync carbon) messages skip the direct send — the
+        # caller sends a forged sent-carbon via send_sent_carbon_copy.
+        xmpp_msg_id = None
+        if not skip_direct_send:
+            xmpp_msg_id = await self.send_xmpp_message(
+                recipient_jid,
+                sender_jid,
+                str(attachment_body_text or ""),
+                attachment_url=upload_url,
+                attachment_filename=filename,
+                attachment_content_type=content_type,
+                reply_xmpp_id=reply_xmpp_id,
+                reply_to_jid=reply_to_jid,
+            )
+        return {
+            "body_text": str(attachment_body_text or ""),
+            "url": upload_url,
+            "xmpp_message_id": xmpp_msg_id,
+            "filename": filename,
+            "content_type": content_type,
+            "reply_xmpp_id": str(reply_xmpp_id or ""),
+        }
 
     async def send_xmpp_message(
         self,
@@ -3607,7 +3719,9 @@ class XMPPComponent(ComponentXMPP):
     async def send_chat_state(self, recipient_jid, sender_jid, started):
         """Send XMPP chat-state update to the client."""
         msg = self.make_message(mto=recipient_jid, mfrom=sender_jid, mtype="chat")
-        state_tag = "composing" if started else "paused"
+        # `active` reliably clears typing indicators on clients like BeagleIM and
+        # Conversations, while `paused` can remain rendered as still typing.
+        state_tag = "composing" if started else "active"
         msg.xml.append(
             ET.Element(f"{{http://jabber.org/protocol/chatstates}}{state_tag}")
         )

@@ -878,6 +878,7 @@ class WhatsAppClient(ClientBase):
             emoji = str(payload.get("emoji") or "")
             target_message_id = str(payload.get("target_message_id") or "").strip()
             target_timestamp = int(payload.get("target_timestamp") or 0)
+            target_author = str(payload.get("target_author") or "").strip()
             remove = bool(payload.get("remove"))
             try:
                 ok = await self.send_reaction(
@@ -885,6 +886,7 @@ class WhatsAppClient(ClientBase):
                     emoji=emoji,
                     target_message_id=target_message_id,
                     target_timestamp=target_timestamp,
+                    target_author=target_author,
                     remove=remove,
                 )
                 transport.set_runtime_command_result(
@@ -3488,6 +3490,25 @@ class WhatsAppClient(ClientBase):
             return f"{digits}@g.us"
         return ""
 
+    def _build_proto_jid(self, jid_value):
+        jid_str = str(jid_value or "").strip()
+        if not jid_str or self._build_jid is None:
+            return None
+        try:
+            if "@" in jid_str:
+                local_part, server_part = jid_str.split("@", 1)
+                try:
+                    maybe_jid = self._build_jid(local_part, server_part)
+                except TypeError:
+                    maybe_jid = self._build_jid(jid_str)
+            else:
+                maybe_jid = self._build_jid(jid_str)
+        except Exception:
+            return None
+        if hasattr(maybe_jid, "SerializeToString"):
+            return maybe_jid
+        return None
+
     def _blob_key_to_compose_url(self, blob_key):
         key = str(blob_key or "").strip()
         if not key:
@@ -4000,6 +4021,7 @@ class WhatsAppClient(ClientBase):
         emoji,
         target_message_id="",
         target_timestamp=0,
+        target_author="",
         remove=False,
     ):
         if not self._client:
@@ -4012,6 +4034,15 @@ class WhatsAppClient(ClientBase):
             return False
 
         reaction_emoji = "" if remove else str(emoji or "").strip()
+        send_target = self._build_proto_jid(jid) or jid
+        sender_identifier = self._to_jid(target_author)
+        if not sender_identifier:
+            sender_identifier = self._to_jid(await self._resolve_account_identifier())
+        if not sender_identifier:
+            sender_identifier = jid
+        sender_target = self._build_proto_jid(sender_identifier) or sender_identifier
+        build_reaction = getattr(self._client, "build_reaction", None)
+        send_message = getattr(self._client, "send_message", None)
         candidate_names = (
             "send_reaction",
             "react",
@@ -4025,6 +4056,33 @@ class WhatsAppClient(ClientBase):
             reaction_emoji or "-",
             bool(remove),
         )
+        if callable(build_reaction) and callable(send_message):
+            try:
+                reaction_message = await self._call_client_method(
+                    build_reaction,
+                    send_target,
+                    sender_target,
+                    target_id,
+                    reaction_emoji,
+                    timeout=9.0,
+                )
+                response = await self._call_client_method(
+                    send_message,
+                    send_target,
+                    reaction_message,
+                    timeout=9.0,
+                )
+                if response is not None:
+                    self.log.debug(
+                        "reaction-bridge whatsapp-send ok method=build_reaction/send_message sender=%s",
+                        sender_identifier,
+                    )
+                    return True
+            except Exception as exc:
+                self.log.debug(
+                    "reaction-bridge whatsapp-send miss method=build_reaction/send_message error=%s",
+                    exc,
+                )
         for method_name in candidate_names:
             method = getattr(self._client, method_name, None)
             if method is None:

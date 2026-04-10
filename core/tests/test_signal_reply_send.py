@@ -625,6 +625,112 @@ class SignalInboundReplyLinkTests(TransactionTestCase):
         self.assertTrue(bool((self.anchor.receipt_payload or {}).get("is_deleted")))
         self.assertTrue(bool((self.anchor.receipt_payload or {}).get("deleted") or {}))
 
+    def test_process_raw_inbound_event_treats_self_authored_datamessage_as_sync_sent(
+        self,
+    ):
+        fake_ur = Mock()
+        fake_ur.message_received = AsyncMock(return_value=None)
+        fake_ur.xmpp = Mock()
+        fake_ur.xmpp.client = Mock()
+        fake_ur.xmpp.client.send_from_external = AsyncMock(return_value=[])
+        client = SignalClient.__new__(SignalClient)
+        client.service = "signal"
+        client.ur = fake_ur
+        client.log = Mock()
+        client.client = Mock()
+        client.client.bot_uuid = "f5f53a90-8b8c-4f0c-9520-8f13aab0b219"
+        client.client.phone_number = "+15550009999"
+        self_person = Person.objects.create(user=self.user, name="Signal Self")
+        self_identifier = PersonIdentifier.objects.create(
+            user=self.user,
+            person=self_person,
+            service="signal",
+            identifier="+15550009999",
+        )
+        client._resolve_signal_identifiers = AsyncMock(return_value=[self_identifier])
+        client._auto_link_single_user_signal_identifier = AsyncMock(return_value=[])
+
+        payload = {
+            "envelope": {
+                "sourceNumber": "+15550009999",
+                "sourceUuid": "f5f53a90-8b8c-4f0c-9520-8f13aab0b219",
+                "destinationNumber": "+15550009999",
+                "timestamp": 1772545466000,
+                "dataMessage": {
+                    "message": "self direct text",
+                },
+            }
+        }
+
+        async_to_sync(client._process_raw_inbound_event)(json.dumps(payload))
+
+        created = (
+            Message.objects.filter(
+                user=self.user,
+                session__identifier=self_identifier,
+                text="self direct text",
+            )
+            .order_by("-ts")
+            .first()
+        )
+        self.assertIsNotNone(created)
+        self.assertEqual("+15550009999", created.source_chat_id)
+        args = fake_ur.xmpp.client.send_from_external.await_args.args
+        self.assertEqual(True, args[3])
+
+    def test_process_raw_inbound_event_treats_self_authored_group_datamessage_as_sync_sent(
+        self,
+    ):
+        fake_ur = Mock()
+        fake_ur.message_received = AsyncMock(return_value=None)
+        fake_ur.xmpp = Mock()
+        fake_ur.xmpp.client = Mock()
+        fake_ur.xmpp.client.send_from_external = AsyncMock(return_value=[])
+        client = SignalClient.__new__(SignalClient)
+        client.service = "signal"
+        client.ur = fake_ur
+        client.log = Mock()
+        client.client = Mock()
+        client.client.bot_uuid = "f5f53a90-8b8c-4f0c-9520-8f13aab0b219"
+        client.client.phone_number = "+15550009999"
+        group_person = Person.objects.create(user=self.user, name="Lonely")
+        group_identifier = PersonIdentifier.objects.create(
+            user=self.user,
+            person=group_person,
+            service="signal",
+            identifier="group.lonely-test",
+        )
+        client._resolve_signal_identifiers = AsyncMock(return_value=[group_identifier])
+        client._auto_link_single_user_signal_identifier = AsyncMock(return_value=[])
+
+        payload = {
+            "envelope": {
+                "sourceNumber": "+15550009999",
+                "sourceUuid": "f5f53a90-8b8c-4f0c-9520-8f13aab0b219",
+                "timestamp": 1772545467000,
+                "dataMessage": {
+                    "message": "self group text",
+                    "groupInfo": {"id": "group.lonely-test"},
+                },
+            }
+        }
+
+        async_to_sync(client._process_raw_inbound_event)(json.dumps(payload))
+
+        created = (
+            Message.objects.filter(
+                user=self.user,
+                session__identifier=group_identifier,
+                text="self group text",
+            )
+            .order_by("-ts")
+            .first()
+        )
+        self.assertIsNotNone(created)
+        self.assertEqual("group.lonely-test", created.source_chat_id)
+        args = fake_ur.xmpp.client.send_from_external.await_args.args
+        self.assertEqual(True, args[3])
+
 
 class SignalRuntimeCommandWritebackTests(TestCase):
     def setUp(self):
@@ -722,3 +828,51 @@ class SignalRuntimeCommandWritebackTests(TestCase):
         self.assertEqual("1772545468999", str(self.message.source_message_id or ""))
         self.assertEqual(2, delayed_lookup.first.call_count)
         mocked_sleep.assert_awaited_once_with(0.2)
+
+
+class SignalRuntimeAccountStateTests(TestCase):
+    def test_refresh_runtime_catalog_skips_when_no_live_account(self):
+        client = SignalClient.__new__(SignalClient)
+        client.service = "signal"
+        client.log = Mock()
+
+        with (
+            patch.object(
+                client, "_get_active_signal_account", new=AsyncMock(return_value=("", []))
+            ),
+            patch("core.clients.signal.transport.update_runtime_state") as mocked_update,
+            patch.object(client, "_signal_api_get_list", new=AsyncMock()) as mocked_fetch,
+        ):
+            async_to_sync(client._refresh_runtime_catalog)()
+
+        mocked_update.assert_called_once_with("signal", accounts=[])
+        mocked_fetch.assert_not_called()
+
+    def test_raw_receive_loop_idles_until_live_account_exists(self):
+        client = SignalClient.__new__(SignalClient)
+        client.service = "signal"
+        client.log = Mock()
+        client._stopping = False
+
+        async def _fake_sleep(_seconds):
+            client._stopping = True
+
+        with (
+            self.settings(SIGNAL_NUMBER="+15550009999"),
+            patch.object(
+                client, "_get_active_signal_account", new=AsyncMock(return_value=("", []))
+            ),
+            patch("core.clients.signal.transport.update_runtime_state") as mocked_update,
+            patch(
+                "core.clients.signal.asyncio.sleep",
+                new=AsyncMock(side_effect=_fake_sleep),
+            ) as mocked_sleep,
+            patch("core.clients.signal.websockets.connect") as mocked_ws,
+            patch("core.clients.signal.aiohttp.ClientSession") as mocked_session,
+        ):
+            async_to_sync(client._raw_receive_loop)()
+
+        mocked_update.assert_called_with("signal", accounts=[])
+        mocked_sleep.assert_awaited_once_with(2)
+        mocked_ws.assert_not_called()
+        mocked_session.assert_not_called()

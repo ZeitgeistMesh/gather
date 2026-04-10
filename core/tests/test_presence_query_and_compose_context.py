@@ -44,6 +44,8 @@ def _allow_all_transport_features(user, *, feature: str, required_plan: str):
         trial_active=True,
         trial_ends_at="",
         features=[feature],
+        feature_source={},
+        available_addon={},
     )
 
 
@@ -608,6 +610,12 @@ class ComposeWorkspaceContactsWidgetTests(TestCase):
             "x",
         )
         self.client.force_login(self.user)
+        self.feature_gate_patcher = patch(
+            "core.views.compose.feature_gate_for_user",
+            side_effect=_allow_all_transport_features,
+        )
+        self.feature_gate_patcher.start()
+        self.addCleanup(self.feature_gate_patcher.stop)
         for index in range(65):
             person = Person.objects.create(
                 user=self.user,
@@ -648,7 +656,7 @@ class ComposeWorkspaceContactsWidgetTests(TestCase):
         content = response.content.decode()
         self.assertIn("Person 064", content)
         self.assertNotIn("Person 000", content)
-        self.assertNotIn('id="widget-', content)
+        self.assertNotIn('class="js-gia-widget-shell"', content)
 
     def test_compose_workspace_page_uses_shared_workspace_shell_asset(self):
         response = self.client.get(reverse("compose_workspace"))
@@ -667,6 +675,12 @@ class ComposeWorkspaceHistoryWidgetTests(TestCase):
             "x",
         )
         self.client.force_login(self.user)
+        self.feature_gate_patcher = patch(
+            "core.views.compose.feature_gate_for_user",
+            side_effect=_allow_all_transport_features,
+        )
+        self.feature_gate_patcher.start()
+        self.addCleanup(self.feature_gate_patcher.stop)
         self.person_signal = Person.objects.create(user=self.user, name="Ada Signal")
         self.person_whatsapp = Person.objects.create(
             user=self.user,
@@ -730,7 +744,7 @@ class ComposeWorkspaceHistoryWidgetTests(TestCase):
         content = response.content.decode()
         self.assertIn("WhatsApp follow up", content)
         self.assertNotIn("Ada message 32", content)
-        self.assertNotIn('id="widget-', content)
+        self.assertNotIn('class="js-gia-widget-shell"', content)
 
     def test_history_widget_respects_person_scope(self):
         response = self.client.get(

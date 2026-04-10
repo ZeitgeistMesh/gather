@@ -1154,6 +1154,44 @@ class SignalClient(ClientBase):
         self._raw_receive_task = None
         self._catalog_refresh_task = None
 
+    async def _get_live_signal_accounts(self) -> list[str]:
+        rows = await asyncio.to_thread(transport.list_accounts, self.service)
+        accounts = []
+        seen = set()
+        for item in rows or []:
+            if isinstance(item, dict):
+                value = (
+                    item.get("number")
+                    or item.get("id")
+                    or item.get("jid")
+                    or item.get("account")
+                )
+            else:
+                value = item
+            cleaned = str(value or "").strip()
+            if not cleaned or cleaned in seen:
+                continue
+            seen.add(cleaned)
+            accounts.append(cleaned)
+        return accounts
+
+    async def _get_active_signal_account(self) -> tuple[str, list[str]]:
+        accounts = await self._get_live_signal_accounts()
+        if not accounts:
+            return "", []
+
+        configured = str(getattr(settings, "SIGNAL_NUMBER", "") or "").strip()
+        if configured:
+            configured_digits = _digits_only(configured)
+            for account in accounts:
+                if str(account).strip() == configured:
+                    return account, accounts
+            if configured_digits:
+                for account in accounts:
+                    if _digits_only(account) == configured_digits:
+                        return account, accounts
+        return accounts[0], accounts
+
     async def _signal_api_get_list(
         self, session: aiohttp.ClientSession, path: str
     ) -> list[dict]:
@@ -1178,9 +1216,11 @@ class SignalClient(ClientBase):
         return payload if isinstance(payload, list) else []
 
     async def _refresh_runtime_catalog(self) -> None:
-        signal_number = str(getattr(settings, "SIGNAL_NUMBER", "") or "").strip()
+        signal_number, live_accounts = await self._get_active_signal_account()
         if not signal_number:
+            transport.update_runtime_state(self.service, accounts=[])
             return
+        transport.update_runtime_state(self.service, accounts=live_accounts)
 
         encoded_account = quote_plus(signal_number)
         timeout = aiohttp.ClientTimeout(total=20)
@@ -2139,6 +2179,17 @@ class SignalClient(ClientBase):
         if not preferred_group_id and group_candidates:
             preferred_group_id = str(group_candidates[0] or "").strip()
         envelope_keys = sorted(list(envelope.keys()))
+        source_uuid = str(envelope.get("sourceUuid") or envelope.get("source") or "").strip()
+        source_number = str(envelope.get("sourceNumber") or "").strip()
+        bot_uuid = str(getattr(self.client, "bot_uuid", "") or "").strip()
+        bot_phone = str(getattr(self.client, "phone_number", "") or "").strip()
+        self_source_uuid = bool(source_uuid and bot_uuid and source_uuid == bot_uuid)
+        self_source_number = bool(
+            source_number
+            and bot_phone
+            and _digits_only(source_number) == _digits_only(bot_phone)
+        )
+        data_message = envelope.get("dataMessage") or {}
         self.log.debug(
             "signal raw inbound envelope_keys=%s group_candidates=%s preferred_group=%s",
             envelope_keys,
@@ -2146,6 +2197,45 @@ class SignalClient(ClientBase):
             preferred_group_id or "-",
         )
         sync_sent_message = _get_nested(envelope, ("syncMessage", "sentMessage")) or {}
+        if (
+            (not sync_sent_message)
+            and isinstance(data_message, dict)
+            and data_message
+            and (self_source_uuid or self_source_number)
+        ):
+            synthetic_destination_uuid = str(
+                envelope.get("destinationServiceId")
+                or envelope.get("destinationUuid")
+                or ""
+            ).strip()
+            synthetic_destination_number = str(
+                envelope.get("destinationNumber")
+                or envelope.get("destinationE164")
+                or (source_number if not preferred_group_id else "")
+                or ""
+            ).strip()
+            sync_sent_message = {
+                "message": data_message,
+                "timestamp": envelope.get("timestamp")
+                or envelope.get("serverReceivedTimestamp")
+                or 0,
+                "destinationServiceId": synthetic_destination_uuid,
+                "destinationUuid": synthetic_destination_uuid,
+                "destinationNumber": synthetic_destination_number,
+                "destinationE164": synthetic_destination_number,
+                "destination": str(envelope.get("destination") or "").strip(),
+            }
+            self.log.info(
+                "signal raw inbound treating self-authored dataMessage as sync carbon group=%s direct_self=%s",
+                bool(preferred_group_id),
+                bool(
+                    (not preferred_group_id)
+                    and self_source_number
+                    and synthetic_destination_number
+                    and _digits_only(synthetic_destination_number)
+                    == _digits_only(bot_phone)
+                ),
+            )
         self.log.debug(
             "signal raw inbound: envelope_keys=%s has_sync_sent=%s group_candidates=%s",
             envelope_keys,
@@ -2447,20 +2537,8 @@ class SignalClient(ClientBase):
         if not isinstance(data_message, dict):
             return
 
-        source_uuid = str(
-            envelope.get("sourceUuid") or envelope.get("source") or ""
-        ).strip()
-        source_number = str(envelope.get("sourceNumber") or "").strip()
         source_name = str(envelope.get("sourceName") or "").strip()
-        bot_uuid = str(getattr(self.client, "bot_uuid", "") or "").strip()
-        bot_phone = str(getattr(self.client, "phone_number", "") or "").strip()
-        if source_uuid and bot_uuid and source_uuid == bot_uuid:
-            return
-        if (
-            source_number
-            and bot_phone
-            and _digits_only(source_number) == _digits_only(bot_phone)
-        ):
+        if self_source_uuid or self_source_number:
             return
 
         # Kick off attachment downloads immediately — they run while we do DB
@@ -2720,15 +2798,20 @@ class SignalClient(ClientBase):
         )
 
     async def _raw_receive_loop(self):
-        signal_number = str(getattr(settings, "SIGNAL_NUMBER", "") or "").strip()
-        if not signal_number:
+        configured_signal_number = str(getattr(settings, "SIGNAL_NUMBER", "") or "").strip()
+        if not configured_signal_number:
             return
-        uri = f"ws://{SIGNAL_URL}/v1/receive/{signal_number}"
-        poll_uri = f"http://{SIGNAL_URL}/v1/receive/{signal_number}"
         use_http_polling = False
         while not self._stopping:
             try:
-                transport.update_runtime_state(self.service, accounts=[signal_number])
+                signal_number, live_accounts = await self._get_active_signal_account()
+                if not signal_number:
+                    transport.update_runtime_state(self.service, accounts=[])
+                    await asyncio.sleep(2)
+                    continue
+                transport.update_runtime_state(self.service, accounts=live_accounts)
+                uri = f"ws://{SIGNAL_URL}/v1/receive/{signal_number}"
+                poll_uri = f"http://{SIGNAL_URL}/v1/receive/{signal_number}"
                 if use_http_polling:
                     timeout = aiohttp.ClientTimeout(total=15)
                     async with aiohttp.ClientSession(timeout=timeout) as session:

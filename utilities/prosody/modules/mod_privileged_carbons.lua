@@ -37,6 +37,17 @@ end
 local xmlns_reply = "urn:xmpp:reply:0";
 local xmlns_oob = "jabber:x:oob";
 local xmlns_attachments = "urn:xmpp:attachments";
+local xmlns_sid = "urn:xmpp:sid:0";
+
+local function first_stanza_id(inner)
+	for tag in inner:childtags("stanza-id", xmlns_sid) do
+		local stanza_id = (tag.attr and tag.attr.id) or "";
+		if stanza_id ~= "" then
+			return stanza_id;
+		end
+	end
+	return "";
+end
 
 local function clone_inner_message(inner, override_from, override_to)
 	local msg_type = (inner.attr and inner.attr.type) or "chat";
@@ -88,8 +99,20 @@ end
 
 local function deliver_carbon_to_user_sessions(bare_jid, carbon_builder, inner)
 	local user_sessions = bare_sessions[bare_jid];
+	local inner_id = (inner.attr and inner.attr.id) or "";
+	local stanza_id = first_stanza_id(inner);
+	local bare_from = jid_bare((inner.attr and inner.attr.from) or "");
+	local bare_to = jid_bare((inner.attr and inner.attr.to) or "");
 	if not user_sessions then
-		module:log("debug", "Privileged carbon skipped for offline user %s", bare_jid);
+		module:log(
+			"info",
+			"Privileged carbon skipped for offline user=%s from=%s to=%s message_id=%s stanza_id=%s",
+			bare_jid or "?",
+			bare_from or "?",
+			bare_to or "?",
+			inner_id ~= "" and inner_id or "-",
+			stanza_id ~= "" and stanza_id or "-"
+		);
 		return true;
 	end
 	local carbon = carbon_builder(inner, bare_jid);
@@ -103,7 +126,16 @@ local function deliver_carbon_to_user_sessions(bare_jid, carbon_builder, inner)
 			delivered = true;
 		end
 	end
-	module:log("debug", "Privileged carbon delivered user=%s delivered=%s", bare_jid, tostring(delivered));
+	module:log(
+		"debug",
+		"Privileged carbon delivered user=%s delivered=%s from=%s to=%s message_id=%s stanza_id=%s",
+		bare_jid,
+		tostring(delivered),
+		bare_from or "?",
+		bare_to or "?",
+		inner_id ~= "" and inner_id or "-",
+		stanza_id ~= "" and stanza_id or "-"
+	);
 	return true;
 end
 

@@ -1,1 +1,27 @@
-<img src="data:image/png;base64, {{ object }}" alt="Service QR code" />
+<div class="signal-account-add-fragment">
+  {% if object.ok %}
+    <img
+      src="data:image/png;base64, {{ object.image_b64 }}"
+      alt="Signal QR code"
+      style="
+             display: block;
+             width: 100%;
+             max-width: 420px;
+             height: auto;
+             margin: 0 auto;
+            " />
+    <p class="is-size-7" style="margin-top: 0.6rem; margin-bottom: 0;">
+      Scan this from Signal on your phone under <strong>Settings -> Linked devices</strong>.
+      This panel will confirm the link automatically.
+    </p>
+    <div
+      class="signal-account-link-status"
+      hx-get="{{ object.status_url }}"
+      hx-trigger="load delay:1800ms"
+      hx-swap="outerHTML">
+      <article class="notification is-warning is-light" style="margin-top: 0.75rem; margin-bottom: 0;">
+        Waiting for Signal to finish linking this runtime.
+      </article>
+    </div>
+  {% endif %}
+</div>
