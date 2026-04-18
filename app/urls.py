@@ -30,6 +30,7 @@ from core.views import (
     compose,
     data_entry,
     feedback_admin,
+    garmin,
     groups,
     help as help_views,
     identifiers,
@@ -119,6 +120,11 @@ urlpatterns = [
         "settings/accessibility/",
         system.AccessibilitySettings.as_view(),
         name="accessibility_settings",
+    ),
+    path(
+        "settings/profile/",
+        system.ProfileSettings.as_view(),
+        name="profile_settings",
     ),
     path(
         "settings/ai/",
@@ -312,6 +318,11 @@ urlpatterns = [
         name="gather_graphs_chart_widget",
     ),
     path(
+        "gather/graphs/widget/chart/load-more/",
+        data_entry.GatherGraphsChartWidgetLoadMore.as_view(),
+        name="gather_graphs_chart_widget_load_more",
+    ),
+    path(
         "settings/gather/graphs/widget/setup/",
         RedirectView.as_view(
             pattern_name="gather_graphs_setup_widget",
@@ -389,6 +400,11 @@ urlpatterns = [
         name="admin_services_instagram",
     ),
     path(
+        "settings/admin/services/garmin/",
+        garmin.Garmin.as_view(),
+        name="admin_services_garmin",
+    ),
+    path(
         "services/signal/",
         RedirectView.as_view(pattern_name="admin_services_signal", permanent=False),
         name="signal",
@@ -404,6 +420,11 @@ urlpatterns = [
         name="instagram",
     ),
     path(
+        "services/garmin/",
+        RedirectView.as_view(pattern_name="admin_services_garmin", permanent=False),
+        name="garmin",
+    ),
+    path(
         "services/signal/<str:type>/",
         signal.SignalAccounts.as_view(),
         name="signal_accounts",
@@ -417,6 +438,11 @@ urlpatterns = [
         "services/instagram/<str:type>/",
         instagram.InstagramAccounts.as_view(),
         name="instagram_accounts",
+    ),
+    path(
+        "services/garmin/<str:type>/",
+        garmin.GarminAccounts.as_view(),
+        name="garmin_accounts",
     ),
     path(
         "services/signal/<str:type>/contacts/<str:pk>/",
@@ -472,6 +498,31 @@ urlpatterns = [
         "services/instagram/<str:type>/add/",
         instagram.InstagramAccountAdd.as_view(),
         name="instagram_account_add",
+    ),
+    path(
+        "services/garmin/<str:type>/add/",
+        garmin.GarminAccountAdd.as_view(),
+        name="garmin_account_add",
+    ),
+    path(
+        "services/garmin/<str:type>/connect/<uuid:pk>/",
+        garmin.GarminAccountConnect.as_view(),
+        name="garmin_account_connect",
+    ),
+    path(
+        "services/garmin/<str:type>/validate/<uuid:pk>/",
+        garmin.GarminAccountValidate.as_view(),
+        name="garmin_account_validate",
+    ),
+    path(
+        "services/garmin/<str:type>/sync/<uuid:pk>/",
+        garmin.GarminAccountSync.as_view(),
+        name="garmin_account_sync",
+    ),
+    path(
+        "services/garmin/<str:type>/disconnect/<uuid:pk>/",
+        garmin.GarminAccountDisconnect.as_view(),
+        name="garmin_account_disconnect",
     ),
     path(
         "compose/page/",

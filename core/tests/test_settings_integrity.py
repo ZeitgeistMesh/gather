@@ -28,6 +28,21 @@ class SettingsIntegrityTests(TestCase):
         for scope_key in all_scope_keys(configurable_only=True):
             self.assertContains(response, scope_key)
 
+    def test_profile_settings_receives_profile_nav_first(self):
+        response = self.client.get(reverse("profile_settings"))
+
+        self.assertEqual(200, response.status_code)
+        settings_nav = response.context.get("settings_nav")
+        self.assertIsNotNone(settings_nav)
+        self.assertEqual("Profile", settings_nav["title"])
+        active_tabs = [
+            str(item["label"]) for item in settings_nav["tabs"] if item["active"]
+        ]
+        self.assertEqual(["Profile"], active_tabs)
+        settings_menu = response.context.get("settings_menu")
+        self.assertIsNotNone(settings_menu)
+        self.assertEqual("Profile", str(settings_menu[0]["group"]["label"]))
+
     def test_capability_registry_excludes_removed_totp_scope(self):
         self.assertNotIn("gateway.totp", all_scope_keys())
 
@@ -113,6 +128,7 @@ class SettingsIntegrityTests(TestCase):
         tab_labels = [str(item["label"]) for item in settings_nav["tabs"]]
         self.assertIn("Signal", tab_labels)
         self.assertIn("WhatsApp", tab_labels)
+        self.assertIn("Garmin", tab_labels)
 
     def test_settings_menu_order_matches_canonical_tree_for_normal_user(self):
         response = self.client.get(reverse("help_settings"))

@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+
+{% block content %}
+  <section class="section">
+    <div class="container">
+      <h1 class="title is-4">Profile</h1>
+      <p class="subtitle is-6">Personal preferences for interface behavior and timezone-aware scheduling.</p>
+      <div class="box">
+        <h2 class="title is-6">Accessibility</h2>
+        <form method="post">
+          {% csrf_token %}
+          <div class="field">
+            <label class="checkbox">
+              <input type="checkbox" name="disable_animations"{% if accessibility_settings.disable_animations %} checked{% endif %}>
+              Disable animations
+            </label>
+            <p class="help is-size-7 has-text-grey mt-1">
+              Reduces motion by disabling most transitions and animations across the interface.
+            </p>
+          </div>
+          <div class="field mt-4">
+            <label class="label is-size-7">Timezone</label>
+            <div class="control">
+              <input
+                class="input"
+                type="text"
+                name="timezone"
+                value="{{ selected_timezone }}"
+                placeholder="Europe/London"
+                autocomplete="off"
+              >
+            </div>
+            <p class="help is-size-7 has-text-grey mt-1">
+              Used for scheduled gatherers, alert windows, and local timestamp display. Leave blank to use the server default timezone.
+            </p>
+            <p class="help is-size-7 has-text-grey">
+              Use an IANA timezone name such as <code>Europe/London</code>, <code>America/New_York</code>, or <code>UTC</code>.
+            </p>
+          </div>
+          <button class="button is-link is-small" type="submit">Save profile settings</button>
+        </form>
+      </div>
+    </div>
+  </section>
+{% endblock %}

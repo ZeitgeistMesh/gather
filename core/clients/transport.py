@@ -1184,18 +1184,60 @@ async def send_message_raw(
         )
         xmpp_source_id = str(meta.get("xmpp_source_id") or "").strip()
         if xmpp_source_id and result:
-            from core.models import PersonIdentifier
+            from core.models import Message, PersonIdentifier
 
-            identifier_row = await sync_to_async(
-                lambda: (
-                    PersonIdentifier.objects.filter(
-                        service="signal",
-                        identifier=recipient,
+            resolved_upstream_id = (
+                str(int(result))
+                if isinstance(result, int)
+                else str(meta.get("upstream_message_id") or "").strip()
+            )
+            resolved_upstream_author = str(meta.get("upstream_author") or "").strip()
+            if not resolved_upstream_author:
+                try:
+                    resolved_upstream_author = str(
+                        await signalapi._resolve_signal_sender_number()
+                    ).strip()
+                except Exception:
+                    resolved_upstream_author = ""
+
+            legacy_message_id = str(meta.get("legacy_message_id") or "").strip()
+            local_message_row = None
+            if legacy_message_id:
+                local_message_row = await sync_to_async(
+                    lambda: (
+                        Message.objects.filter(id=legacy_message_id)
+                        .select_related("user", "session__identifier__person")
+                        .first()
                     )
-                    .select_related("user", "person")
-                    .first()
-                )
-            )()
+                )()
+
+            identifier_row = None
+            if (
+                local_message_row is not None
+                and getattr(getattr(local_message_row, "session", None), "identifier", None)
+                is not None
+            ):
+                session_identifier = local_message_row.session.identifier
+                if (
+                    str(getattr(session_identifier, "service", "") or "").strip().lower()
+                    == "signal"
+                    and str(getattr(session_identifier, "identifier", "") or "").strip()
+                    == str(recipient or "").strip()
+                ):
+                    identifier_row = session_identifier
+
+            if identifier_row is None:
+                identifier_row = await sync_to_async(
+                    lambda: (
+                        PersonIdentifier.objects.filter(
+                            service="signal",
+                            identifier=recipient,
+                        )
+                        .select_related("user", "person")
+                        .first()
+                    )
+                )()
+
             if identifier_row is not None:
                 record_bridge_mapping(
                     user_id=identifier_row.user_id,
@@ -1203,8 +1245,8 @@ async def send_message_raw(
                     service="signal",
                     xmpp_message_id=xmpp_source_id,
                     xmpp_ts=int(meta.get("xmpp_source_ts") or 0),
-                    upstream_message_id="",
-                    upstream_author=str(meta.get("upstream_author") or ""),
+                    upstream_message_id=resolved_upstream_id,
+                    upstream_author=resolved_upstream_author,
                     upstream_ts=int(result) if isinstance(result, int) else 0,
                     text_preview=str(meta.get("xmpp_body") or text or ""),
                     local_message_id=str(meta.get("legacy_message_id") or ""),
@@ -1212,14 +1254,18 @@ async def send_message_raw(
                 from core.messaging import history
 
                 await history.save_bridge_ref(
-                    user=identifier_row.user,
+                    user=(
+                        local_message_row.user
+                        if local_message_row is not None
+                        else identifier_row.user
+                    ),
                     identifier=identifier_row,
                     source_service="signal",
-                    local_message_id=str(meta.get("legacy_message_id") or ""),
+                    local_message_id=legacy_message_id,
                     local_ts=int(meta.get("xmpp_source_ts") or 0),
                     xmpp_message_id=xmpp_source_id,
-                    upstream_message_id="",
-                    upstream_author=str(meta.get("upstream_author") or ""),
+                    upstream_message_id=resolved_upstream_id,
+                    upstream_author=resolved_upstream_author,
                     upstream_ts=int(result) if isinstance(result, int) else 0,
                 )
         return result

@@ -33,11 +33,7 @@ def _project_switcher_items(
         label = str(entry.get("label") or "").strip()
         url = str(entry.get("url") or "").strip()
         key = str(entry.get("key") or label.lower()).strip() or label.lower()
-        detail = str(
-            entry.get("detail")
-            or urlparse(url).hostname
-            or url
-        ).strip()
+        detail = str(entry.get("detail") or urlparse(url).hostname or url).strip()
         if not label or not url or key in seen_keys:
             continue
         items.append(
@@ -202,7 +198,9 @@ AUTHELIA_REMOTE_EMAIL_HEADER = getenv(
 )
 
 SIGNAL_NUMBER = getenv("SIGNAL_NUMBER")
+SIGNAL_MODE = getenv("SIGNAL_MODE", "json-rpc")
 SIGNAL_HTTP_URL = getenv("SIGNAL_HTTP_URL", "http://signal:8080")
+SIGNAL_RECEIVE_WEBHOOK_URL = getenv("SIGNAL_RECEIVE_WEBHOOK_URL", "").strip()
 
 WHATSAPP_ENABLED = getenv("WHATSAPP_ENABLED", "false").lower() in trues
 WHATSAPP_HTTP_URL = getenv("WHATSAPP_HTTP_URL", "http://whatsapp:8080")
@@ -235,6 +233,12 @@ MANTICORE_HTTP_URL = getenv("MANTICORE_HTTP_URL", "http://localhost:9308")
 MANTICORE_MEMORY_TABLE = getenv("MANTICORE_MEMORY_TABLE", "gia_memory_items")
 MANTICORE_EVENT_TABLE = getenv("MANTICORE_EVENT_TABLE", "gia_events")
 MANTICORE_METRIC_TABLE = getenv("MANTICORE_METRIC_TABLE", "gia_metrics")
+MANTICORE_HEALTH_POINT_TABLE = getenv(
+    "MANTICORE_HEALTH_POINT_TABLE", "gia_health_points"
+)
+MANTICORE_HEALTH_ROLLUP_TABLE = getenv(
+    "MANTICORE_HEALTH_ROLLUP_TABLE", "gia_health_rollups"
+)
 COMPOSING_ABANDONED_WINDOW_SECONDS = int(
     getenv("COMPOSING_ABANDONED_WINDOW_SECONDS", "300")
 )

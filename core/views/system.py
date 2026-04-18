@@ -67,7 +67,9 @@ class SystemSettings(SuperUserRequiredMixin, View):
     def _counts(self, user):
         behavioral_event_rows = 0
         try:
-            behavioral_event_rows = int(count_behavioral_events(user_id=int(user.id)) or 0)
+            behavioral_event_rows = int(
+                count_behavioral_events(user_id=int(user.id)) or 0
+            )
         except Exception:
             behavioral_event_rows = 0
         return {
@@ -1181,14 +1183,16 @@ class SecurityPage(LoginRequiredMixin, View):
                 "omemo_plan": omemo_plan,
                 "show_encryption": show_encryption,
                 "show_permission": show_permission,
-                "security_notice": str(request.GET.get("security_notice") or "").strip(),
+                "security_notice": str(
+                    request.GET.get("security_notice") or ""
+                ).strip(),
                 "security_error": str(request.GET.get("security_error") or "").strip(),
             },
         )
 
 
-class AccessibilitySettings(LoginRequiredMixin, View):
-    template_name = "pages/accessibility-settings.html"
+class ProfileSettings(LoginRequiredMixin, View):
+    template_name = "pages/profile-settings.html"
 
     def _row(self, request):
         row, _ = UserAccessibilitySettings.objects.get_or_create(user=request.user)
@@ -1217,11 +1221,17 @@ class AccessibilitySettings(LoginRequiredMixin, View):
                     request,
                     "Enter a valid IANA timezone such as Europe/London or America/New_York.",
                 )
-                return HttpResponseRedirect(reverse("accessibility_settings"))
+                return HttpResponseRedirect(reverse("profile_settings"))
         request.user.timezone = timezone_name
         request.user.save(update_fields=["timezone"])
-        messages.success(request, "Accessibility and timezone settings saved.")
-        return HttpResponseRedirect(reverse("accessibility_settings"))
+        messages.success(
+            request, "Profile, accessibility, and timezone settings saved."
+        )
+        return HttpResponseRedirect(reverse("profile_settings"))
+
+
+class AccessibilitySettings(ProfileSettings):
+    pass
 
 
 class _SettingsCategoryPage(LoginRequiredMixin, View):

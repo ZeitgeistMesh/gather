@@ -15,6 +15,7 @@ from core.models import (
     DataEntryEntryTag,
     DataEntryGroup,
     DataEntryRun,
+    GarminIntegration,
     GatewayFeedback,
     OpenCodeServer,
     OpenCodeSessionLink,
@@ -640,9 +641,9 @@ class OpenCodeSettingsPageTests(TestCase):
         self.assertEqual("web", feedback.source_service)
         self.assertEqual("settings/help", feedback.channel_identifier)
 
-    def test_accessibility_page_can_save_user_timezone(self):
+    def test_profile_page_can_save_user_timezone(self):
         response = self.client.post(
-            reverse("accessibility_settings"),
+            reverse("profile_settings"),
             {
                 "disable_animations": "1",
                 "timezone": "America/New_York",
@@ -653,7 +654,10 @@ class OpenCodeSettingsPageTests(TestCase):
         self.assertEqual(200, response.status_code)
         self.user.refresh_from_db()
         self.assertEqual("America/New_York", self.user.timezone)
-        self.assertContains(response, "Accessibility and timezone settings saved.")
+        self.assertContains(
+            response,
+            "Profile, accessibility, and timezone settings saved.",
+        )
 
     def test_admin_agent_settings_can_select_global_server(self):
         admin = User.objects.create_superuser("admin", "admin@example.com", "x")
@@ -1482,6 +1486,155 @@ class OpenCodeSettingsPageTests(TestCase):
         self.assertContains(response, "Search gatherers and tags")
         self.assertContains(response, "Start typing a gatherer or tag")
 
+    def test_group_data_page_can_filter_to_one_gatherer(self):
+        group = self._default_group()
+        weight = DataEntryDefinition.objects.create(
+            user=self.user,
+            group=group,
+            name="Weight",
+            normalized_name="weight",
+            entry_type=DataEntryDefinition.EntryType.FLOAT,
+        )
+        mood = DataEntryDefinition.objects.create(
+            user=self.user,
+            group=group,
+            name="Mood",
+            normalized_name="mood",
+            entry_type=DataEntryDefinition.EntryType.STRING,
+        )
+        weight_run = DataEntryRun.objects.create(
+            user=self.user,
+            definition=weight,
+            status=DataEntryRun.Status.SUBMITTED,
+        )
+        mood_run = DataEntryRun.objects.create(
+            user=self.user,
+            definition=mood,
+            status=DataEntryRun.Status.SUBMITTED,
+        )
+        DataEntryEntry.objects.create(
+            user=self.user,
+            definition=weight,
+            run=weight_run,
+            original_text="80.5",
+            transformed_text="80.5",
+            structured_payload={"value": 80.5},
+        )
+        DataEntryEntry.objects.create(
+            user=self.user,
+            definition=mood,
+            run=mood_run,
+            original_text="focused",
+            transformed_text="focused",
+            structured_payload={"text": "focused"},
+        )
+
+        response = self.client.get(
+            reverse("data_entry_group_data", kwargs={"group_id": group.id}),
+            {"definition": str(weight.id)},
+        )
+
+        self.assertEqual(200, response.status_code)
+        self.assertContains(response, "Weight")
+        self.assertContains(response, "80.5")
+        self.assertNotContains(response, "focused")
+
+    def test_group_data_page_paginates_entries(self):
+        group = self._default_group()
+        definition = DataEntryDefinition.objects.create(
+            user=self.user,
+            group=group,
+            name="Weight",
+            normalized_name="weight",
+            entry_type=DataEntryDefinition.EntryType.FLOAT,
+        )
+        for index in range(30):
+            run = DataEntryRun.objects.create(
+                user=self.user,
+                definition=definition,
+                status=DataEntryRun.Status.SUBMITTED,
+            )
+            DataEntryEntry.objects.create(
+                user=self.user,
+                definition=definition,
+                run=run,
+                original_text=str(index),
+                transformed_text=str(index),
+                structured_payload={"value": float(index)},
+            )
+
+        response = self.client.get(
+            reverse("data_entry_group_data", kwargs={"group_id": group.id}),
+            {"page": "2"},
+        )
+
+        self.assertEqual(200, response.status_code)
+        self.assertContains(response, "pagination")
+        self.assertContains(response, "Previous")
+        self.assertContains(response, "Next")
+
+    def test_group_data_page_renders_parsed_garmin_summary_above_raw(self):
+        group = self._default_group()
+        definition = DataEntryDefinition.objects.create(
+            user=self.user,
+            group=group,
+            name="Garmin Weight Measurements",
+            normalized_name="garmin weight measurements",
+            entry_type=DataEntryDefinition.EntryType.STRING,
+            settings={
+                "graph_schema": {
+                    "default_field": "weight",
+                    "fields": [
+                        {
+                            "key": "weight",
+                            "label": "Weight",
+                            "path": "summary.weight",
+                            "scale": 0.001,
+                            "unit": "kg",
+                        },
+                        {
+                            "key": "body_fat",
+                            "label": "Body Fat",
+                            "path": "summary.body_fat",
+                            "unit": "%",
+                        },
+                    ],
+                }
+            },
+        )
+        run = DataEntryRun.objects.create(
+            user=self.user,
+            definition=definition,
+            status=DataEntryRun.Status.SUBMITTED,
+        )
+        DataEntryEntry.objects.create(
+            user=self.user,
+            definition=definition,
+            run=run,
+            original_text='{"weight": 73750.0}',
+            transformed_text='{"weight": 73750.0}',
+            structured_payload={
+                "source": "garmin",
+                "summary": {"weight": 73750.0, "body_fat": 16.2},
+                "raw": {"sourceType": "INDEX_SCALE"},
+                "source_date": "2024-04-20",
+                "measured_at": "2024-04-20T09:18:33+00:00",
+            },
+        )
+
+        response = self.client.get(
+            reverse("data_entry_group_data", kwargs={"group_id": group.id}),
+            {"definition": str(definition.id)},
+        )
+
+        self.assertEqual(200, response.status_code)
+        self.assertContains(response, "Parsed")
+        self.assertContains(response, "Weight")
+        self.assertContains(response, "73.75 kg")
+        self.assertContains(response, "Body Fat")
+        self.assertContains(response, "16.2 %")
+        self.assertContains(response, "Raw")
+
     def test_can_tag_data_entry_from_group_data_page(self):
         group = self._default_group()
         definition = DataEntryDefinition.objects.create(
@@ -1985,6 +2138,220 @@ class OpenCodeSettingsPageTests(TestCase):
         self.assertEqual(200, daily_average.status_code)
         self.assertContains(daily_average, "daily_average")
 
+    def test_graph_chart_widget_parses_garmin_raw_payload_fields(self):
+        definition = DataEntryDefinition.objects.create(
+            user=self.user,
+            name="Garmin Weight Measurements",
+            normalized_name="garmin weight measurements",
+            entry_type=DataEntryDefinition.EntryType.STRING,
+            settings={
+                "graph_schema": {
+                    "default_field": "weight",
+                    "fields": [
+                        {
+                            "key": "weight",
+                            "label": "Weight",
+                            "path": "summary.weight",
+                        },
+                        {
+                            "key": "body_fat",
+                            "label": "Body Fat",
+                            "path": "summary.body_fat",
+                        },
+                    ],
+                }
+            },
+        )
+        run = DataEntryRun.objects.create(
+            user=self.user,
+            definition=definition,
+            status=DataEntryRun.Status.SUBMITTED,
+            service="xmpp",
+        )
+        DataEntryEntry.objects.create(
+            user=self.user,
+            definition=definition,
+            run=run,
+            original_text="{}",
+            transformed_text="{}",
+            structured_payload={
+                "summary": {"weight": 73.75, "body_fat": 16.2},
+                "measured_at": "2026-04-10T12:00:00+00:00",
+            },
+        )
+
+        default_response = self.client.get(
+            reverse("gather_graphs_chart_widget"),
+            {"definition": str(definition.id), "chart": "line", "range": "all"},
+        )
+        self.assertEqual(200, default_response.status_code)
+        self.assertContains(default_response, "Weight")
+        self.assertContains(default_response, "73.75")
+
+        field_response = self.client.get(
+            reverse("gather_graphs_chart_widget"),
+            {
+                "definition": str(definition.id),
+                "chart": "line",
+                "range": "all",
+                "field": "body_fat",
+            },
+        )
+        self.assertEqual(200, field_response.status_code)
+        self.assertContains(field_response, "Body Fat")
+        self.assertContains(field_response, "16.2")
+
+    @patch("core.views.data_entry.get_health_store_backend")
+    def test_garmin_chart_widget_reads_manticore_points(self, backend_mock):
+        group = self._default_group()
+        integration = GarminIntegration.objects.create(
+            user=self.user,
+            group=group,
+            display_name="Mark",
+            normalized_name="mark",
+            source_namespace="ns-1",
+        )
+        definition = DataEntryDefinition.objects.create(
+            user=self.user,
+            group=group,
+            name="Garmin Mark Weight Measurements",
+            normalized_name="garmin mark weight measurements",
+            entry_type=DataEntryDefinition.EntryType.STRING,
+            settings={
+                "source": "garmin",
+                "graph_schema": {
+                    "default_field": "body_fat",
+                    "fields": [
+                        {
+                            "key": "body_fat",
+                            "label": "Body Fat",
+                            "path": "summary.body_fat",
+                            "unit": "%",
+                        }
+                    ],
+                },
+            },
+        )
+        backend_mock.return_value.fetch_points.return_value = [
+            {"measured_at": 1713575913000, "value_float": 16.2},
+            {"measured_at": 1713593267000, "value_float": 15.8},
+        ]
+
+        response = self.client.get(
+            reverse("gather_graphs_chart_widget"),
+            {
+                "definition": str(definition.id),
+                "chart": "line",
+                "range": "365d",
+                "field": "body_fat",
+            },
+        )
+
+        self.assertEqual(200, response.status_code)
+        backend_mock.return_value.fetch_points.assert_called_once()
+        self.assertContains(response, "Garmin Mark Weight Measurements - Body Fat")
+        self.assertContains(response, '"point_count": 2')
+
+    @patch("core.views.data_entry.get_health_store_backend")
+    def test_garmin_chart_widget_shows_latest_sample_notice_when_range_empty(
+        self, backend_mock
+    ):
+        group = self._default_group()
+        GarminIntegration.objects.create(
+            user=self.user,
+            group=group,
+            display_name="Mark",
+            normalized_name="mark",
+            source_namespace="ns-1",
+        )
+        definition = DataEntryDefinition.objects.create(
+            user=self.user,
+            group=group,
+            name="Garmin Mark Body Battery",
+            normalized_name="garmin mark body battery",
+            entry_type=DataEntryDefinition.EntryType.STRING,
+            settings={
+                "source": "garmin",
+                "graph_schema": {
+                    "default_field": "body_battery",
+                    "fields": [
+                        {
+                            "key": "body_battery",
+                            "label": "Body Battery",
+                            "path": "summary.body_battery",
+                        }
+                    ],
+                },
+            },
+        )
+        backend_mock.return_value.fetch_points.return_value = []
+        backend_mock.return_value.latest_measured_at.return_value = 1775948100000
+
+        response = self.client.get(
+            reverse("gather_graphs_chart_widget"),
+            {
+                "definition": str(definition.id),
+                "chart": "line",
+                "range": "24h",
+                "field": "body_battery",
+            },
+        )
+
+        self.assertEqual(200, response.status_code)
+        self.assertContains(response, "No Garmin samples fall inside last 24 hours")
+        self.assertContains(response, "Latest available sample")
+
+    @patch("core.views.data_entry.get_health_store_backend")
+    def test_garmin_chart_widget_shows_loaded_history_stage_controls(
+        self, backend_mock
+    ):
+        group = self._default_group()
+        GarminIntegration.objects.create(
+            user=self.user,
+            group=group,
+            display_name="Mark",
+            normalized_name="mark",
+            source_namespace="ns-1",
+            loaded_history_days=70,
+        )
+        definition = DataEntryDefinition.objects.create(
+            user=self.user,
+            group=group,
+            name="Garmin Mark Body Battery",
+            normalized_name="garmin mark body battery",
+            entry_type=DataEntryDefinition.EntryType.STRING,
+            settings={
+                "source": "garmin",
+                "graph_schema": {
+                    "default_field": "body_battery",
+                    "fields": [
+                        {
+                            "key": "body_battery",
+                            "label": "Body Battery",
+                            "path": "summary.body_battery",
+                        }
+                    ],
+                },
+            },
+        )
+        backend_mock.return_value.fetch_points.return_value = []
+        backend_mock.return_value.latest_measured_at.return_value = 1775948100000
+
+        response = self.client.get(
+            reverse("gather_graphs_chart_widget"),
+            {
+                "definition": str(definition.id),
+                "chart": "line",
+                "range": "30d",
+                "field": "body_battery",
+            },
+        )
+
+        self.assertEqual(200, response.status_code)
+        self.assertContains(response, "Loaded history")
+        self.assertContains(response, "70 days")
+        self.assertContains(response, "Load 35 more days")
+
     def test_dismiss_scheduled_clears_definition_backlog(self):
         definition = DataEntryDefinition.objects.create(
             user=self.user,
@@ -2235,6 +2602,28 @@ class OpenCodeSettingsPageTests(TestCase):
             rf'id="persist-amount-{definition.id}"[^>]*disabled',
         )
 
+    def test_group_settings_render_display_capsules_for_definitions(self):
+        group = self._default_group()
+        DataEntryDefinition.objects.create(
+            user=self.user,
+            group=group,
+            name="Garmin Stress",
+            normalized_name="garmin stress",
+            entry_type=DataEntryDefinition.EntryType.STRING,
+            settings={"display_capsules": ["Raw"]},
+        )
+
+        response = self.client.get(
+            reverse("data_entry_group_settings", kwargs={"group_id": group.id})
+        )
+
+        self.assertEqual(200, response.status_code)
+        self.assertContains(
+            response,
+            '<span class="tag is-warning is-light">Raw</span>',
+            html=True,
+        )
+
     def test_definition_defaults_accept_repeat_preset(self):
         definition = DataEntryDefinition.objects.create(
             user=self.user,
@@ -2313,9 +2702,7 @@ class OpenCodeSettingsPageTests(TestCase):
         self.assertEqual(404, response.status_code)
 
     def test_session_create_route_for_page_type_is_not_accessible(self):
-        response = self.client.get(
-            reverse("session_create", kwargs={"type": "page"})
-        )
+        response = self.client.get(reverse("session_create", kwargs={"type": "page"}))
 
         self.assertEqual(404, response.status_code)
 

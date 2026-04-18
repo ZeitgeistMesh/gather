@@ -1,0 +1,188 @@
+<div id="garmin-accounts-panel" class="gia-readable-surface gia-garmin-shell">
+  <section class="box mb-4 gia-garmin-overview-card">
+    <div class="columns is-variable is-5 is-vcentered mb-0">
+      <div class="column is-8-desktop">
+        <p class="gia-kicker">Garmin Connect</p>
+        <h2 class="title is-4 mb-2">Turn each Garmin login into a Gather-native data source</h2>
+        <p class="subtitle is-6 mb-3">
+          Every Garmin account provisions one Gather group plus ready-to-graph definitions. Gather always aims to pull the maximum Garmin history the account exposes, not a limited backfill window.
+        </p>
+        <div class="tags mb-0">
+          <span class="tag is-success is-light">{{ connected_count }} connected</span>
+          <span class="tag is-link is-light">{{ object_list|length }} account{{ object_list|length|pluralize }}</span>
+          <span class="tag is-info is-light">{{ group_count }} Gather group{{ group_count|pluralize }}</span>
+          <span class="tag is-warning is-light">Full history target</span>
+        </div>
+      </div>
+      <div class="column is-4-desktop">
+        <article class="message mb-0 gia-garmin-auth-card">
+          <div class="message-body">
+            <p class="has-text-weight-semibold mb-2">Auth flow</p>
+            <p class="help mb-0">
+              Garmin authenticates here through `python-garminconnect` using Garmin's current SSO token exchange. Tokens stay on the integration row so future sync jobs can reuse and refresh them.
+            </p>
+          </div>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="box">
+    <div class="is-flex is-justify-content-space-between is-align-items-center mb-3" style="gap: 1rem; flex-wrap: wrap;">
+      <div>
+        <p class="gia-kicker">Manage</p>
+        <h2 class="title is-5 mb-1">Linked Garmin accounts</h2>
+        <p class="help mb-0">Validate sessions, reconnect after MFA or token expiry, and jump straight to the Gather group for each account.</p>
+      </div>
+    </div>
+
+    {% if object_list %}
+      <div class="is-flex is-flex-direction-column" style="gap: 1rem;">
+        {% for item in object_list %}
+          <article class="box mb-0 gia-garmin-account-card">
+            <div class="is-flex is-justify-content-space-between is-align-items-flex-start" style="gap: 1rem; flex-wrap: wrap;">
+              <div>
+                <div class="is-flex is-align-items-center" style="gap: 0.5rem; flex-wrap: wrap;">
+                  <h3 class="title is-6 mb-0">{{ item.display_name }}</h3>
+                  <span class="tag {{ item.status_tag_class }}">{{ item.get_status_display }}</span>
+                  {% if item.token_present %}
+                    <span class="tag is-link is-light">Token saved</span>
+                  {% endif %}
+                </div>
+                <p class="help mt-1 mb-1">
+                  {% if item.account_email %}
+                    {{ item.account_email }}
+                  {% else %}
+                    Email not saved yet
+                  {% endif %}
+                </p>
+                <p class="help mb-0">
+                  {% if item.group_settings_url %}
+                    Gather group: <a href="{{ item.group_settings_url }}">{{ item.group.name }}</a>
+                  {% else %}
+                    Gather group pending
+                  {% endif %}
+                  · {{ item.metric_count }} metric definitions ready
+                </p>
+                {% if item.session_validated_at %}
+                  <p class="help mb-0">Last validated: {{ item.session_validated_at|date:"Y-m-d H:i" }}</p>
+                {% endif %}
+                {% if item.last_sync_succeeded_at %}
+                  <p class="help mb-0">Last successful sync: {{ item.last_sync_succeeded_at|date:"Y-m-d H:i" }}</p>
+                {% endif %}
+                <p class="help mb-0">{{ item.metric_count }} raw Gather definitions ready for direct Garmin payload storage.</p>
+                {% if item.last_sync_error %}
+                  <p class="help has-text-danger mb-0">{{ item.last_sync_error }}</p>
+                {% endif %}
+              </div>
+
+              <div class="buttons mb-0 gia-garmin-account-actions" style="row-gap: 0.75rem;">
+                <button
+                  type="button"
+                  class="button is-link is-light garmin-mobile-full"
+                  hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'
+                  hx-post="{% url 'garmin_account_sync' type=type pk=item.id %}"
+                  hx-target="#garmin-accounts-panel"
+                  hx-swap="outerHTML">
+                  <span class="icon is-small"><i class="fa-solid fa-database"></i></span>
+                  <span>Sync raw</span>
+                </button>
+                <button
+                  type="button"
+                  class="button is-light garmin-mobile-full"
+                  hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'
+                  hx-post="{% url 'garmin_account_validate' type=type pk=item.id %}"
+                  hx-target="#garmin-accounts-panel"
+                  hx-swap="outerHTML">
+                  <span class="icon is-small"><i class="fa-solid fa-arrows-rotate"></i></span>
+                  <span>Validate</span>
+                </button>
+                <button
+                  type="button"
+                  class="button is-light garmin-mobile-full"
+                  hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'
+                  hx-post="{% url 'garmin_account_disconnect' type=type pk=item.id %}"
+                  hx-target="#garmin-accounts-panel"
+                  hx-swap="outerHTML"
+                  hx-confirm="Disconnect {{ item.display_name }}? The Garmin account session will clear, but the Gather group and imported definitions stay available.">
+                  <span class="icon is-small"><i class="fa-solid fa-plug-circle-xmark"></i></span>
+                  <span>Disconnect</span>
+                </button>
+              </div>
+            </div>
+
+            <details class="mt-3">
+              <summary class="has-text-weight-semibold is-clickable">Connect or reauthenticate</summary>
+              <form
+                class="mt-3"
+                hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'
+                hx-post="{% url 'garmin_account_connect' type=type pk=item.id %}"
+                hx-target="#garmin-accounts-panel"
+                hx-swap="outerHTML">
+                {% csrf_token %}
+                <div class="columns is-multiline is-variable is-3">
+                  <div class="column is-4">
+                    <label class="label is-size-7">Garmin email</label>
+                    <input class="input" type="email" name="email" value="{{ item.account_email }}" placeholder="name@example.com" required>
+                  </div>
+                  <div class="column is-4">
+                    <label class="label is-size-7">Password</label>
+                    <input class="input" type="password" name="password" placeholder="Garmin password" required>
+                  </div>
+                  <div class="column is-4">
+                    <label class="label is-size-7">MFA code</label>
+                    <input class="input" type="text" name="mfa_code" inputmode="numeric" autocomplete="one-time-code" placeholder="Optional unless Garmin asks">
+                  </div>
+                </div>
+                <div class="buttons mb-0">
+                  <button type="submit" class="button is-link is-light garmin-mobile-full">Connect</button>
+                </div>
+              </form>
+            </details>
+          </article>
+        {% endfor %}
+      </div>
+    {% else %}
+      <article class="message is-light mb-0">
+        <div class="message-body has-text-grey">
+          No Garmin accounts yet. Add one below to provision its Gather group, its default metric definitions, and an authenticated Garmin session.
+        </div>
+      </article>
+    {% endif %}
+  </section>
+
+  <section class="box">
+    <p class="gia-kicker">Add</p>
+    <h2 class="title is-5 mb-1">New Garmin account</h2>
+    <p class="help mb-4">Create the Gather group now and, if you already have credentials handy, authenticate immediately so Gather can pursue the full Garmin history exposed to that account.</p>
+    <form
+      hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'
+      hx-post="{% url 'garmin_account_add' type=type %}"
+      hx-target="#garmin-accounts-panel"
+      hx-swap="outerHTML">
+      {% csrf_token %}
+      <div class="columns is-multiline is-variable is-3">
+        <div class="column is-3-desktop is-6-tablet">
+          <label class="label is-size-7">Account name</label>
+          <input name="device" class="input" type="text" required placeholder="Personal, Work watch">
+        </div>
+        <div class="column is-4-desktop is-6-tablet">
+          <label class="label is-size-7">Garmin email</label>
+          <input name="email" class="input" type="email" required placeholder="name@example.com">
+        </div>
+        <div class="column is-3-desktop is-6-tablet">
+          <label class="label is-size-7">Password</label>
+          <input name="password" class="input" type="password" placeholder="Leave blank to provision only">
+        </div>
+        <div class="column is-2-desktop is-6-tablet">
+          <label class="label is-size-7">MFA code</label>
+          <input name="mfa_code" class="input" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="Optional">
+        </div>
+      </div>
+      <div class="buttons mb-0">
+        <button type="submit" class="button is-link garmin-mobile-full">Add Garmin account</button>
+      </div>
+    </form>
+    <p class="help mt-3 mb-0">Gather does not ask for a manual backfill limit here. The Garmin pipeline is intended to harvest as much account history as Garmin will allow.</p>
+  </section>
+</div>

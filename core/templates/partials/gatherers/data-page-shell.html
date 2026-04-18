@@ -17,12 +17,31 @@
     </section>
 
     <section class="box">
-      <form method="get" action="{{ page_url }}" hx-get="{{ page_url }}" hx-target="#gia-gather-data-shell" hx-trigger="input delay:250ms from:#gather-data-search" hx-push-url="true">
-        <div class="field mb-0">
-          <label class="label is-size-7" for="gather-data-search">Search gatherers and tags</label>
-          <div class="control has-icons-left">
-            <input id="gather-data-search" class="input" type="search" name="q" value="{{ search_query }}" placeholder="Start typing a gatherer or tag">
-            <span class="icon is-small is-left"><i class="fa-solid fa-magnifying-glass"></i></span>
+      <form method="get" action="{{ page_url }}" hx-get="{{ page_url }}" hx-target="#gia-gather-data-shell" hx-trigger="change from:select, input delay:250ms from:#gather-data-search" hx-push-url="true">
+        <div class="columns is-multiline mb-0">
+          <div class="column is-5-desktop mb-0">
+            <div class="field mb-0">
+              <label class="label is-size-7" for="gather-data-definition">Gatherer</label>
+              <div class="control">
+                <div class="select is-fullwidth">
+                  <select id="gather-data-definition" name="definition">
+                    <option value="">All gatherers</option>
+                    {% for row in definition_rows %}
+                      <option value="{{ row.id }}"{% if selected_definition_id == row.id|stringformat:'s' %} selected{% endif %}>{{ row.name }}</option>
+                    {% endfor %}
+                  </select>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="column is-7-desktop mb-0">
+            <div class="field mb-0">
+              <label class="label is-size-7" for="gather-data-search">Search gathered data and tags</label>
+              <div class="control has-icons-left">
+                <input id="gather-data-search" class="input" type="search" name="q" value="{{ search_query }}" placeholder="Start typing a gatherer or tag">
+                <span class="icon is-small is-left"><i class="fa-solid fa-magnifying-glass"></i></span>
+              </div>
+            </div>
           </div>
         </div>
       </form>
@@ -42,7 +61,18 @@
             </div>
             <div class="columns is-multiline">
               <div class="column is-12-tablet {% if entry.has_ai_output %}is-6-desktop{% else %}is-8-desktop{% endif %}">
-                <h3 class="title is-7">Original</h3>
+                {% if entry.parsed_summary_rows %}
+                  <h3 class="title is-7">Parsed</h3>
+                  <div class="gia-gather-metrics mb-3">
+                    {% for item in entry.parsed_summary_rows %}
+                      <div class="gia-gather-metric">
+                        <span class="gia-gather-metric-label">{{ item.label }}</span>
+                        <span class="gia-gather-metric-value">{{ item.value }}</span>
+                      </div>
+                    {% endfor %}
+                  </div>
+                {% endif %}
+                <h3 class="title is-7">{{ entry.original_heading }}</h3>
                 <pre class="is-size-7 gia-readable-pre gia-readable-pre-anywhere">{{ entry.original_text }}</pre>
               </div>
               {% if entry.has_ai_output %}
@@ -137,5 +167,33 @@
         </div>
       {% endfor %}
     </div>
+
+    {% if entries_pagination.enabled %}
+      <nav class="pagination is-small mt-4" role="navigation" aria-label="pagination">
+        {% if entries_pagination.has_previous %}
+          <a class="pagination-previous" href="{{ entries_pagination.previous_url }}" hx-get="{{ entries_pagination.previous_url }}" hx-target="#gia-gather-data-shell" hx-swap="outerHTML">Previous</a>
+        {% else %}
+          <a class="pagination-previous is-disabled">Previous</a>
+        {% endif %}
+
+        {% if entries_pagination.has_next %}
+          <a class="pagination-next" href="{{ entries_pagination.next_url }}" hx-get="{{ entries_pagination.next_url }}" hx-target="#gia-gather-data-shell" hx-swap="outerHTML">Next</a>
+        {% else %}
+          <a class="pagination-next is-disabled">Next</a>
+        {% endif %}
+
+        <ul class="pagination-list">
+          {% for page in entries_pagination.pages %}
+            {% if page.ellipsis %}
+              <li><span class="pagination-ellipsis">&hellip;</span></li>
+            {% elif page.current %}
+              <li><a class="pagination-link is-current">{{ page.number }}</a></li>
+            {% else %}
+              <li><a class="pagination-link" href="{{ page.url }}" hx-get="{{ page.url }}" hx-target="#gia-gather-data-shell" hx-swap="outerHTML">{{ page.number }}</a></li>
+            {% endif %}
+          {% endfor %}
+        </ul>
+      </nav>
+    {% endif %}
   </div>
 </section>

@@ -5,6 +5,21 @@ from django.urls import reverse
 
 SETTINGS_NAVIGATION_TREE = (
     {
+        "key": "profile",
+        "label": "Profile",
+        "icon": "fa-regular fa-user",
+        "href_name": "profile_settings",
+        "children": (
+            {
+                "key": "profile_settings",
+                "label": "Profile",
+                "icon": "fa-regular fa-user",
+                "href_name": "profile_settings",
+                "route_names": ("profile_settings", "accessibility_settings"),
+            },
+        ),
+    },
+    {
         "key": "help",
         "label": "Help",
         "icon": "fa-regular fa-circle-question",
@@ -36,12 +51,6 @@ SETTINGS_NAVIGATION_TREE = (
                 "href_name": "system_settings",
                 "visible_if_superuser": True,
                 "route_names": ("system_settings",),
-            },
-            {
-                "key": "accessibility",
-                "label": "Accessibility",
-                "href_name": "accessibility_settings",
-                "route_names": ("accessibility_settings",),
             },
         ),
     },
@@ -202,6 +211,15 @@ SETTINGS_NAVIGATION_TREE = (
                 "route_names": (
                     "admin_services_instagram",
                     "instagram",
+                ),
+            },
+            {
+                "key": "services_garmin",
+                "label": "Garmin",
+                "href_name": "admin_services_garmin",
+                "route_names": (
+                    "admin_services_garmin",
+                    "garmin",
                 ),
             },
         ),

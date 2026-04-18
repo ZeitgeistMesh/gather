@@ -19,6 +19,47 @@
     }
   }
 
+  function setChartLoading(root, loading) {
+    if (!root) {
+      return;
+    }
+    root.classList.toggle("is-loading", !!loading);
+    root.setAttribute("aria-busy", loading ? "true" : "false");
+    root.querySelectorAll("[data-gather-chart-definition], [data-gather-chart-type], [data-gather-chart-range], [data-gather-chart-field]").forEach(function (node) {
+      node.disabled = !!loading;
+    });
+    var overlay = root.querySelector("[data-gather-chart-loading]");
+    if (overlay) {
+      overlay.setAttribute("aria-hidden", loading ? "false" : "true");
+    }
+  }
+
+  function bindLoadingReset(control, root) {
+    if (!control || !root) {
+      return;
+    }
+    var clear = function () {
+      setChartLoading(root, false);
+      control.removeEventListener("htmx:afterSwap", clear);
+      control.removeEventListener("htmx:responseError", clear);
+      control.removeEventListener("htmx:sendError", clear);
+      control.removeEventListener("htmx:timeout", clear);
+    };
+    control.addEventListener("htmx:afterSwap", clear, { once: true });
+    control.addEventListener("htmx:responseError", clear, { once: true });
+    control.addEventListener("htmx:sendError", clear, { once: true });
+    control.addEventListener("htmx:timeout", clear, { once: true });
+  }
+
+  function getCsrfToken() {
+    var input = document.querySelector('[name=csrfmiddlewaretoken]');
+    if (input && input.value) {
+      return input.value;
+    }
+    var match = document.cookie.match(/(?:^|; )csrftoken=([^;]+)/);
+    return match ? decodeURIComponent(match[1]) : "";
+  }
+
   function formatTimeLabel(raw, chartData) {
     if (chartData.chart_kind === "bar") {
       return raw;
@@ -46,14 +87,45 @@
 
   function chartReloadUrl(root, chartData, kind) {
     var definitionSelect = root.querySelector("[data-gather-chart-definition]");
+    var fieldSelect = root.querySelector("[data-gather-chart-field]");
+    var rangeSelect = root.querySelector("[data-gather-chart-range]");
     var definition = definitionSelect ? definitionSelect.value : chartData.definition_id;
+    var field = fieldSelect ? fieldSelect.value : (chartData.field_key || "");
+    var rangeKey = rangeSelect ? rangeSelect.value : (chartData.range_key || "90d");
     if (!definition) {
       return "";
     }
-    return "/gather/graphs/widget/chart/?definition="
+    var url = "/gather/graphs/widget/chart/?definition="
       + encodeURIComponent(definition)
       + "&chart=" + encodeURIComponent(kind || chartData.graph_type || "line")
-      + "&range=" + encodeURIComponent(chartData.range_key || "90d");
+      + "&range=" + encodeURIComponent(rangeKey || "90d");
+    if (field) {
+      url += "&field=" + encodeURIComponent(field);
+    }
+    return url;
+  }
+
+  function chartRequestBody(root, chartData, kind) {
+    var definitionSelect = root.querySelector("[data-gather-chart-definition]");
+    var fieldSelect = root.querySelector("[data-gather-chart-field]");
+    var rangeSelect = root.querySelector("[data-gather-chart-range]");
+    var definition = definitionSelect ? definitionSelect.value : chartData.definition_id;
+    var field = fieldSelect ? fieldSelect.value : (chartData.field_key || "");
+    var rangeKey = rangeSelect ? rangeSelect.value : (chartData.range_key || "90d");
+    var params = new URLSearchParams();
+    params.set("definition", definition || "");
+    params.set("chart", kind || chartData.graph_type || "line");
+    params.set("range", rangeKey || "90d");
+    if (field) {
+      params.set("field", field);
+    }
+    if (chartData.from_iso) {
+      params.set("from", chartData.from_iso);
+    }
+    if (chartData.to_iso) {
+      params.set("to", chartData.to_iso);
+    }
+    return params;
   }
 
   function updateChartSummary(root, chartData, chart) {
@@ -70,7 +142,14 @@
       summary.textContent = "No captures in this range yet.";
       return;
     }
-    summary.textContent = count + " point" + (count === 1 ? "" : "s") + " in view.";
+    var parts = [count + " point" + (count === 1 ? "" : "s") + " in view"];
+    if (chartData.range_label) {
+      parts.push(chartData.range_label);
+    }
+    if (chartData.earliest_label && chartData.latest_label) {
+      parts.push(chartData.earliest_label + " -> " + chartData.latest_label);
+    }
+    summary.textContent = parts.join(" · ") + ".";
   }
 
   function updateChartFromLiveEntry(root, chartData, chart, entry) {
@@ -167,6 +246,9 @@
 
     var definitionSelect = root.querySelector("[data-gather-chart-definition]");
     var typeSelect = root.querySelector("[data-gather-chart-type]");
+    var rangeSelect = root.querySelector("[data-gather-chart-range]");
+    var fieldSelect = root.querySelector("[data-gather-chart-field]");
+    var loadMoreButton = root.querySelector("[data-gather-chart-load-more]");
     var css = window.getComputedStyle(document.documentElement);
     var axisText = (css.getPropertyValue("--gia-text-soft") || "").trim() || "#748399";
     var axisTextStrong = (css.getPropertyValue("--gia-text") || "").trim() || "#0f172a";
@@ -269,6 +351,8 @@
       if (!control) {
         return;
       }
+      setChartLoading(root, true);
+      bindLoadingReset(control, root);
       window.htmx.ajax("GET", url + "&fragment=1", { target: control, swap: "innerHTML" });
     }
 
@@ -280,6 +364,36 @@
     if (typeSelect) {
       typeSelect.addEventListener("change", function () {
         reload(typeSelect.value || "line");
+      });
+    }
+    if (rangeSelect) {
+      rangeSelect.addEventListener("change", function () {
+        reload(typeSelect ? typeSelect.value : chartData.graph_type || "line");
+      });
+    }
+    if (fieldSelect) {
+      fieldSelect.addEventListener("change", function () {
+        reload(typeSelect ? typeSelect.value : chartData.graph_type || "line");
+      });
+    }
+    if (loadMoreButton) {
+      loadMoreButton.addEventListener("click", function () {
+        var control = root.closest(".gia-widget-control");
+        var url = loadMoreButton.getAttribute("data-load-more-url") || "";
+        if (!control || !url || !window.htmx) {
+          return;
+        }
+        setChartLoading(root, true);
+        bindLoadingReset(control, root);
+        var body = chartRequestBody(root, chartData, typeSelect ? typeSelect.value : chartData.graph_type || "line");
+        window.htmx.ajax("POST", url, {
+          target: control,
+          swap: "innerHTML",
+          values: Object.fromEntries(body.entries()),
+          headers: {
+            "X-CSRFToken": getCsrfToken(),
+          },
+        });
       });
     }
 

@@ -60,6 +60,61 @@ class XMPPCarbonTests(TestCase):
         self.assertEqual("demo.png", attachment.attrib.get("filename"))
         self.assertEqual("image/png", attachment.attrib.get("content_type"))
 
+    def test_build_privileged_outbound_message_includes_reply_fallback(self):
+        component = self._component()
+
+        msg = component._build_privileged_outbound_message(
+            user_jid="user@example.test",
+            contact_jid="contact|signal@component.example.test",
+            body_text="reply body",
+            reply_xmpp_id="orig-1",
+            reply_to_jid="contact|signal@component.example.test",
+            reply_fallback_text="anchor body",
+        )
+
+        self.assertEqual("> anchor body\nreply body", str(msg["body"]))
+        reply = msg.xml.find(".//{urn:xmpp:reply:0}reply")
+        self.assertIsNotNone(reply)
+        self.assertEqual("orig-1", reply.attrib.get("id"))
+        fallback = msg.xml.find(".//{urn:xmpp:fallback:0}fallback")
+        self.assertIsNotNone(fallback)
+        body_range = fallback.find("{urn:xmpp:fallback:0}body")
+        self.assertIsNotNone(body_range)
+        self.assertEqual("0", body_range.attrib.get("start"))
+        self.assertEqual(str(len("> anchor body\n")), body_range.attrib.get("end"))
+
+    def test_send_received_reaction_carbon_copy_retries_after_privilege_advertisement(
+        self,
+    ):
+        component = self._component()
+        plugin = SimpleNamespace(granted_privileges={})
+        component.plugin = {"xep_0356": plugin}
+        component._send_privileged_message_copy = MagicMock(
+            side_effect=["reaction-id", "reaction-id"]
+        )
+
+        async def _grant_after_wait(*_args, **_kwargs):
+            plugin.granted_privileges["example.test"] = SimpleNamespace(
+                message=MessagePermission.OUTGOING
+            )
+            return True
+
+        component._await_privileged_message_permission = AsyncMock(
+            side_effect=_grant_after_wait
+        )
+
+        xmpp_id = async_to_sync(component.send_received_reaction_carbon_copy)(
+            user_jid="user@example.test",
+            contact_jid="contact|signal@component.example.test",
+            target_xmpp_id="anchor-1",
+            emoji="😂",
+            remove=False,
+            message_id="reaction-id",
+        )
+
+        self.assertEqual("reaction-id", xmpp_id)
+        self.assertEqual(2, component._send_privileged_message_copy.call_count)
+
     def test_pipeline_attachment_derived_filename_keeps_extension(self):
         component = self._component()
         component.request_upload_slot = AsyncMock(
@@ -142,6 +197,7 @@ class XMPPCarbonTests(TestCase):
             attachment_content_type="image/png",
             reply_xmpp_id=None,
             reply_to_jid=None,
+            reply_fallback_text=None,
         )
         self.assertEqual("https://files.example.test/u/demo.png", result["url"])
 
@@ -256,7 +312,10 @@ class XMPPCarbonTests(TestCase):
                         "content": b"png!",
                     }
                 ],
-                source_ref={},
+                source_ref={
+                    "legacy_message_id": "local-msg-1",
+                    "xmpp_source_ts": 1772538353497,
+                },
             )
 
         component.send_xmpp_message.assert_not_awaited()
@@ -278,6 +337,7 @@ class XMPPCarbonTests(TestCase):
             attachment_body_text="caption",
             reply_xmpp_id=None,
             reply_to_jid=None,
+            reply_fallback_text=None,
         )
 
     def test_send_from_external_inbound_text_reuses_direct_id_for_received_carbon(self):
@@ -303,7 +363,10 @@ class XMPPCarbonTests(TestCase):
                 "hello inbound",
                 False,
                 attachments=[],
-                source_ref={},
+                source_ref={
+                    "legacy_message_id": "local-msg-1",
+                    "xmpp_source_ts": 1772538353497,
+                },
             )
 
         component.send_received_carbon_copy.assert_awaited_once_with(
@@ -312,6 +375,7 @@ class XMPPCarbonTests(TestCase):
             body_text="hello inbound",
             reply_xmpp_id=None,
             reply_to_jid=None,
+            reply_fallback_text=None,
             message_id="xmpp-direct-id",
         )
 
@@ -375,7 +439,10 @@ class XMPPCarbonTests(TestCase):
                         "content": b"png!",
                     }
                 ],
-                source_ref={},
+                source_ref={
+                    "legacy_message_id": "local-msg-1",
+                    "xmpp_source_ts": 1772538353497,
+                },
             )
 
         component.send_received_carbon_copy.assert_awaited_once_with(
@@ -387,6 +454,7 @@ class XMPPCarbonTests(TestCase):
             attachment_content_type="image/png",
             reply_xmpp_id=None,
             reply_to_jid=None,
+            reply_fallback_text=None,
             message_id="xmpp-attachment-id",
         )
 
@@ -402,7 +470,6 @@ class XMPPCarbonTests(TestCase):
             service="signal",
             identifier="+15550000004",
         )
-        component.lookup_stanza_id_via_mam = AsyncMock(return_value="mam-stanza-id")
         component.request_upload_slots = AsyncMock(
             return_value=[
                 (
@@ -427,7 +494,7 @@ class XMPPCarbonTests(TestCase):
                 "xmpp_message_id": "xmpp-attachment-id",
                 "filename": "demo.png",
                 "content_type": "image/png",
-                "reply_xmpp_id": "mam-stanza-id",
+                "reply_xmpp_id": "orig-xmpp-id",
             }
         )
         component.send_received_carbon_copy = AsyncMock(
@@ -437,6 +504,7 @@ class XMPPCarbonTests(TestCase):
             source_service="xmpp",
             source_message_id="orig-xmpp-id",
             ts=1772538353497,
+            message_meta={"attachments": [{"filename": "quoted.png"}]},
             receipt_payload={},
         )
 
@@ -477,8 +545,9 @@ class XMPPCarbonTests(TestCase):
             "reply\\20contact|signal@component.example.test",
             skip_direct_send=False,
             attachment_body_text="caption",
-            reply_xmpp_id="mam-stanza-id",
+            reply_xmpp_id="orig-xmpp-id",
             reply_to_jid="user-reply@example.test",
+            reply_fallback_text="Attachment",
         )
         component.send_received_carbon_copy.assert_awaited_once_with(
             user_jid="user-reply@example.test",
@@ -487,8 +556,9 @@ class XMPPCarbonTests(TestCase):
             attachment_url="https://files.example.test/u/demo.png",
             attachment_filename="demo.png",
             attachment_content_type="image/png",
-            reply_xmpp_id="mam-stanza-id",
+            reply_xmpp_id="orig-xmpp-id",
             reply_to_jid="user-reply@example.test",
+            reply_fallback_text="Attachment",
             message_id="xmpp-attachment-id",
         )
 
@@ -504,7 +574,6 @@ class XMPPCarbonTests(TestCase):
             service="signal",
             identifier="+15550000005",
         )
-        component.lookup_stanza_id_via_mam = AsyncMock(return_value="mam-stanza-id")
         component.send_xmpp_message = AsyncMock(return_value="xmpp-reply-id")
         component.send_received_carbon_copy = AsyncMock(return_value="xmpp-reply-id")
 
@@ -513,6 +582,7 @@ class XMPPCarbonTests(TestCase):
             source_message_id="1772538353497",
             ts=1772538353497,
             custom_author=None,
+            text="quoted inbound body",
             receipt_payload={
                 "bridge_refs": {
                     "signal": [
@@ -544,17 +614,54 @@ class XMPPCarbonTests(TestCase):
             "signal\\20contact|signal@component.example.test",
             "reply",
             use_omemo_encryption=True,
-            reply_xmpp_id="mam-stanza-id",
+            reply_xmpp_id="orig-inbound-id",
             reply_to_jid="signal\\20contact|signal@component.example.test",
+            reply_fallback_text="quoted inbound body",
         )
         component.send_received_carbon_copy.assert_awaited_once_with(
             user_jid="user-ext-reply@example.test",
             contact_jid="signal\\20contact|signal@component.example.test",
             body_text="reply",
-            reply_xmpp_id="mam-stanza-id",
+            reply_xmpp_id="orig-inbound-id",
             reply_to_jid="signal\\20contact|signal@component.example.test",
+            reply_fallback_text="quoted inbound body",
             message_id="xmpp-reply-id",
         )
+
+    def test_send_from_external_inbound_text_does_not_guess_bridge_target_by_timestamp(
+        self,
+    ):
+        component = self._component()
+        user = User.objects.create_user(username="user-no-guess", password="pw")
+        person = Person.objects.create(user=user, name="No Guess Contact")
+        identifier = PersonIdentifier.objects.create(
+            user=user,
+            person=person,
+            service="signal",
+            identifier="+15550000015",
+        )
+        component.send_xmpp_message = AsyncMock(return_value="xmpp-direct-id")
+        component.send_received_carbon_copy = AsyncMock(return_value="xmpp-direct-id")
+        mocked_save = AsyncMock()
+
+        with (
+            patch("core.clients.xmpp.transport.record_bridge_mapping"),
+            patch("core.clients.xmpp.history.save_bridge_ref", new=mocked_save),
+        ):
+            async_to_sync(component.send_from_external)(
+                user,
+                identifier,
+                "hello inbound",
+                False,
+                attachments=[],
+                source_ref={
+                    "upstream_message_id": "1772538353497",
+                    "upstream_author": "+15550000015",
+                    "upstream_ts": 1772538353497,
+                },
+            )
+
+        mocked_save.assert_not_awaited()
 
     def test_lookup_stanza_id_via_mam_retries_briefly_for_recent_messages(self):
         component = self._component()
@@ -699,7 +806,10 @@ class XMPPCarbonTests(TestCase):
                         "content": b"png!",
                     }
                 ],
-                source_ref={},
+                source_ref={
+                    "legacy_message_id": "local-msg-1",
+                    "xmpp_source_ts": 1772538353497,
+                },
             )
 
         mocked_record.assert_called_once()
@@ -819,6 +929,33 @@ class XMPPCarbonTests(TestCase):
             str(sent_message["body"] or ""),
         )
 
+    def test_send_received_reaction_carbon_copy_preserves_reaction_payload(self):
+        component = self._component()
+        plugin = SimpleNamespace(
+            granted_privileges={
+                "example.test": SimpleNamespace(message=MessagePermission.OUTGOING)
+            },
+            send_privileged_message=MagicMock(),
+        )
+        with patch.object(component.plugin, "get", return_value=plugin):
+            sent = async_to_sync(component.send_received_reaction_carbon_copy)(
+                user_jid="user@example.test",
+                contact_jid="contact|signal@component.example.test",
+                target_xmpp_id="anchor-1",
+                emoji="🔥",
+                message_id="reaction-1",
+            )
+
+        self.assertEqual("reaction-1", sent)
+        sent_message = plugin.send_privileged_message.call_args.args[0]
+        self.assertEqual(".", str(sent_message["body"] or ""))
+        reactions = sent_message.xml.find(".//{urn:xmpp:reactions:0}reactions")
+        self.assertIsNotNone(reactions)
+        self.assertEqual("anchor-1", reactions.attrib.get("id"))
+        reaction = reactions.find("{urn:xmpp:reactions:0}reaction")
+        self.assertIsNotNone(reaction)
+        self.assertEqual("🔥", reaction.text)
+
     def test_send_sent_carbon_copy_uses_configured_domain_without_advertisement(self):
         component = self._component()
         wrapped = MagicMock()
@@ -877,9 +1014,129 @@ class XMPPCarbonTests(TestCase):
             body_text="hello",
             reply_xmpp_id=None,
             reply_to_jid=None,
+            reply_fallback_text=None,
         )
         component.send_xmpp_message.assert_not_awaited()
         self.assertEqual(["carbon"], call_order)
+
+    def test_apply_external_reaction_fans_out_received_reaction_carbon(self):
+        component = self._component()
+        user = User.objects.create_user(username="user-react", password="pw")
+        person = Person.objects.create(user=user, name="React Contact")
+        identifier = PersonIdentifier.objects.create(
+            user=user,
+            person=person,
+            service="whatsapp",
+            identifier="15550000000@s.whatsapp.net",
+        )
+        component.send_xmpp_reaction = AsyncMock(return_value="reaction-carbon-id")
+        component.send_received_reaction_carbon_copy = AsyncMock(
+            return_value="reaction-carbon-id"
+        )
+
+        with patch(
+            "core.clients.xmpp.transport.resolve_bridge_from_upstream",
+            return_value={
+                "xmpp_message_id": "anchor-xmpp-id",
+                "local_message_id": "local-message-id",
+                "upstream_ts": 1772538353497,
+            },
+        ), patch(
+            "core.clients.xmpp.history.apply_reaction", new=AsyncMock()
+        ) as mocked_apply:
+            ok = async_to_sync(component.apply_external_reaction)(
+                user,
+                identifier,
+                source_service="whatsapp",
+                emoji="😂",
+                remove=False,
+                upstream_message_id="wa-anchor",
+                upstream_ts=1772538353497,
+                actor="15550000000@s.whatsapp.net",
+                payload={"event": "reaction"},
+            )
+
+        self.assertTrue(ok)
+        component.send_xmpp_reaction.assert_awaited_once_with(
+            "user-react@example.test",
+            "react\\20contact|whatsapp@component.example.test",
+            target_xmpp_id="anchor-xmpp-id",
+            emoji="😂",
+            remove=False,
+        )
+        component.send_received_reaction_carbon_copy.assert_awaited_once_with(
+            user_jid="user-react@example.test",
+            contact_jid="react\\20contact|whatsapp@component.example.test",
+            target_xmpp_id="anchor-xmpp-id",
+            emoji="😂",
+            remove=False,
+            message_id="reaction-carbon-id",
+        )
+        mocked_apply.assert_awaited_once()
+
+    def test_apply_external_reaction_uses_local_xmpp_source_message_id_fallback(self):
+        component = self._component()
+        user = User.objects.create_user(username="user-react-fallback", password="pw")
+        person = Person.objects.create(user=user, name="React Contact Fallback")
+        identifier = PersonIdentifier.objects.create(
+            user=user,
+            person=person,
+            service="whatsapp",
+            identifier="15550000001@s.whatsapp.net",
+        )
+        session = ChatSession.objects.create(user=user, identifier=identifier)
+        stored = Message.objects.create(
+            user=user,
+            session=session,
+            text="anchor",
+            ts=1772538353497,
+            source_service="xmpp",
+            source_message_id="anchor-xmpp-fallback-id",
+        )
+        component.send_xmpp_reaction = AsyncMock(return_value="reaction-carbon-id")
+        component.send_received_reaction_carbon_copy = AsyncMock(
+            return_value="reaction-carbon-id"
+        )
+
+        with patch(
+            "core.clients.xmpp.transport.resolve_bridge_from_upstream",
+            return_value={
+                "xmpp_message_id": "",
+                "local_message_id": str(stored.id),
+                "upstream_ts": 1772538353497,
+            },
+        ), patch(
+            "core.clients.xmpp.history.apply_reaction", new=AsyncMock()
+        ) as mocked_apply:
+            ok = async_to_sync(component.apply_external_reaction)(
+                user,
+                identifier,
+                source_service="whatsapp",
+                emoji="🔥",
+                remove=False,
+                upstream_message_id="wa-anchor",
+                upstream_ts=1772538353497,
+                actor="15550000001@s.whatsapp.net",
+                payload={"event": "reaction"},
+            )
+
+        self.assertTrue(ok)
+        component.send_xmpp_reaction.assert_awaited_once_with(
+            "user-react-fallback@example.test",
+            "react\\20contact\\20fallback|whatsapp@component.example.test",
+            target_xmpp_id="anchor-xmpp-fallback-id",
+            emoji="🔥",
+            remove=False,
+        )
+        component.send_received_reaction_carbon_copy.assert_awaited_once_with(
+            user_jid="user-react-fallback@example.test",
+            contact_jid="react\\20contact\\20fallback|whatsapp@component.example.test",
+            target_xmpp_id="anchor-xmpp-fallback-id",
+            emoji="🔥",
+            remove=False,
+            message_id="reaction-carbon-id",
+        )
+        mocked_apply.assert_awaited_once()
 
     def test_routed_xmpp_outbound_carbon_targets_bare_user_jid(self):
         component = self._component()

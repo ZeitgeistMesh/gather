@@ -21,6 +21,7 @@ Deployment note:
 - Can dual-write canonical behavioral events to Manticore for time-series analysis.
 - Includes `gia_analysis` for rolling behavioral metric aggregation into Manticore.
 - Includes `prune_behavioral_orm_data` to keep Django event shadow tables bounded once Manticore is primary.
+- Garmin health graph points are isolated by per-link source namespace and stored in Manticore for bounded chart reads.
 - Provides AI workspace analytics, mitigation plans, and insight visualizations.
 - Exposes fine-grained capability policy controls for gateway commands, task intake, and command execution.
 - Separates XMPP encryption controls into plaintext rejection, component-chat encryption, and relayed-contact encryption.
@@ -35,10 +36,12 @@ Entry points:
 - `/services/signal/`
 - `/services/whatsapp/`
 - `/services/instagram/`
+- `/settings/admin/services/garmin/`
 
 Capabilities:
 
 - Account linking/unlinking.
+- Garmin account auth with mobile SSO token storage for Gather-backed imports.
 - Contact and chat discovery views.
 - Message list inspection (service-native views).
 - Runtime state visibility (connection/linking behavior through logs + UI state).

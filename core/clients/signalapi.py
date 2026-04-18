@@ -70,11 +70,29 @@ def _normalize_signal_accounts(rows) -> list[str]:
     return out
 
 
+def _runtime_signal_accounts() -> list[str]:
+    try:
+        from core.clients import transport
+
+        state = transport.get_runtime_state("signal") or {}
+    except Exception:
+        return []
+
+    return _normalize_signal_accounts(state.get("accounts") or [])
+
+
 async def _resolve_signal_sender_number(
     session: aiohttp.ClientSession | None = None,
+    *,
+    prefer_runtime: bool = True,
 ) -> str:
     configured = str(getattr(settings, "SIGNAL_NUMBER", "") or "").strip()
-    configured_normalized = normalize_signal_recipient(configured)
+    if configured:
+        return configured
+    if prefer_runtime:
+        runtime_accounts = _runtime_signal_accounts()
+        if runtime_accounts:
+            return runtime_accounts[0]
     base = getattr(settings, "SIGNAL_HTTP_URL", "http://signal:8080").rstrip("/")
     owns_session = session is None
     client = session or aiohttp.ClientSession()
@@ -328,7 +346,9 @@ async def send_reaction(
     remove=False,
 ):
     base = getattr(settings, "SIGNAL_HTTP_URL", "http://signal:8080").rstrip("/")
-    sender_number = settings.SIGNAL_NUMBER
+    sender_number = await _resolve_signal_sender_number()
+    if not sender_number:
+        return False
     normalized_recipient = normalize_signal_recipient(recipient_uuid)
     normalized_target_author = normalize_signal_recipient(
         str(target_author or normalized_recipient)

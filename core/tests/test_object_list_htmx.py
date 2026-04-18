@@ -3,6 +3,7 @@ from __future__ import annotations
 from django.test import RequestFactory, TestCase
 
 from core.models import User
+from core.views.garmin import GarminAccounts
 from core.views.signal import SignalAccounts
 from core.views.whatsapp import WhatsAppAccounts
 
@@ -46,3 +47,15 @@ class ObjectListHtmxTests(TestCase):
             'id="whatsapp-accounts-account-add-panel"',
             html=False,
         )
+
+    def test_garmin_accounts_page_renders_empty_state(self):
+        request = self.factory.get("/services/garmin/page/", HTTP_HX_REQUEST="true")
+        request.user = self.user
+        request.htmx = True
+
+        response = GarminAccounts.as_view()(request, type="page")
+
+        self.assertEqual(200, response.status_code)
+        self.assertContains(response, "No Garmin accounts yet")
+        self.assertContains(response, "Garmin email")
+        self.assertContains(response, "full Garmin history")

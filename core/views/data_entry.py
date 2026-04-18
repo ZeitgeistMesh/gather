@@ -4,12 +4,13 @@ import json
 import time
 import uuid
 from collections import defaultdict
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 from asgiref.sync import async_to_sync
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.core import signing
+from django.core.paginator import Paginator
 from django.db.models import Q
 from django.shortcuts import get_object_or_404, redirect, render
 from django.templatetags.static import static
@@ -18,12 +19,20 @@ from django.utils import timezone
 from django.views import View
 
 from core.gateway import data_entry as data_entry_gateway
+from core.health.manticore import get_health_store_backend
+from core.integrations.garmin import (
+    GARMIN_INCREMENTAL_HISTORY_DAYS,
+    ensure_default_garmin_definitions,
+    expand_garmin_integration_history,
+)
 from core.models import (
     DataEntryDefinition,
     DataEntryEntry,
     DataEntryEntryTag,
     DataEntryGroup,
     DataEntryRun,
+    GarminIntegration,
+    GarminSyncRecord,
     OpenCodeServer,
     OpenCodeSessionLink,
 )
@@ -46,9 +55,24 @@ def _format_adherence(seconds) -> str | None:
 
 
 GATHER_GRAPH_WS_TOKEN_SALT = "gather-graphs-ws-v1"
-GATHER_ASSET_VERSION = "20260328a"
+GATHER_ASSET_VERSION = "20260417a"
 DEFAULT_GATHER_GROUP_NAME = "Default"
 DEFAULT_GATHER_GROUP_SLUG = "default"
+GRAPH_RANGE_OPTIONS = (
+    ("24h", "24 hours"),
+    ("7d", "7 days"),
+    ("30d", "30 days"),
+    ("90d", "90 days"),
+    ("365d", "365 days"),
+)
+GRAPH_POINT_LIMITS = {
+    "24h": 288,
+    "7d": 336,
+    "30d": 360,
+    "90d": 540,
+    "365d": 720,
+}
+GRAPH_QUERY_SCAN_LIMIT = 1440
 
 
 def _normalize_gather_group_name(value: str) -> str:
@@ -100,7 +124,9 @@ def _clean_entry_text(value: str) -> str:
 
 
 def _session_log_payload_from_text(entry, original_text: str) -> dict:
-    lines = [line.strip() for line in str(original_text or "").splitlines() if line.strip()]
+    lines = [
+        line.strip() for line in str(original_text or "").splitlines() if line.strip()
+    ]
     if not lines:
         raise ValueError("Session log data cannot be empty.")
 
@@ -156,13 +182,17 @@ def _session_log_payload_from_text(entry, original_text: str) -> dict:
     }
 
 
-def _updated_payload_for_entry(entry, *, original_text: str, transformed_text: str) -> dict:
+def _updated_payload_for_entry(
+    entry, *, original_text: str, transformed_text: str
+) -> dict:
     entry_type = str(entry.definition.entry_type or "").strip()
     if entry_type in {
         DataEntryDefinition.EntryType.INTEGER,
         DataEntryDefinition.EntryType.FLOAT,
     }:
-        is_numeric, _value = data_entry_gateway._validate_numeric(entry_type, original_text)
+        is_numeric, _value = data_entry_gateway._validate_numeric(
+            entry_type, original_text
+        )
         if not is_numeric:
             raise ValueError(
                 f"Expected a {entry.definition.get_entry_type_display().lower()} value."
@@ -179,13 +209,24 @@ def _updated_payload_for_entry(entry, *, original_text: str, transformed_text: s
     )
 
 
-def _entries_for_group(user, group, *, query: str = ""):
+def _entries_for_group(
+    user,
+    group,
+    *,
+    query: str = "",
+    definition_id: str = "",
+    page_number: int = 1,
+    per_page: int = 25,
+):
     queryset = (
         DataEntryEntry.objects.filter(user=user, definition__group=group)
         .select_related("definition", "run")
         .prefetch_related("tags")
         .order_by("-created_at")
     )
+    raw_definition_id = str(definition_id or "").strip()
+    if raw_definition_id:
+        queryset = queryset.filter(definition_id=raw_definition_id)
     term = str(query or "").strip()
     if term:
         normalized = _normalize_data_tag_name(term)
@@ -194,7 +235,9 @@ def _entries_for_group(user, group, *, query: str = ""):
             | Q(tags__name__icontains=term)
             | Q(tags__normalized_name__icontains=normalized)
         ).distinct()
-    rows = list(queryset[:100])
+    paginator = Paginator(queryset, per_page)
+    page_obj = paginator.get_page(_safe_page_number(page_number))
+    rows = list(page_obj.object_list)
     for row in rows:
         row.has_ai_output = bool(
             str(getattr(row, "transformed_text", "") or "").strip()
@@ -207,7 +250,9 @@ def _entries_for_group(user, group, *, query: str = ""):
             )
         )
         row.tag_rows = list(row.tags.all())
-    return rows
+        row.parsed_summary_rows = _parsed_summary_rows_for_entry(row)
+        row.original_heading = "Raw" if row.parsed_summary_rows else "Original"
+    return rows, page_obj
 
 
 def _versioned_gather_asset(path: str) -> str:
@@ -328,15 +373,179 @@ def _gather_graph_ws_token(user) -> str:
 
 
 def _numeric_definitions_for_user(user):
-    return list(
-        DataEntryDefinition.objects.filter(
-            user=user,
-            entry_type__in=(
-                DataEntryDefinition.EntryType.INTEGER,
-                DataEntryDefinition.EntryType.FLOAT,
-                DataEntryDefinition.EntryType.SESSION_LOG,
-            ),
-        ).order_by("name")
+    for integration in GarminIntegration.objects.filter(user=user):
+        ensure_default_garmin_definitions(integration)
+    definitions = DataEntryDefinition.objects.filter(user=user).order_by("name")
+    return [row for row in definitions if _definition_is_graphable(row)]
+
+
+def _graph_schema_for_definition(definition) -> dict:
+    return dict((getattr(definition, "settings", {}) or {}).get("graph_schema") or {})
+
+
+def _definition_is_graphable(definition) -> bool:
+    if definition.entry_type in {
+        DataEntryDefinition.EntryType.INTEGER,
+        DataEntryDefinition.EntryType.FLOAT,
+        DataEntryDefinition.EntryType.SESSION_LOG,
+    }:
+        return True
+    return bool(_graph_schema_for_definition(definition).get("fields"))
+
+
+def _extract_path(payload: dict, dotted_path: str):
+    current = payload
+    for bit in str(dotted_path or "").split("."):
+        key = str(bit or "").strip()
+        if not key:
+            continue
+        if not isinstance(current, dict) or key not in current:
+            return None
+        current = current.get(key)
+    return current
+
+
+def _graph_fields_for_definition(definition) -> list[dict]:
+    schema = _graph_schema_for_definition(definition)
+    rows = []
+    for row in schema.get("fields") or []:
+        item = dict(row or {})
+        if str(item.get("key") or "").strip() and str(item.get("path") or "").strip():
+            rows.append(item)
+    return rows
+
+
+def _graph_field_for_definition(definition, requested_key: str = "") -> dict:
+    fields = _graph_fields_for_definition(definition)
+    if not fields:
+        return {}
+    requested = str(requested_key or "").strip()
+    if requested:
+        match = next((row for row in fields if row.get("key") == requested), None)
+        if match is not None:
+            return match
+    default_key = str(
+        _graph_schema_for_definition(definition).get("default_field") or ""
+    )
+    if default_key:
+        match = next((row for row in fields if row.get("key") == default_key), None)
+        if match is not None:
+            return match
+    return fields[0]
+
+
+def _scaled_graph_value(raw_value, field: dict):
+    if raw_value is None:
+        return None
+    try:
+        numeric = float(raw_value)
+    except (TypeError, ValueError):
+        return raw_value
+    scale = field.get("scale")
+    if scale is None:
+        return numeric
+    try:
+        return numeric * float(scale)
+    except (TypeError, ValueError):
+        return numeric
+
+
+def _display_scalar(value) -> str:
+    if isinstance(value, bool):
+        return "Yes" if value else "No"
+    if isinstance(value, float):
+        if value.is_integer():
+            return str(int(value))
+        return f"{value:.2f}".rstrip("0").rstrip(".")
+    return str(value)
+
+
+def _format_graph_value(raw_value, field: dict) -> str:
+    value = _scaled_graph_value(raw_value, field)
+    if value is None:
+        return ""
+    text = _display_scalar(value)
+    unit = str(field.get("unit") or "").strip()
+    return f"{text} {unit}".strip()
+
+
+def _parsed_summary_rows_for_entry(row) -> list[dict]:
+    payload = dict(row.structured_payload or {})
+    if str(payload.get("source") or "") != "garmin":
+        return []
+    summary = dict(payload.get("summary") or {})
+    raw = dict(payload.get("raw") or {})
+    rows = []
+    activity_name = summary.get("activity_name")
+    activity_type = summary.get("activity_type")
+    if activity_name:
+        rows.append({"label": "Activity", "value": str(activity_name)})
+    if activity_type:
+        rows.append(
+            {"label": "Type", "value": str(activity_type).replace("_", " ").title()}
+        )
+    if payload.get("source_date"):
+        rows.append({"label": "Garmin Date", "value": str(payload.get("source_date"))})
+    if payload.get("measured_at"):
+        rows.append(
+            {
+                "label": "Measured At",
+                "value": str(payload.get("measured_at")).replace("T", " "),
+            }
+        )
+    for field in _graph_fields_for_definition(row.definition):
+        raw_value = _extract_path(payload, str(field.get("path") or ""))
+        if raw_value is None:
+            continue
+        rows.append(
+            {
+                "label": str(field.get("label") or field.get("key") or "Value"),
+                "value": _format_graph_value(raw_value, field),
+            }
+        )
+    source_type = raw.get("sourceType")
+    if source_type:
+        rows.append({"label": "Source Type", "value": str(source_type)})
+    seen = set()
+    unique_rows = []
+    for item in rows:
+        key = (item.get("label"), item.get("value"))
+        if key in seen or not str(item.get("value") or "").strip():
+            continue
+        seen.add(key)
+        unique_rows.append(item)
+    return unique_rows
+
+
+def _graph_point_timestamp(row, payload: dict):
+    raw_ts = payload.get("measured_at") or (row.stats or {}).get("measured_at") or ""
+    if raw_ts:
+        try:
+            stamp = datetime.fromisoformat(str(raw_ts).replace("Z", "+00:00"))
+            if timezone.is_naive(stamp):
+                return timezone.make_aware(stamp, timezone.get_current_timezone())
+            return stamp
+        except ValueError:
+            pass
+    return row.created_at
+
+
+def _graph_value_for_entry(row, *, field_key: str = ""):
+    definition = row.definition
+    payload = dict(row.structured_payload or {})
+    if definition.entry_type == DataEntryDefinition.EntryType.SESSION_LOG:
+        return None
+    if definition.entry_type in {
+        DataEntryDefinition.EntryType.INTEGER,
+        DataEntryDefinition.EntryType.FLOAT,
+    }:
+        return payload.get("value")
+    field = _graph_field_for_definition(definition, field_key)
+    if not field:
+        return None
+    return _scaled_graph_value(
+        _extract_path(payload, str(field.get("path") or "")),
+        field,
     )
 
 
@@ -371,28 +580,363 @@ def _coerce_time_range(range_key: str, from_iso: str = "", to_iso: str = ""):
     return normalized, start, now
 
 
+def _bounded_graph_range(range_key: str, from_iso: str = "", to_iso: str = ""):
+    normalized, start, end = _coerce_time_range(range_key, from_iso, to_iso)
+    return normalized, start, end, ""
+
+
+def _range_label(range_key: str) -> str:
+    return {
+        "24h": "Last 24 hours",
+        "7d": "Last 7 days",
+        "30d": "Last 30 days",
+        "90d": "Last 90 days",
+        "365d": "Last 365 days",
+        "all": "All time",
+        "custom": "Custom range",
+    }.get(range_key, "Last 90 days")
+
+
+def _supported_chart_range_key(range_key: str) -> str:
+    normalized = str(range_key or "").strip().lower()
+    allowed = {value for value, _label in GRAPH_RANGE_OPTIONS}
+    if normalized in allowed:
+        return normalized
+    if normalized in {"all", "custom"}:
+        return "365d"
+    return "90d"
+
+
+def _request_chart_params(request):
+    getter = request.GET if request.method == "GET" else request.POST
+    return {
+        "definition": str(getter.get("definition") or "").strip(),
+        "chart": str(getter.get("chart") or "line").strip().lower(),
+        "range": _supported_chart_range_key(getter.get("range") or "90d"),
+        "from_iso": str(getter.get("from") or "").strip(),
+        "to_iso": str(getter.get("to") or "").strip(),
+        "field": str(getter.get("field") or "").strip(),
+    }
+
+
+def _format_chart_edge_label(stamp):
+    if stamp is None:
+        return ""
+    local_value = timezone.localtime(stamp)
+    return local_value.strftime("%Y-%m-%d %H:%M")
+
+
+def _point_limit_for_range(range_key: str) -> int:
+    return int(GRAPH_POINT_LIMITS.get(str(range_key or "").strip().lower(), 360))
+
+
+def _scan_limit_for_range(range_key: str) -> int:
+    point_limit = _point_limit_for_range(range_key)
+    return min(max(point_limit * 3, 240), GRAPH_QUERY_SCAN_LIMIT)
+
+
+def _latest_garmin_sample_at(definition):
+    integration = getattr(
+        getattr(definition, "group", None), "garmin_integration", None
+    )
+    if integration is None:
+        return None
+    field = _graph_field_for_definition(definition)
+    field_key = str(field.get("key") or "").strip()
+    if not field_key:
+        return None
+    latest_ms = get_health_store_backend().latest_measured_at(
+        user_id=int(definition.user_id),
+        source_namespace=str(integration.source_namespace or "").strip(),
+        definition_id=str(definition.id),
+        field_key=field_key,
+    )
+    if latest_ms <= 0:
+        _backfill_garmin_manticore_points(
+            definition,
+            field_key=field_key,
+            scan_limit=_scan_limit_for_range("30d"),
+        )
+        latest_ms = get_health_store_backend().latest_measured_at(
+            user_id=int(definition.user_id),
+            source_namespace=str(integration.source_namespace or "").strip(),
+            definition_id=str(definition.id),
+            field_key=field_key,
+        )
+    if latest_ms <= 0:
+        return None
+    return datetime.fromtimestamp(latest_ms / 1000.0, tz=UTC)
+
+
+def _backfill_garmin_manticore_points(
+    definition,
+    *,
+    field_key: str,
+    scan_limit: int,
+) -> None:
+    integration = getattr(
+        getattr(definition, "group", None), "garmin_integration", None
+    )
+    if integration is None:
+        return
+    graph_field = _graph_field_for_definition(definition, field_key)
+    resolved_field_key = str(graph_field.get("key") or "").strip()
+    if not resolved_field_key:
+        return
+    backend = get_health_store_backend()
+    rows = list(
+        GarminSyncRecord.objects.filter(
+            definition=definition,
+            entry__isnull=False,
+            measured_at__isnull=False,
+        )
+        .select_related("entry")
+        .order_by("-measured_at", "-id")[:scan_limit]
+    )
+    rows.reverse()
+    for sync_row in rows:
+        entry = sync_row.entry
+        value = _graph_value_for_entry(entry, field_key=resolved_field_key)
+        if value is None:
+            continue
+        try:
+            numeric_value = float(value)
+        except (TypeError, ValueError):
+            continue
+        measured_at = sync_row.measured_at
+        if measured_at is None:
+            continue
+        source_date = sync_row.source_date
+        source_date_ts = 0
+        if source_date is not None:
+            source_date_ts = int(
+                datetime(
+                    source_date.year,
+                    source_date.month,
+                    source_date.day,
+                    tzinfo=UTC,
+                ).timestamp()
+                * 1000
+            )
+        backend.upsert_point(
+            user_id=int(definition.user_id),
+            source_namespace=str(integration.source_namespace or "").strip(),
+            integration_id=str(integration.id),
+            group_id=str(integration.group_id or ""),
+            definition_id=str(definition.id),
+            entity_key=str((definition.settings or {}).get("entity_key") or ""),
+            field_key=resolved_field_key,
+            external_key=str(sync_row.external_key or "").strip(),
+            entry_id=str(entry.id),
+            measured_at=int(measured_at.timestamp() * 1000),
+            source_date_ts=source_date_ts,
+            value_float=numeric_value,
+            unit=str(graph_field.get("unit") or "").strip(),
+            granularity=str(
+                (definition.settings or {}).get("granularity") or ""
+            ).strip(),
+        )
+
+
+def _downsample_points(points: list[dict], max_points: int) -> tuple[list[dict], bool]:
+    if len(points) <= max_points:
+        return points, False
+    if max_points <= 2:
+        return [points[0], points[-1]], True
+    step = (len(points) - 1) / float(max_points - 1)
+    picked = []
+    seen = set()
+    for index in range(max_points):
+        candidate_index = int(round(index * step))
+        candidate_index = min(max(candidate_index, 0), len(points) - 1)
+        if candidate_index in seen:
+            continue
+        seen.add(candidate_index)
+        picked.append(points[candidate_index])
+    if picked[-1] is not points[-1]:
+        picked[-1] = points[-1]
+    return picked, True
+
+
+def _serialize_graph_point(row, *, timestamp, value):
+    return {
+        "ts": timestamp,
+        "value": value,
+        "entry_id": str(row.id),
+    }
+
+
+def _garmin_points_for_definition(
+    definition,
+    *,
+    range_key: str,
+    start,
+    end,
+    field_key: str,
+):
+    point_limit = _point_limit_for_range(range_key)
+    scan_limit = _scan_limit_for_range(range_key)
+    integration = getattr(
+        getattr(definition, "group", None), "garmin_integration", None
+    )
+    if integration is None:
+        return start, end, [], False
+    resolved_field_key = str(
+        field_key or _graph_field_for_definition(definition).get("key") or ""
+    ).strip()
+    if not resolved_field_key:
+        return start, end, [], False
+    if start is None or end is None:
+        return start, end, [], False
+    backend = get_health_store_backend()
+    rows = backend.fetch_points(
+        user_id=int(definition.user_id),
+        source_namespace=str(integration.source_namespace or "").strip(),
+        definition_id=str(definition.id),
+        field_key=resolved_field_key,
+        start_ts=int(start.timestamp() * 1000),
+        end_ts=int(end.timestamp() * 1000),
+        limit=scan_limit,
+    )
+    if not rows:
+        _backfill_garmin_manticore_points(
+            definition,
+            field_key=resolved_field_key,
+            scan_limit=scan_limit,
+        )
+        rows = backend.fetch_points(
+            user_id=int(definition.user_id),
+            source_namespace=str(integration.source_namespace or "").strip(),
+            definition_id=str(definition.id),
+            field_key=resolved_field_key,
+            start_ts=int(start.timestamp() * 1000),
+            end_ts=int(end.timestamp() * 1000),
+            limit=scan_limit,
+        )
+    points = []
+    for row in rows:
+        measured_at_ms = int(row.get("measured_at") or 0)
+        if measured_at_ms <= 0:
+            continue
+        try:
+            numeric_value = float(row.get("value_float"))
+        except (TypeError, ValueError):
+            continue
+        points.append(
+            {
+                "ts": datetime.fromtimestamp(measured_at_ms / 1000.0, tz=UTC),
+                "value": numeric_value,
+                "entry_id": f"manticore:{measured_at_ms}:{resolved_field_key}",
+            }
+        )
+
+    points, sampled = _downsample_points(points, point_limit)
+    return start, end, points, sampled or len(rows) >= scan_limit
+
+
+def _safe_page_number(value: str | int | None) -> int:
+    try:
+        page = int(value)
+    except (TypeError, ValueError):
+        return 1
+    return page if page > 0 else 1
+
+
+def _url_with_query(path: str, params: dict[str, object]) -> str:
+    from urllib.parse import urlencode
+
+    query = urlencode(
+        [(key, value) for key, value in params.items() if value not in {None, ""}]
+    )
+    if not query:
+        return path
+    return f"{path}?{query}"
+
+
+def _build_simple_pagination(
+    page_obj, *, base_url: str, query_state: dict[str, object]
+) -> dict:
+    if page_obj.paginator.num_pages <= 1:
+        return {"enabled": False}
+    pagination = {
+        "enabled": True,
+        "count": page_obj.paginator.count,
+        "current": page_obj.number,
+        "total": page_obj.paginator.num_pages,
+        "has_previous": page_obj.has_previous(),
+        "has_next": page_obj.has_next(),
+        "previous_url": None,
+        "next_url": None,
+        "pages": [],
+    }
+    if page_obj.has_previous():
+        pagination["previous_url"] = _url_with_query(
+            base_url,
+            {**query_state, "page": _safe_page_number(page_obj.previous_page_number())},
+        )
+    if page_obj.has_next():
+        pagination["next_url"] = _url_with_query(
+            base_url,
+            {**query_state, "page": _safe_page_number(page_obj.next_page_number())},
+        )
+    for entry in page_obj.paginator.get_elided_page_range(page_obj.number):
+        if entry == "…":
+            pagination["pages"].append({"ellipsis": True})
+            continue
+        pagination["pages"].append(
+            {
+                "ellipsis": False,
+                "number": entry,
+                "current": entry == page_obj.number,
+                "url": _url_with_query(
+                    base_url,
+                    {**query_state, "page": _safe_page_number(entry)},
+                ),
+            }
+        )
+    return pagination
+
+
 def _numeric_points_for_definition(
-    definition, *, range_key: str, from_iso: str = "", to_iso: str = ""
+    definition,
+    *,
+    range_key: str,
+    from_iso: str = "",
+    to_iso: str = "",
+    field_key: str = "",
 ):
     normalized_range, start, end = _coerce_time_range(range_key, from_iso, to_iso)
+    if str((definition.settings or {}).get("source") or "") == "garmin":
+        start, end, points, sampled = _garmin_points_for_definition(
+            definition,
+            range_key=normalized_range,
+            start=start,
+            end=end,
+            field_key=field_key,
+        )
+        return normalized_range, start, end, points, sampled
+
+    scan_limit = _scan_limit_for_range(normalized_range)
     queryset = DataEntryEntry.objects.filter(
         user=definition.user,
         definition=definition,
-    ).order_by("created_at")
-    if start is not None:
-        queryset = queryset.filter(created_at__gte=start)
-    if end is not None:
-        queryset = queryset.filter(created_at__lte=end)
+    ).order_by("-created_at", "-id")[:scan_limit]
+    queryset = list(queryset)
+    queryset.reverse()
 
-    points = []
+    all_points = []
     for row in queryset:
+        if start is not None and row.created_at < start:
+            continue
+        if end is not None and row.created_at > end:
+            continue
         payload = dict(row.structured_payload or {})
         # Session log: emit one point per reading (all readings within the session)
         if definition.entry_type == DataEntryDefinition.EntryType.SESSION_LOG:
             for group in payload.get("groups") or []:
                 for reading in group.get("readings") or []:
                     try:
-                        points.append(
+                        all_points.append(
                             {
                                 "ts": row.created_at,
                                 "value": float(reading),
@@ -402,6 +946,23 @@ def _numeric_points_for_definition(
                     except (TypeError, ValueError):
                         continue
             continue
+        if _graph_schema_for_definition(definition):
+            value = _graph_value_for_entry(row, field_key=field_key)
+            if value is None:
+                continue
+            try:
+                numeric_value = float(value)
+            except (TypeError, ValueError):
+                continue
+            timestamp = _graph_point_timestamp(row, payload)
+            all_points.append(
+                {
+                    "ts": timestamp,
+                    "value": numeric_value,
+                    "entry_id": str(row.id),
+                }
+            )
+            continue
         value = payload.get("value")
         values = payload.get("values") or []
         if value is not None:
@@ -409,7 +970,7 @@ def _numeric_points_for_definition(
                 numeric_value = float(value)
             except (TypeError, ValueError):
                 continue
-            points.append(
+            all_points.append(
                 {
                     "ts": row.created_at,
                     "value": numeric_value,
@@ -436,18 +997,33 @@ def _numeric_points_for_definition(
                 numeric_value = float((item or {}).get("value"))
             except (TypeError, ValueError):
                 continue
-            if start is not None and timestamp < start:
-                continue
-            if end is not None and timestamp > end:
-                continue
-            points.append(
+            all_points.append(
                 {
                     "ts": timestamp,
                     "value": numeric_value,
                     "entry_id": str(row.id),
                 }
             )
-    return normalized_range, start, end, points
+    all_points.sort(key=lambda item: (item["ts"], item["entry_id"]))
+
+    def _within_range(item):
+        if start is not None and item["ts"] < start:
+            return False
+        if end is not None and item["ts"] > end:
+            return False
+        return True
+
+    points = [item for item in all_points if _within_range(item)]
+    points, sampled = _downsample_points(
+        points, _point_limit_for_range(normalized_range)
+    )
+    return (
+        normalized_range,
+        start,
+        end,
+        points,
+        sampled or len(all_points) >= scan_limit,
+    )
 
 
 def _monthly_totals(points):
@@ -791,6 +1367,11 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
     def build_context_for_user(cls, user, *, group=None):
         default_group = _normalize_legacy_gather_state(user)
         current_group = group or default_group
+        garmin_integration = GarminIntegration.objects.filter(
+            group=current_group
+        ).first()
+        if garmin_integration is not None:
+            ensure_default_garmin_definitions(garmin_integration)
         definitions = list(
             DataEntryDefinition.objects.filter(user=user, group=current_group)
             .select_related(
@@ -845,6 +1426,9 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
                 (row.opencode or {}).get("mode") or data_entry_gateway.ADAPTER_MODE_LIVE
             )
             row.opencode_source = str((row.opencode or {}).get("source") or "")
+            row.display_capsules = list(
+                (row.settings or {}).get("display_capsules") or []
+            )
         # Mark which definitions share a schedule so the template can show reorder buttons.
         from collections import Counter
 
@@ -914,6 +1498,10 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
             "adapter_mode_choices": data_entry_gateway.ADAPTER_MODE_CHOICES,
             "entry_type_help": cls.ENTRY_TYPE_HELP,
             "gateway_profile": gateway_profile,
+            "current_group_is_garmin": garmin_integration is not None,
+            "current_group_source_label": "Garmin Connect"
+            if garmin_integration
+            else "",
             "now": timezone.now(),
         }
 
@@ -1458,15 +2046,40 @@ class DataEntryDataPage(LoginRequiredMixin, View):
 
     def _context(self, request, *, group):
         query = str(request.GET.get("q") or "").strip()
-        entries = _entries_for_group(request.user, group, query=query)
+        selected_definition_id = str(request.GET.get("definition") or "").strip()
+        page_number = _safe_page_number(request.GET.get("page") or 1)
+        entries, page_obj = _entries_for_group(
+            request.user,
+            group,
+            query=query,
+            definition_id=selected_definition_id,
+            page_number=page_number,
+        )
+        definitions = list(
+            DataEntryDefinition.objects.filter(user=request.user, group=group)
+            .order_by("name")
+            .values("id", "name")
+        )
+        page_url = reverse("data_entry_group_data", kwargs={"group_id": group.id})
+        pagination = _build_simple_pagination(
+            page_obj,
+            base_url=page_url,
+            query_state={
+                "q": query,
+                "definition": selected_definition_id,
+            },
+        )
         return {
             "current_group": group,
-            "page_url": reverse("data_entry_group_data", kwargs={"group_id": group.id}),
+            "page_url": page_url,
             "settings_url": reverse(
                 "data_entry_group_settings", kwargs={"group_id": group.id}
             ),
             "search_query": query,
+            "definition_rows": definitions,
+            "selected_definition_id": selected_definition_id,
             "entries": entries,
+            "entries_pagination": pagination,
         }
 
     def get(self, request, *args, **kwargs):
@@ -1480,7 +2093,9 @@ class DataEntryDataPage(LoginRequiredMixin, View):
         )
         return render(request, template_name, self._context(request, group=group))
 
-    def _notify_response(self, request, message_text, *, level=messages.INFO, refresh=False):
+    def _notify_response(
+        self, request, message_text, *, level=messages.INFO, refresh=False
+    ):
         level_name = messages.DEFAULT_TAGS.get(level, "info")
         response = render(
             request,
@@ -1499,7 +2114,9 @@ class DataEntryDataPage(LoginRequiredMixin, View):
             response["HX-Trigger"] = json.dumps({"dataChanged": True})
         return response
 
-    def _respond(self, request, group, message_text, *, level=messages.INFO, refresh=False):
+    def _respond(
+        self, request, group, message_text, *, level=messages.INFO, refresh=False
+    ):
         if getattr(request, "htmx", False):
             return self._notify_response(
                 request,
@@ -1582,9 +2199,10 @@ class DataEntryDataPage(LoginRequiredMixin, View):
                 )
 
             if data_entry_gateway.entry_type_supports_ai(entry.definition.entry_type):
-                transformed_text = _clean_entry_text(
-                    request.POST.get("transformed_text")
-                ) or original_text
+                transformed_text = (
+                    _clean_entry_text(request.POST.get("transformed_text"))
+                    or original_text
+                )
             else:
                 transformed_text = original_text
 
@@ -1691,14 +2309,7 @@ class GatherGraphsLauncherWidget(LoginRequiredMixin, View):
                 "widget_script_srcs": [
                     _versioned_gather_asset("js/gather-graphs-widgets.js")
                 ],
-                "range_options": (
-                    ("24h", "24 hours"),
-                    ("7d", "7 days"),
-                    ("30d", "30 days"),
-                    ("90d", "90 days"),
-                    ("365d", "365 days"),
-                    ("all", "All time"),
-                ),
+                "range_options": GRAPH_RANGE_OPTIONS,
             },
         )
 
@@ -1806,7 +2417,7 @@ class GatherGraphsManageWidget(LoginRequiredMixin, View):
 
 class GatherGraphsViewerWidget(LoginRequiredMixin, View):
     def get(self, request):
-        range_key, start, end = _coerce_time_range(
+        range_key, start, end, range_notice = _bounded_graph_range(
             str(request.GET.get("range") or "90d"),
             str(request.GET.get("from") or ""),
             str(request.GET.get("to") or ""),
@@ -1822,9 +2433,9 @@ class GatherGraphsViewerWidget(LoginRequiredMixin, View):
             entries = [row for row in entries if row.created_at <= end]
         viewer_rows = []
         for row in entries:
-            payload = dict(row.structured_payload or {})
-            display_value = payload.get("value")
+            display_value = _graph_value_for_entry(row)
             if display_value is None:
+                payload = dict(row.structured_payload or {})
                 values = payload.get("values") or []
                 if values:
                     display_value = values[-1].get("value")
@@ -1850,15 +2461,8 @@ class GatherGraphsViewerWidget(LoginRequiredMixin, View):
                 "widget_options": 'gs-w="8" gs-h="5" gs-x="4" gs-y="0"',
                 "entries": viewer_rows,
                 "range_key": range_key,
-                "range_label": {
-                    "24h": "Last 24 hours",
-                    "7d": "Last 7 days",
-                    "30d": "Last 30 days",
-                    "90d": "Last 90 days",
-                    "365d": "Last 365 days",
-                    "all": "All time",
-                    "custom": "Custom range",
-                }.get(range_key, "Last 90 days"),
+                "range_label": _range_label(range_key),
+                "range_notice": range_notice,
                 "gather_graph_ws_token": _gather_graph_ws_token(request.user),
                 "widget_script_srcs": [
                     _versioned_gather_asset("js/gather-graphs-live.js")
@@ -1868,10 +2472,11 @@ class GatherGraphsViewerWidget(LoginRequiredMixin, View):
 
 
 class GatherGraphsChartWidget(LoginRequiredMixin, View):
-    def get(self, request):
+    def _build_context(self, request):
         definitions = _numeric_definitions_for_user(request.user)
         selected_definition = None
-        raw_definition = str(request.GET.get("definition") or "").strip()
+        params = _request_chart_params(request)
+        raw_definition = params["definition"]
         if raw_definition:
             selected_definition = next(
                 (row for row in definitions if str(row.id) == raw_definition),
@@ -1880,11 +2485,12 @@ class GatherGraphsChartWidget(LoginRequiredMixin, View):
         if selected_definition is None and definitions:
             selected_definition = definitions[0]
 
-        graph_type = str(request.GET.get("chart") or "line").strip().lower()
+        graph_type = params["chart"]
         graph_spec = _graph_type_definition(graph_type)
-        range_key = str(request.GET.get("range") or "90d").strip().lower()
-        from_iso = str(request.GET.get("from") or "").strip()
-        to_iso = str(request.GET.get("to") or "").strip()
+        range_key = params["range"]
+        from_iso = params["from_iso"]
+        to_iso = params["to_iso"]
+        field_key = params["field"]
 
         chart_payload = {
             "labels": [],
@@ -1897,23 +2503,68 @@ class GatherGraphsChartWidget(LoginRequiredMixin, View):
             "range_key": range_key,
             "from_iso": from_iso,
             "to_iso": to_iso,
+            "field_key": field_key,
+            "range_label": _range_label(range_key),
+            "range_notice": "",
+            "earliest_label": "",
+            "latest_label": "",
+            "sample_notice": "",
         }
+        graph_fields = []
+        selected_graph_field = {}
+        garmin_integration = None
         if selected_definition is not None:
-            normalized_range, start, end, points = _numeric_points_for_definition(
+            garmin_integration = getattr(
+                getattr(selected_definition, "group", None),
+                "garmin_integration",
+                None,
+            )
+            graph_fields = _graph_fields_for_definition(selected_definition)
+            selected_graph_field = _graph_field_for_definition(
                 selected_definition,
-                range_key=range_key,
-                from_iso=from_iso,
-                to_iso=to_iso,
+                field_key,
+            )
+            normalized_range, start, end, range_notice = _bounded_graph_range(
+                range_key,
+                from_iso,
+                to_iso,
+            )
+            normalized_range, start, end, points, sampled = (
+                _numeric_points_for_definition(
+                    selected_definition,
+                    range_key=normalized_range,
+                    from_iso=start.isoformat() if start is not None else "",
+                    to_iso=end.isoformat() if end is not None else "",
+                    field_key=str(selected_graph_field.get("key") or field_key),
+                )
             )
             graph_spec, labels, values = _graph_payload_for_type(
                 points,
                 graph_type=graph_type,
             )
+            selected_label = str(selected_graph_field.get("label") or "").strip()
+            earliest_label = _format_chart_edge_label(points[0]["ts"]) if points else ""
+            latest_label = _format_chart_edge_label(points[-1]["ts"]) if points else ""
+            if (
+                not points
+                and str((selected_definition.settings or {}).get("source") or "")
+                == "garmin"
+            ):
+                latest_available = _latest_garmin_sample_at(selected_definition)
+                if latest_available is not None:
+                    chart_payload["range_notice"] = (
+                        f"No Garmin samples fall inside {_range_label(normalized_range).lower()}. "
+                        f"Latest available sample: {_format_chart_edge_label(latest_available)}."
+                    )
             chart_payload.update(
                 {
                     "labels": labels,
                     "values": values,
-                    "title": selected_definition.name,
+                    "title": (
+                        f"{selected_definition.name} - {selected_label}"
+                        if selected_label
+                        else selected_definition.name
+                    ),
                     "graph_type": graph_spec["key"],
                     "chart_kind": graph_spec["chart_js_type"],
                     "fill": bool(graph_spec["fill"]),
@@ -1922,6 +2573,27 @@ class GatherGraphsChartWidget(LoginRequiredMixin, View):
                     "from_iso": start.isoformat() if start is not None else "",
                     "to_iso": end.isoformat() if end is not None else "",
                     "point_count": len(points),
+                    "field_key": str(selected_graph_field.get("key") or ""),
+                    "range_label": _range_label(normalized_range),
+                    "range_notice": chart_payload.get("range_notice") or range_notice,
+                    "earliest_label": earliest_label,
+                    "latest_label": latest_label,
+                    "sample_notice": (
+                        "Showing a sampled subset to keep the graph responsive."
+                        if sampled
+                        else ""
+                    ),
+                }
+            )
+        if garmin_integration is not None:
+            chart_payload.update(
+                {
+                    "is_garmin": True,
+                    "loaded_history_days": int(
+                        getattr(garmin_integration, "loaded_history_days", 0) or 0
+                    ),
+                    "incremental_history_days": GARMIN_INCREMENTAL_HISTORY_DAYS,
+                    "load_more_url": reverse("gather_graphs_chart_widget_load_more"),
                 }
             )
 
@@ -1941,14 +2613,51 @@ class GatherGraphsChartWidget(LoginRequiredMixin, View):
             "chart_payload_script_id": chart_payload_script_id,
             "definitions": definitions,
             "selected_definition_id": chart_payload["definition_id"],
+            "graph_fields": graph_fields,
+            "selected_field_key": chart_payload["field_key"],
             "graph_types": GRAPH_TYPE_DEFINITIONS,
             "graph_type": graph_spec["key"],
+            "range_options": GRAPH_RANGE_OPTIONS,
             "widget_script_srcs": [
                 _versioned_gather_asset("js/chart.js"),
                 _versioned_gather_asset("js/gather-graphs-widgets.js"),
             ],
             "widget_control_class": "gia-widget-control-no-scroll",
         }
+        return ctx
+
+    def get(self, request):
+        ctx = self._build_context(request)
         if request.GET.get("fragment"):
             return render(request, "partials/gather-graphs-chart-widget.html", ctx)
         return render(request, "mixins/wm/widget.html", ctx)
+
+
+class GatherGraphsChartWidgetLoadMore(LoginRequiredMixin, View):
+    def post(self, request):
+        params = _request_chart_params(request)
+        definitions = _numeric_definitions_for_user(request.user)
+        definition = next(
+            (row for row in definitions if str(row.id) == params["definition"]),
+            None,
+        )
+        if definition is None:
+            messages.error(request, "Choose a gatherer before loading more history.")
+            return GatherGraphsChartWidget().get(request)
+        integration = getattr(
+            getattr(definition, "group", None), "garmin_integration", None
+        )
+        if integration is None:
+            messages.error(
+                request, "Only Garmin-backed graphs support staged history loading."
+            )
+            return GatherGraphsChartWidget().get(request)
+        next_target_days, result = expand_garmin_integration_history(integration)
+        messages.success(
+            request,
+            (
+                f"Loaded Garmin history window expanded to {next_target_days} days. "
+                f"Stored {result['created']} new rows and updated {result['updated']}."
+            ),
+        )
+        return GatherGraphsChartWidget().get(request)

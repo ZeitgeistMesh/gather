@@ -4,7 +4,7 @@
   data-gather-graphs-launcher>
   <div class="content is-small">
     <p class="mb-2">
-      Start with a graph or keep an eye on new captures as they arrive.
+      Start with a graph and explore captured data without background live-stream churn.
     </p>
     <p class="help mb-0">
       Choose a numeric gatherer, then open the view that answers the question you have in mind. Each graph keeps its own time range, so you can compare windows side by side.
@@ -54,16 +54,6 @@
       {% endfor %}
     </div>
     <div class="buttons are-small mb-0">
-      <button
-        type="button"
-        class="button is-light gia-action-button js-widget-spawn-trigger"
-        data-widget-url="{{ viewer_widget_url }}"
-        hx-get="{{ viewer_widget_url }}"
-        hx-target="#widgets-here"
-        hx-swap="beforeend">
-        <span class="icon is-small"><i class="fa-solid fa-table"></i></span>
-        <span>Open data viewer</span>
-      </button>
       <button
         type="button"
         class="button is-light gia-action-button js-widget-spawn-trigger"

@@ -61,6 +61,8 @@ Memory/wiki search helpers:
 - `MANTICORE_MEMORY_TABLE`
 - `MANTICORE_EVENT_TABLE`
 - `MANTICORE_METRIC_TABLE`
+- `MANTICORE_HEALTH_POINT_TABLE`
+- `MANTICORE_HEALTH_ROLLUP_TABLE`
 - `COMPOSING_ABANDONED_WINDOW_SECONDS`
 - `CONVERSATION_EVENT_RETENTION_DAYS`
 - `MANTICORE_HTTP_TIMEOUT`
@@ -74,7 +76,7 @@ If omitted, runtime attempts XEP-0363 discovery.
 
 ## 4) Build and start
 
-Gather photo-to-text OCR uses the `tesseract-ocr` system package from the shared Python base image, so rebuild the base image before restarting the stack after pulling OCR changes.
+Gather photo-to-text OCR uses the `tesseract-ocr` system package from the shared Python base image, and Garmin Connect auth now depends on `garminconnect` plus `curl_cffi` in that same base image, so rebuild the base image before restarting the stack after pulling OCR or Garmin integration changes.
 
 ```bash
 make build
@@ -214,6 +216,7 @@ If blocked, use full recycle.
 - Signal service page: `/services/signal/`
 - WhatsApp service page: `/services/whatsapp/`
 - Instagram service page: `/services/instagram/`
+- Garmin service page: `/settings/admin/services/garmin/`
 - Manual compose: `/compose/page/`
 - AI workspace: `/ai/workspace/`
 - OSINT search: `/search/page/`
@@ -307,6 +310,7 @@ Performance defaults now applied in Gather:
 - Cached table-ensure checks to avoid `CREATE TABLE IF NOT EXISTS` overhead on every query.
 - Behavioral event dual-write uses `MANTICORE_EVENT_TABLE` (default `gia_events`) when event ledger flags are enabled.
 - Behavioral metrics are written by `python manage.py gia_analysis` into `MANTICORE_METRIC_TABLE` (default `gia_metrics`).
+- Garmin health graph points now dual-write into `MANTICORE_HEALTH_POINT_TABLE` (default `gia_health_points`) using a per-link source namespace for isolation.
 - ORM shadow copies can be pruned with `python manage.py prune_behavioral_orm_data`; defaults are driven by `CONVERSATION_EVENT_RETENTION_DAYS`.
 - Runtime table maintenance available through MCP (`FLUSH RAMCHUNK`, `OPTIMIZE TABLE`) for steady query responsiveness.
 

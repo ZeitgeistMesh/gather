@@ -6,6 +6,7 @@ from urllib.parse import quote_plus, urlparse
 
 import aiohttp
 import websockets
+from aiohttp import web
 from asgiref.sync import sync_to_async
 from django.conf import settings
 from django.urls import reverse
@@ -75,6 +76,43 @@ def _get_nested(payload, path):
             return None
         current = current.get(key)
     return current
+
+
+def _should_trace_reply_debug_text(text_value: str) -> bool:
+    text = str(text_value or "").strip().lower()
+    return text.startswith("codex-") or text.startswith("matrix-")
+
+
+def _collect_reply_shape(payload, *, limit: int = 24):
+    rows = []
+    stack = [("root", payload, 0)]
+    while stack and len(rows) < limit:
+        path, node, depth = stack.pop()
+        if depth > 6:
+            continue
+        if isinstance(node, dict):
+            keys = sorted([str(key) for key in node.keys()])[:20]
+            lowered = [str(key or "").strip().lower() for key in node.keys()]
+            if any(
+                token in key
+                for key in lowered
+                for token in ("quote", "reply", "context", "targetsenttimestamp")
+            ):
+                rows.append(
+                    {
+                        "path": path,
+                        "keys": keys,
+                        "excerpt": json.dumps(node, ensure_ascii=True, default=str)[:600],
+                    }
+                )
+            for key, value in node.items():
+                if isinstance(value, (dict, list)):
+                    stack.append((f"{path}.{key}", value, depth + 1))
+        elif isinstance(node, list):
+            for idx, item in enumerate(node[:10]):
+                if isinstance(item, (dict, list)):
+                    stack.append((f"{path}[{idx}]", item, depth + 1))
+    return rows
 
 
 def _looks_like_signal_attachment(entry):
@@ -1139,6 +1177,8 @@ class SignalClient(ClientBase):
     def __init__(self, ur, *args, **kwargs):
         super().__init__(ur, *args, **kwargs)
         self._stopping = False
+        self._live_signal_accounts_cache = []
+        self._live_signal_accounts_cache_ts = 0.0
         signal_number = str(getattr(settings, "SIGNAL_NUMBER", "")).strip()
         self.client = NewSignalBot(
             ur,
@@ -1153,8 +1193,129 @@ class SignalClient(ClientBase):
         self._command_task = None
         self._raw_receive_task = None
         self._catalog_refresh_task = None
+        self._receive_webhook_start_task = None
+        self._receive_webhook_consumer_task = None
+        self._receive_webhook_runner = None
+        self._receive_webhook_queue = asyncio.Queue(maxsize=512)
 
-    async def _get_live_signal_accounts(self) -> list[str]:
+    def _signal_account_cache_ttl(self) -> float:
+        try:
+            ttl = float(getattr(settings, "SIGNAL_ACCOUNT_CACHE_TTL", 60) or 60)
+        except Exception:
+            ttl = 60.0
+        return max(2.0, ttl)
+
+    def _signal_receive_webhook_enabled(self) -> bool:
+        mode = str(getattr(settings, "SIGNAL_MODE", "") or "").strip().lower()
+        receive_webhook_url = str(
+            getattr(settings, "SIGNAL_RECEIVE_WEBHOOK_URL", "") or ""
+        ).strip()
+        return mode == "json-rpc" and bool(receive_webhook_url)
+
+    def _signal_receive_webhook_binding(self) -> tuple[str, int, str]:
+        receive_webhook_url = str(
+            getattr(settings, "SIGNAL_RECEIVE_WEBHOOK_URL", "") or ""
+        ).strip()
+        parsed = urlparse(
+            receive_webhook_url
+            if "://" in receive_webhook_url
+            else f"http://{receive_webhook_url}"
+        )
+        host = str(parsed.hostname or "127.0.0.1").strip() or "127.0.0.1"
+        try:
+            port = int(parsed.port or 8766)
+        except Exception:
+            port = 8766
+        path = str(parsed.path or "/signal/webhook").strip() or "/signal/webhook"
+        if not path.startswith("/"):
+            path = f"/{path}"
+        return host, max(1, port), path
+
+    def _iter_receive_webhook_event_payloads(self, payload) -> list[str]:
+        items = payload if isinstance(payload, list) else [payload]
+        rows = []
+        for item in items:
+            if isinstance(item, str):
+                cleaned = item.strip()
+                if cleaned:
+                    rows.append(cleaned)
+                continue
+            if isinstance(item, (dict, list)):
+                rows.append(json.dumps(item))
+        return rows
+
+    async def _handle_signal_receive_webhook(self, request: web.Request) -> web.Response:
+        try:
+            payload = await request.json(content_type=None)
+        except Exception:
+            payload = (await request.text()).strip()
+        rows = self._iter_receive_webhook_event_payloads(payload)
+        accepted = 0
+        for row in rows:
+            try:
+                self._receive_webhook_queue.put_nowait(row)
+            except asyncio.QueueFull:
+                self.log.warning(
+                    "signal receive webhook queue full accepted=%s dropped=%s",
+                    accepted,
+                    max(0, len(rows) - accepted),
+                )
+                return web.json_response(
+                    {"accepted": accepted, "error": "queue_full"},
+                    status=503,
+                )
+            accepted += 1
+        return web.json_response({"accepted": accepted}, status=200)
+
+    async def _start_signal_receive_webhook_server(self) -> None:
+        if self._receive_webhook_runner is not None:
+            return
+        host, port, path = self._signal_receive_webhook_binding()
+        app = web.Application(client_max_size=32 * 1024 * 1024)
+        app.router.add_post(path, self._handle_signal_receive_webhook)
+        app.router.add_get(
+            "/healthz/signal-receive",
+            lambda request: web.json_response({"ok": True}),
+        )
+        runner = web.AppRunner(app, access_log=None)
+        await runner.setup()
+        site = web.TCPSite(runner, host=host, port=port)
+        await site.start()
+        self._receive_webhook_runner = runner
+        self.log.info(
+            "signal receive webhook listening on %s:%s%s",
+            host,
+            port,
+            path,
+        )
+
+    async def _signal_receive_webhook_consumer_loop(self) -> None:
+        while not self._stopping:
+            try:
+                raw_message = await self._receive_webhook_queue.get()
+            except asyncio.CancelledError:
+                raise
+            try:
+                await self._process_raw_inbound_event(raw_message)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                self.log.warning("signal receive webhook handler error: %s", exc)
+            finally:
+                self._receive_webhook_queue.task_done()
+
+    def _prime_live_signal_accounts_cache(self, accounts: list[str]) -> None:
+        self._live_signal_accounts_cache = list(accounts or [])
+        self._live_signal_accounts_cache_ts = time.monotonic()
+
+    async def _get_live_signal_accounts(self, *, force_refresh: bool = False) -> list[str]:
+        cache = list(getattr(self, "_live_signal_accounts_cache", []) or [])
+        cache_ts = float(getattr(self, "_live_signal_accounts_cache_ts", 0.0) or 0.0)
+        if (
+            not force_refresh
+            and (time.monotonic() - cache_ts) < self._signal_account_cache_ttl()
+        ):
+            return cache
         rows = await asyncio.to_thread(transport.list_accounts, self.service)
         accounts = []
         seen = set()
@@ -1173,10 +1334,13 @@ class SignalClient(ClientBase):
                 continue
             seen.add(cleaned)
             accounts.append(cleaned)
+        self._prime_live_signal_accounts_cache(accounts)
         return accounts
 
-    async def _get_active_signal_account(self) -> tuple[str, list[str]]:
-        accounts = await self._get_live_signal_accounts()
+    async def _get_active_signal_account(
+        self, *, force_refresh: bool = False
+    ) -> tuple[str, list[str]]:
+        accounts = await self._get_live_signal_accounts(force_refresh=force_refresh)
         if not accounts:
             return "", []
 
@@ -2242,6 +2406,33 @@ class SignalClient(ClientBase):
             bool(sync_sent_message),
             group_candidates or "-",
         )
+        if bool(sync_sent_message) or self_source_uuid or self_source_number:
+            try:
+                sync_keys = sorted(list(sync_sent_message.keys())) if isinstance(sync_sent_message, dict) else []
+            except Exception:
+                sync_keys = []
+            self.log.info(
+                "signal sync candidate self_uuid=%s self_number=%s group=%s dest_uuid=%s dest_number=%s sync_keys=%s",
+                bool(self_source_uuid),
+                bool(self_source_number),
+                preferred_group_id or "-",
+                str(
+                    sync_sent_message.get("destinationServiceId")
+                    or sync_sent_message.get("destinationUuid")
+                    or envelope.get("destinationServiceId")
+                    or envelope.get("destinationUuid")
+                    or ""
+                ).strip()
+                or "-",
+                str(
+                    sync_sent_message.get("destinationNumber")
+                    or sync_sent_message.get("destinationE164")
+                    or envelope.get("destinationNumber")
+                    or ""
+                ).strip()
+                or "-",
+                sync_keys or "-",
+            )
         if isinstance(sync_sent_message, dict) and sync_sent_message:
             raw_text = sync_sent_message.get("message")
             if isinstance(raw_text, dict):
@@ -2584,11 +2775,21 @@ class SignalClient(ClientBase):
                 source_uuid, source_number
             )
         if not identifiers:
+            payload_excerpt = "-"
+            if not source_uuid and not source_number:
+                try:
+                    payload_excerpt = json.dumps(
+                        payload, ensure_ascii=True, default=str
+                    )[:1200]
+                except Exception:
+                    payload_excerpt = "-"
             self.log.warning(
-                "signal raw-receive unmatched source_uuid=%s source_number=%s text=%s",
+                "signal raw-receive unmatched source_uuid=%s source_number=%s text=%s envelope_keys=%s payload=%s",
                 source_uuid,
                 source_number,
                 str(data_message.get("message") or "")[:160],
+                sorted(list(envelope.keys()))[:20],
+                payload_excerpt,
             )
             return
 
@@ -2689,6 +2890,16 @@ class SignalClient(ClientBase):
             payload, str(data_message.get("message") or "").strip()
         )
         relay_text = text
+        if _should_trace_reply_debug_text(text):
+            self.log.warning(
+                "signal-reply-debug text=%s reply_ref=%s shape=%s",
+                str(text or "")[:160],
+                json.dumps(
+                    reply_sync.extract_reply_ref(self.service, payload),
+                    ensure_ascii=True,
+                ),
+                json.dumps(_collect_reply_shape(payload), ensure_ascii=True),
+            )
         # att_metas / fetch_tasks / compose_media_urls were created earlier.
         # If there are no attachments the lists are all empty (no-op).
         if att_metas and _is_compose_blob_only_text(relay_text):
@@ -2798,6 +3009,8 @@ class SignalClient(ClientBase):
         )
 
     async def _raw_receive_loop(self):
+        if self._signal_receive_webhook_enabled():
+            return
         configured_signal_number = str(getattr(settings, "SIGNAL_NUMBER", "") or "").strip()
         if not configured_signal_number:
             return
@@ -2832,12 +3045,21 @@ class SignalClient(ClientBase):
                             continue
                         await self._process_raw_inbound_event(json.dumps(item))
                     continue
+                self.log.info(
+                    "signal raw-receive connecting websocket for %s",
+                    signal_number,
+                )
                 async with websockets.connect(uri, ping_interval=None) as websocket:
+                    self.log.info(
+                        "signal raw-receive websocket connected for %s",
+                        signal_number,
+                    )
                     async for raw_message in websocket:
                         await self._process_raw_inbound_event(raw_message)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
+                self._prime_live_signal_accounts_cache([])
                 if (
                     not use_http_polling
                     and "server rejected WebSocket connection: HTTP 200" in str(exc)
@@ -2858,7 +3080,22 @@ class SignalClient(ClientBase):
         # Start background command processing loop
         if not self._command_task or self._command_task.done():
             self._command_task = self.loop.create_task(self._command_loop())
-        if not self._raw_receive_task or self._raw_receive_task.done():
+        if self._signal_receive_webhook_enabled():
+            if (
+                not self._receive_webhook_consumer_task
+                or self._receive_webhook_consumer_task.done()
+            ):
+                self._receive_webhook_consumer_task = self.loop.create_task(
+                    self._signal_receive_webhook_consumer_loop()
+                )
+            if (
+                not self._receive_webhook_start_task
+                or self._receive_webhook_start_task.done()
+            ):
+                self._receive_webhook_start_task = self.loop.create_task(
+                    self._start_signal_receive_webhook_server()
+                )
+        elif not self._raw_receive_task or self._raw_receive_task.done():
             self._raw_receive_task = self.loop.create_task(self._raw_receive_loop())
         if not self._catalog_refresh_task or self._catalog_refresh_task.done():
             self._catalog_refresh_task = self.loop.create_task(

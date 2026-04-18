@@ -23,14 +23,48 @@ def _safe_int(value, default=0):
         return default
 
 
+def _graph_fields_for_definition(definition) -> list[dict]:
+    schema = dict((getattr(definition, "settings", {}) or {}).get("graph_schema") or {})
+    output = []
+    for row in schema.get("fields") or []:
+        item = dict(row or {})
+        if str(item.get("key") or "").strip() and str(item.get("path") or "").strip():
+            output.append(item)
+    return output
+
+
+def _extract_path(payload: dict, dotted_path: str):
+    current = payload
+    for bit in str(dotted_path or "").split("."):
+        key = str(bit or "").strip()
+        if not key:
+            continue
+        if not isinstance(current, dict) or key not in current:
+            return None
+        current = current.get(key)
+    return current
+
+
+def _default_graph_value(entry):
+    payload = dict(entry.structured_payload or {})
+    if entry.definition.entry_type in {
+        DataEntryDefinition.EntryType.INTEGER,
+        DataEntryDefinition.EntryType.FLOAT,
+    }:
+        return payload.get("value")
+    fields = _graph_fields_for_definition(entry.definition)
+    if fields:
+        return _extract_path(payload, str(fields[0].get("path") or ""))
+    values = payload.get("values") or []
+    if values:
+        return values[-1].get("value")
+    return None
+
+
 def _serialize_entries(user_id: int, *, since=None):
     queryset = (
         DataEntryEntry.objects.filter(
             user_id=user_id,
-            definition__entry_type__in=(
-                DataEntryDefinition.EntryType.INTEGER,
-                DataEntryDefinition.EntryType.FLOAT,
-            ),
         )
         .select_related("definition")
         .order_by("created_at", "id")
@@ -44,14 +78,13 @@ def _serialize_entries(user_id: int, *, since=None):
         seen_ids = {str(value) for value in since.get("seen_ids") or []}
     for entry in queryset[:100]:
         entry_id = str(entry.id)
-        if since is not None and entry.created_at == since["created_at"] and entry_id in seen_ids:
+        if (
+            since is not None
+            and entry.created_at == since["created_at"]
+            and entry_id in seen_ids
+        ):
             continue
-        payload = dict(entry.structured_payload or {})
-        value = payload.get("value")
-        if value is None:
-            values = payload.get("values") or []
-            if values:
-                value = values[-1].get("value")
+        value = _default_graph_value(entry)
         if value is None:
             continue
         rows.append(
@@ -63,7 +96,9 @@ def _serialize_entries(user_id: int, *, since=None):
                 "created_at": entry.created_at.isoformat(),
                 "created_at_display": timezone.localtime(entry.created_at).strftime(
                     "%b %-d, %Y %H:%M:%S"
-                ) if hasattr(datetime.now(), "strftime") else entry.created_at.isoformat(),
+                )
+                if hasattr(datetime.now(), "strftime")
+                else entry.created_at.isoformat(),
             }
         )
         if last_seen is None or entry.created_at > last_seen["created_at"]:

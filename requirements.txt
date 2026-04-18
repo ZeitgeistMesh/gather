@@ -27,6 +27,8 @@ requests==2.32.3
 signalbot==0.16.0
 openai==1.66.3
 aiograpi==0.0.4
+curl_cffi==0.15.0
+garminconnect==0.3.2
 aiomysql==0.2.0
 slixmpp==1.10.0
 slixmpp-omemo==2.1.0

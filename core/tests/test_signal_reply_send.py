@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import json
+import time
 from unittest.mock import AsyncMock, Mock, patch
 
 from asgiref.sync import async_to_sync
 from django.conf import settings
 from django.test import TestCase, TransactionTestCase
 
-from core.clients import transport
+from core.clients import signalapi, transport
 from core.clients.signal import SignalClient
 from core.clients.xmpp import _build_signal_reply_metadata as _build_xmpp_signal_reply_metadata
 from core.messaging import history
@@ -113,6 +114,100 @@ class SignalReplyMetadataTests(TestCase):
         self.assertTrue(str(payload.get("quote_author") or "").strip())
 
 
+class SignalAccountProbeCacheTests(TestCase):
+    def test_get_live_signal_accounts_uses_cached_value_within_ttl(self):
+        client = SignalClient.__new__(SignalClient)
+        client.service = "signal"
+        client._live_signal_accounts_cache = []
+        client._live_signal_accounts_cache_ts = 0.0
+
+        with patch(
+            "core.clients.transport.list_accounts",
+            side_effect=[["+15550001000"], ["+15550002000"]],
+        ) as mock_list_accounts:
+            first = async_to_sync(client._get_live_signal_accounts)()
+            second = async_to_sync(client._get_live_signal_accounts)()
+            client._live_signal_accounts_cache_ts = time.monotonic() - 60
+            third = async_to_sync(client._get_live_signal_accounts)()
+
+        self.assertEqual(["+15550001000"], first)
+        self.assertEqual(["+15550001000"], second)
+        self.assertEqual(["+15550002000"], third)
+        self.assertEqual(2, mock_list_accounts.call_count)
+
+    def test_signal_account_cache_ttl_has_default_floor(self):
+        client = SignalClient.__new__(SignalClient)
+        self.assertEqual(60.0, client._signal_account_cache_ttl())
+
+    def test_resolve_signal_sender_number_prefers_runtime_accounts(self):
+        with patch.object(settings, "SIGNAL_NUMBER", ""), patch(
+            "core.clients.transport.get_runtime_state",
+            return_value={"accounts": ["+447490296227"]},
+        ), patch("aiohttp.ClientSession.get") as mock_get:
+            resolved = async_to_sync(signalapi._resolve_signal_sender_number)()
+        self.assertEqual("+447490296227", resolved)
+        mock_get.assert_not_called()
+
+    def test_resolve_signal_sender_number_prefers_configured_number_without_http(self):
+        with patch.object(settings, "SIGNAL_NUMBER", "+447490296227"), patch(
+            "core.clients.transport.get_runtime_state",
+            return_value={"accounts": []},
+        ), patch("aiohttp.ClientSession.get") as mock_get:
+            resolved = async_to_sync(signalapi._resolve_signal_sender_number)()
+        self.assertEqual("+447490296227", resolved)
+        mock_get.assert_not_called()
+
+    def test_resolve_signal_sender_number_prefers_configured_runtime_match(self):
+        with patch.object(settings, "SIGNAL_NUMBER", "+447490296227"), patch(
+            "core.clients.transport.get_runtime_state",
+            return_value={"accounts": ["+15550001000", "+447490296227"]},
+        ):
+            resolved = async_to_sync(signalapi._resolve_signal_sender_number)()
+        self.assertEqual("+447490296227", resolved)
+
+
+class SignalReceiveWebhookTests(TestCase):
+    def test_signal_receive_webhook_enabled_only_for_json_rpc(self):
+        client = SignalClient.__new__(SignalClient)
+        with patch.object(
+            settings,
+            "SIGNAL_RECEIVE_WEBHOOK_URL",
+            "http://127.0.0.1:8766/signal/webhook",
+        ), patch.object(settings, "SIGNAL_MODE", "json-rpc"):
+            self.assertTrue(client._signal_receive_webhook_enabled())
+        with patch.object(
+            settings,
+            "SIGNAL_RECEIVE_WEBHOOK_URL",
+            "http://127.0.0.1:8766/signal/webhook",
+        ), patch.object(settings, "SIGNAL_MODE", "native"):
+            self.assertFalse(client._signal_receive_webhook_enabled())
+
+    def test_signal_receive_webhook_binding_uses_url_parts(self):
+        client = SignalClient.__new__(SignalClient)
+        with patch.object(
+            settings,
+            "SIGNAL_RECEIVE_WEBHOOK_URL",
+            "http://127.0.0.1:8766/signal/webhook",
+        ):
+            self.assertEqual(
+                ("127.0.0.1", 8766, "/signal/webhook"),
+                client._signal_receive_webhook_binding(),
+            )
+
+    def test_signal_receive_webhook_payloads_normalize_dicts_and_lists(self):
+        client = SignalClient.__new__(SignalClient)
+        rows = client._iter_receive_webhook_event_payloads(
+            [{"envelope": {"timestamp": 1}}, {"envelope": {"timestamp": 2}}]
+        )
+        self.assertEqual(
+            [
+                json.dumps({"envelope": {"timestamp": 1}}),
+                json.dumps({"envelope": {"timestamp": 2}}),
+            ],
+            rows,
+        )
+
+
 class SignalTransportSendTests(TestCase):
     def test_transport_passes_reply_metadata_to_signal_api(self):
         with patch(
@@ -145,6 +240,84 @@ class SignalTransportSendTests(TestCase):
                 "quote_text": "quoted body",
             },
         )
+
+    def test_transport_records_signal_bridge_ref_for_xmpp_originated_send(self):
+        user = User.objects.create_user(
+            username="signal-transport-bridge-user",
+            email="signal-transport-bridge@example.com",
+            password="x",
+        )
+        person = Person.objects.create(user=user, name="Signal Bridge")
+        identifier = PersonIdentifier.objects.create(
+            user=user,
+            person=person,
+            service="signal",
+            identifier="group.test-lonely",
+        )
+        session = ChatSession.objects.create(
+            user=user,
+            identifier=identifier,
+        )
+        other_user = User.objects.create_user(
+            username="signal-transport-bridge-other",
+            email="signal-transport-bridge-other@example.com",
+            password="x",
+        )
+        other_person = Person.objects.create(user=other_user, name="Other Signal Bridge")
+        PersonIdentifier.objects.create(
+            user=other_user,
+            person=other_person,
+            service="signal",
+            identifier="group.test-lonely",
+        )
+        local_message = Message.objects.create(
+            user=user,
+            session=session,
+            sender_uuid="",
+            custom_author="USER",
+            text="matrix signal group outbound",
+            ts=1772538353900,
+            source_service="xmpp",
+            source_message_id="xmpp-anchor-transport-1",
+            source_chat_id="m@zm.is/lonely",
+        )
+
+        with patch(
+            "core.clients.transport.prepare_outbound_attachments",
+            new=AsyncMock(return_value=[]),
+        ), patch(
+            "core.clients.transport.signalapi.send_message_raw",
+            new=AsyncMock(return_value=1772538354000),
+        ), patch(
+            "core.clients.transport.signalapi._resolve_signal_sender_number",
+            new=AsyncMock(return_value="+447490296227"),
+        ):
+            result = async_to_sync(transport.send_message_raw)(
+                "signal",
+                "group.test-lonely",
+                text="matrix signal group outbound",
+                attachments=[],
+                metadata={
+                    "xmpp_source_id": "xmpp-anchor-transport-1",
+                    "xmpp_source_ts": 1772538353900,
+                    "legacy_message_id": str(local_message.id),
+                    "xmpp_body": "matrix signal group outbound",
+                },
+            )
+
+        self.assertEqual(1772538354000, result)
+        local_message.refresh_from_db()
+        refs = (
+            ((local_message.receipt_payload or {}).get("bridge_refs") or {}).get(
+                "signal"
+            )
+            or []
+        )
+        self.assertEqual(1, len(refs))
+        self.assertEqual("xmpp-anchor-transport-1", refs[0].get("xmpp_message_id"))
+        self.assertEqual("1772538354000", refs[0].get("upstream_message_id"))
+        self.assertEqual("+447490296227", refs[0].get("upstream_author"))
+        self.assertEqual(1772538354000, refs[0].get("upstream_ts"))
 
 
 class SignalInboundReplyLinkTests(TransactionTestCase):

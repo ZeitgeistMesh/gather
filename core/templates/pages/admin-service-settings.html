@@ -7,7 +7,7 @@
     <div class="container">
       <section class="box">
         <h1 class="title is-4 mb-1">{{ service_label }}</h1>
-        <p class="subtitle is-6 mb-0">Manage linked {{ service_label|lower }} accounts and bridge access from the Services settings section.</p>
+        <p class="subtitle is-6 mb-0">{{ service_subtitle|default:"Manage linked service accounts and bridge access from the Services settings section." }}</p>
       </section>
 
       <section class="box"

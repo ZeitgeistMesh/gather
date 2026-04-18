@@ -1445,6 +1445,50 @@ html.gia-has-workspace-root {
   grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
 }
 
+.gia-garmin-shell .garmin-mobile-full {
+  justify-content: center;
+}
+
+.gia-garmin-overview-card {
+  border: 1px solid color-mix(in srgb, var(--bulma-link) 12%, var(--gia-border));
+  background:
+    radial-gradient(circle at top left, color-mix(in srgb, #48c78e 12%, transparent) 0, transparent 34%),
+    linear-gradient(
+      145deg,
+      color-mix(in srgb, var(--gia-surface-2) 82%, #f4fbf8 18%) 0%,
+      color-mix(in srgb, var(--gia-surface-2) 88%, #f7fafc 12%) 100%
+    );
+}
+
+.gia-garmin-auth-card {
+  border: 1px solid color-mix(in srgb, var(--bulma-link) 10%, var(--gia-border));
+  background: color-mix(in srgb, var(--gia-surface-2) 90%, var(--gia-surface-3) 10%);
+  box-shadow: none;
+}
+
+.gia-garmin-auth-card .message-body {
+  color: var(--gia-text);
+}
+
+.gia-garmin-account-card {
+  border: 1px solid color-mix(in srgb, var(--gia-border) 84%, var(--bulma-link) 16%);
+  background: color-mix(in srgb, var(--gia-surface-2) 96%, var(--gia-surface-3) 4%);
+}
+
+.gia-garmin-account-actions {
+  align-items: center;
+}
+
+@media screen and (max-width: 768px) {
+  .gia-garmin-shell .garmin-mobile-full {
+    width: 100%;
+  }
+
+  .gia-garmin-account-actions {
+    width: 100%;
+  }
+}
+
 .gia-gather-form-grid > .gia-gather-field-wide {
   grid-column: 1 / -1;
 }
@@ -1962,6 +2006,38 @@ html.gia-has-workspace-root {
   flex: 1 1 auto;
   min-height: 19rem;
   padding-bottom: 0.75rem;
+}
+
+.gia-gather-chart-loading {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 0.55rem;
+  padding: 1rem;
+  text-align: center;
+  background: color-mix(in srgb, var(--gia-surface-1) 78%, transparent);
+  backdrop-filter: blur(2px);
+  color: var(--gia-text);
+}
+
+.gia-gather-chart-loading .progress {
+  inline-size: min(18rem, 80%);
+  margin: 0;
+}
+
+.gia-gather-chart-widget.is-loading .gia-gather-chart-loading {
+  display: flex;
+}
+
+.gia-gather-chart-widget.is-loading [data-gather-chart-definition],
+.gia-gather-chart-widget.is-loading [data-gather-chart-type],
+.gia-gather-chart-widget.is-loading [data-gather-chart-range],
+.gia-gather-chart-widget.is-loading [data-gather-chart-field] {
+  pointer-events: none;
 }
 
 .gia-gather-chart-shell canvas {

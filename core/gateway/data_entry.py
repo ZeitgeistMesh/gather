@@ -2220,6 +2220,34 @@ def _persist_status_line(run: DataEntryRun) -> str:
     return f"Persist entries left including this one: {remaining}."
 
 
+def _timezone_label_for_user(user) -> str:
+    configured = str(getattr(user, "timezone", "") or "").strip()
+    if configured:
+        return configured
+    resolved = _timezone_for_user(user)
+    key = str(getattr(resolved, "key", "") or "").strip()
+    if key:
+        return key
+    return str(timezone.get_current_timezone_name() or "UTC")
+
+
+def _last_entry_status_line(run: DataEntryRun) -> str:
+    timezone_label = _timezone_label_for_user(getattr(run, "user", None))
+    latest_entry = (
+        DataEntryEntry.objects.filter(user=run.user, definition=run.definition)
+        .order_by("-created_at")
+        .first()
+    )
+    if latest_entry is None:
+        return f"Last entry: none yet (timezone: {timezone_label})."
+    created_at = latest_entry.created_at
+    if timezone.is_naive(created_at):
+        created_at = timezone.make_aware(created_at, ZoneInfo("UTC"))
+    local_created_at = timezone.localtime(created_at, _timezone_for_user(run.user))
+    timestamp = local_created_at.strftime("%Y-%m-%d %H:%M %Z")
+    return f"Last entry: {timestamp} (timezone: {timezone_label})."
+
+
 def _candidate_ai_model_labels(ai_row: AI) -> list[str]:
     model = str(getattr(ai_row, "model", "") or "").strip()
     name = str(getattr(ai_row, "name", "") or "").strip()
@@ -3512,7 +3540,11 @@ async def start_run(
     verb = "Resumed" if code == "promoted" else "Started"
     return DataEntryActionResult(
         handled=True,
-        responses=_start_messages_for_run(run, verb=verb, help_level=help_level),
+        responses=await sync_to_async(_start_messages_for_run)(
+            run,
+            verb=verb,
+            help_level=help_level,
+        ),
     )
 
 
@@ -3880,6 +3912,8 @@ def _start_messages_for_run(
                     "and .help for context-aware help."
                 )
 
+    lines.append(_last_entry_status_line(run))
+
     if description:
         lines.append(description)
     persist_line = _persist_status_line(run)
@@ -3905,7 +3939,7 @@ async def activate_next_scheduled_run(
         return DataEntryActionResult(handled=False, responses=[])
     return DataEntryActionResult(
         handled=True,
-        responses=_start_messages_for_run(run),
+        responses=await sync_to_async(_start_messages_for_run)(run),
     )
 
 
@@ -5465,6 +5499,38 @@ def timeout_stale_runs(*, now=None, stale_after: timedelta = RUN_TIMEOUT) -> dic
     return {"timed_out": timed_out, "runs": runs}
 
 
+def _supersede_unanswered_scheduled_run_sync(user, *, now=None):
+    current_time = now or timezone.now()
+    run = _current_active_run(user)
+    if run is None:
+        return None
+    if str(getattr(run, "status", "") or "") not in INTERACTIVE_RUN_STATUSES:
+        return None
+    if getattr(run, "scheduled_for", None) is None:
+        return None
+    if getattr(run, "last_fragment_at", None) is not None:
+        return None
+    has_due_backlog = DataEntryRun.objects.filter(
+        user=user,
+        status=DataEntryRun.Status.SCHEDULED,
+        scheduled_for__lte=current_time,
+    ).exists()
+    if not has_due_backlog:
+        return None
+    run.status = DataEntryRun.Status.TIMED_OUT
+    run.timed_out_at = current_time
+    run.completed_at = current_time
+    run.save(
+        update_fields=[
+            "status",
+            "timed_out_at",
+            "completed_at",
+            "updated_at",
+        ]
+    )
+    return run
+
+
 async def process_scheduler_tick(*, now=None, service: str = "xmpp") -> dict:
     due_summary = await sync_to_async(enqueue_due_runs, thread_sensitive=True)(
         now=now,
@@ -5474,6 +5540,7 @@ async def process_scheduler_tick(*, now=None, service: str = "xmpp") -> dict:
         now=now,
     )
     promoted_runs: list[DataEntryRun] = []
+    superseded_runs: list[DataEntryRun] = []
     current_time = now or timezone.now()
 
     due_runs = list(due_summary.get("runs") or [])
@@ -5509,6 +5576,19 @@ async def process_scheduler_tick(*, now=None, service: str = "xmpp") -> dict:
                 user,
                 [f"Timed out '{timed_out_run.definition.name}'."],
             )
+        superseded = await sync_to_async(
+            _supersede_unanswered_scheduled_run_sync,
+            thread_sensitive=True,
+        )(
+            user,
+            now=current_time,
+        )
+        if superseded is not None:
+            superseded_runs.append(superseded)
+            await notify_xmpp_user(
+                user,
+                [f"Timed out '{superseded.definition.name}'."],
+            )
         promoted = await sync_to_async(
             _promote_next_scheduled_run_sync,
             thread_sensitive=True,
@@ -5520,12 +5600,15 @@ async def process_scheduler_tick(*, now=None, service: str = "xmpp") -> dict:
         )
         if promoted is not None:
             promoted_runs.append(promoted)
-            await notify_xmpp_user(user, _start_messages_for_run(promoted))
+            await notify_xmpp_user(
+                user,
+                await sync_to_async(_start_messages_for_run)(promoted),
+            )
 
     return {
         "checked": int(due_summary.get("checked") or 0),
         "created": int(due_summary.get("created") or 0),
-        "timed_out": int(timeout_summary.get("timed_out") or 0),
+        "timed_out": int(timeout_summary.get("timed_out") or 0) + len(superseded_runs),
         "promoted": len(promoted_runs),
         "runs": promoted_runs,
     }

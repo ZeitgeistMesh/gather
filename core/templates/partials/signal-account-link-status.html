@@ -2,7 +2,7 @@
   class="signal-account-link-status"
   {% if object.poll %}
     hx-get="{{ status_url }}"
-    hx-trigger="load delay:1800ms"
+    hx-trigger="load delay:5000ms"
     hx-swap="outerHTML"
   {% endif %}>
   <article class="notification is-{{ object.status_class|default:'warning' }} is-light" style="margin-top: 0.75rem; margin-bottom: 0;">

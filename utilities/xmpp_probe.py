@@ -36,31 +36,75 @@ class ProbeClient(slixmpp.ClientXMPP):
         self.result = result
         self.send_message_enabled = bool(send_message)
         self.register_plugin("xep_0030")
+        self.register_plugin("xep_0280")
         self.register_plugin("xep_0199")
         self.use_ipv6 = False
         self.add_event_handler("session_start", self.session_start)
         self.add_event_handler("message", self.on_message)
+        self.add_event_handler("carbon_received", self.on_carbon_received)
+        self.add_event_handler("carbon_sent", self.on_carbon_sent)
         self.add_event_handler("failed_all_auth", self.on_auth_fail)
 
     async def session_start(self, _event) -> None:
         self.send_presence()
         await self.get_roster()
+        try:
+            await self["xep_0280"].enable()
+        except Exception:
+            pass
         if self.send_message_enabled:
             self.send_message(mto=self.target, mbody=self.body, mtype="chat")
             self.result.sent = True
         await asyncio.sleep(self.wait_seconds)
         self.disconnect()
 
-    def on_message(self, msg) -> None:
+    def _record_message(self, msg, *, event_kind: str) -> None:
         body = str(msg.get("body") or "")
-        if not body:
+        reply = msg.xml.find(".//{urn:xmpp:reply:0}reply")
+        fallback = msg.xml.find(".//{urn:xmpp:fallback:0}fallback")
+        reactions = msg.xml.find(".//{urn:xmpp:reactions:0}reactions")
+        attachment = msg.xml.find(".//{urn:xmpp:attachments}attachment")
+        if not body and reply is None and reactions is None and attachment is None:
             return
+        entry = {
+            "event": event_kind,
+            "from": str(msg.get("from") or ""),
+            "id": str(msg.get("id") or ""),
+            "body": body,
+        }
+        if reply is not None:
+            entry["reply_id"] = str(reply.attrib.get("id") or "")
+            entry["reply_to"] = str(reply.attrib.get("to") or "")
+        if fallback is not None:
+            body_range = fallback.find("{urn:xmpp:fallback:0}body")
+            entry["fallback_for"] = str(fallback.attrib.get("for") or "")
+            entry["fallback_start"] = str(
+                (body_range.attrib.get("start") if body_range is not None else "") or ""
+            )
+            entry["fallback_end"] = str(
+                (body_range.attrib.get("end") if body_range is not None else "") or ""
+            )
+        if reactions is not None:
+            entry["reaction_target_id"] = str(reactions.attrib.get("id") or "")
+            entry["reaction_emojis"] = [
+                str(child.text or "")
+                for child in reactions.findall("{urn:xmpp:reactions:0}reaction")
+            ]
+        if attachment is not None:
+            entry["attachment_url"] = str(attachment.attrib.get("url") or "")
+            entry["attachment_filename"] = str(attachment.attrib.get("filename") or "")
         self.result.received.append(
-            {
-                "from": str(msg.get("from") or ""),
-                "body": body,
-            }
+            entry
         )
+
+    def on_message(self, msg) -> None:
+        self._record_message(msg, event_kind="message")
+
+    def on_carbon_received(self, msg) -> None:
+        self._record_message(msg, event_kind="carbon_received")
+
+    def on_carbon_sent(self, msg) -> None:
+        self._record_message(msg, event_kind="carbon_sent")
 
     def on_auth_fail(self, _event) -> None:
         self.result.auth_failed = True

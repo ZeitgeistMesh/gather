@@ -1318,6 +1318,59 @@ class DataEntryGatewayTests(TestCase):
         self.assertIn("Each message saves immediately.", rendered)
         self.assertNotIn(".save to save and continue", rendered)
 
+    def test_start_prompt_reports_last_entry_in_user_timezone(self):
+        self.user.timezone = "America/New_York"
+        self.user.save(update_fields=["timezone"])
+        definition = DataEntryDefinition.objects.create(
+            user=self.user,
+            name="morning walk",
+            normalized_name="morning walk",
+            entry_type=DataEntryDefinition.EntryType.BOOLEAN,
+        )
+        previous_run = DataEntryRun.objects.create(
+            user=self.user,
+            definition=definition,
+            status=DataEntryRun.Status.SUBMITTED,
+        )
+        previous_entry = DataEntryEntry.objects.create(
+            user=self.user,
+            definition=definition,
+            run=previous_run,
+            original_text="yes",
+            structured_payload={"value": True},
+        )
+        last_entry_at = datetime(2026, 4, 11, 12, 30, tzinfo=dt_timezone.utc)
+        DataEntryEntry.objects.filter(id=previous_entry.id).update(
+            created_at=last_entry_at,
+            updated_at=last_entry_at,
+        )
+
+        rows = self._dispatch(".start morning walk")
+
+        rendered = "\n".join(rows)
+        self.assertIn(
+            "Last entry: 2026-04-11 08:30 EDT (timezone: America/New_York).",
+            rendered,
+        )
+
+    def test_start_prompt_reports_missing_last_entry_with_timezone(self):
+        self.user.timezone = "Europe/London"
+        self.user.save(update_fields=["timezone"])
+        DataEntryDefinition.objects.create(
+            user=self.user,
+            name="morning walk",
+            normalized_name="morning walk",
+            entry_type=DataEntryDefinition.EntryType.BOOLEAN,
+        )
+
+        rows = self._dispatch(".start morning walk")
+
+        rendered = "\n".join(rows)
+        self.assertIn(
+            "Last entry: none yet (timezone: Europe/London).",
+            rendered,
+        )
+
     def test_save_command_without_active_feedback_finishes_active_manual_gather(self):
         DataEntryDefinition.objects.create(
             user=self.user,
@@ -1465,6 +1518,56 @@ class DataEntryGatewayTests(TestCase):
             definition=next_definition,
         )
         self.assertEqual(DataEntryRun.Status.COLLECTING, promoted.status)
+
+    def test_scheduler_tick_notifies_start_prompt_with_last_entry_line(self):
+        self.user.timezone = "America/New_York"
+        self.user.save(update_fields=["timezone"])
+        definition = DataEntryDefinition.objects.create(
+            user=self.user,
+            name="special teas",
+            normalized_name="special teas",
+            entry_type=DataEntryDefinition.EntryType.BOOLEAN,
+            description="Ayurvedic teas",
+            schedule_expression="daily@09:00:00",
+        )
+        previous_run = DataEntryRun.objects.create(
+            user=self.user,
+            definition=definition,
+            status=DataEntryRun.Status.SUBMITTED,
+        )
+        previous_entry = DataEntryEntry.objects.create(
+            user=self.user,
+            definition=definition,
+            run=previous_run,
+            original_text="yes",
+            structured_payload={"value": True},
+        )
+        last_entry_at = datetime(2026, 4, 11, 12, 10, tzinfo=dt_timezone.utc)
+        DataEntryEntry.objects.filter(id=previous_entry.id).update(
+            created_at=last_entry_at,
+            updated_at=last_entry_at,
+        )
+
+        with patch(
+            "core.gateway.data_entry.notify_xmpp_user",
+            new=AsyncMock(),
+        ) as mocked_notify:
+            summary = async_to_sync(data_entry.process_scheduler_tick)(
+                now=datetime(2026, 4, 12, 13, 0, tzinfo=dt_timezone.utc),
+                service="xmpp",
+            )
+
+        self.assertEqual(1, summary["created"])
+        self.assertEqual(1, summary["promoted"])
+        mocked_notify.assert_awaited()
+        scheduled_messages = mocked_notify.await_args_list[-1].args[1]
+        rendered = "\n".join(scheduled_messages)
+        self.assertIn("Started 'special teas' (Boolean).", rendered)
+        self.assertIn(
+            "Last entry: 2026-04-11 08:10 EDT (timezone: America/New_York).",
+            rendered,
+        )
+        self.assertIn("Ayurvedic teas", rendered)
 
     def test_finalize_persistent_run_continues_without_showing_zero_remaining(self):
         definition = DataEntryDefinition.objects.create(
@@ -1708,6 +1811,61 @@ class DataEntryGatewayTests(TestCase):
         ).count()
         self.assertEqual(1, collecting)
         self.assertGreaterEqual(scheduled, 1)
+
+    def test_scheduler_supersedes_unanswered_scheduled_run_when_backlog_is_due(self):
+        current_definition = DataEntryDefinition.objects.create(
+            user=self.user,
+            name="special teas",
+            normalized_name="special teas",
+            entry_type=DataEntryDefinition.EntryType.BOOLEAN,
+            schedule_expression="daily@21:32:00",
+        )
+        next_definition = DataEntryDefinition.objects.create(
+            user=self.user,
+            name="morning walk",
+            normalized_name="morning walk",
+            entry_type=DataEntryDefinition.EntryType.BOOLEAN,
+            schedule_expression="daily@07:30:00",
+        )
+        active_run = DataEntryRun.objects.create(
+            user=self.user,
+            definition=current_definition,
+            status=DataEntryRun.Status.COLLECTING,
+            service="xmpp",
+            channel_identifier="data-entry-user@example.test",
+            sender_identifier="data-entry-user@example.test",
+            scheduled_for=datetime(2026, 4, 11, 21, 32, tzinfo=dt_timezone.utc),
+        )
+        due_run = DataEntryRun.objects.create(
+            user=self.user,
+            definition=next_definition,
+            status=DataEntryRun.Status.SCHEDULED,
+            service="xmpp",
+            scheduled_for=datetime(2026, 4, 12, 7, 30, tzinfo=dt_timezone.utc),
+        )
+
+        with patch(
+            "core.gateway.data_entry.notify_xmpp_user",
+            new=AsyncMock(),
+        ) as mocked_notify:
+            summary = async_to_sync(data_entry.process_scheduler_tick)(
+                now=datetime(2026, 4, 12, 7, 30, 53, tzinfo=dt_timezone.utc),
+                service="xmpp",
+            )
+
+        self.assertEqual(1, summary["timed_out"])
+        self.assertEqual(1, summary["promoted"])
+        active_run.refresh_from_db()
+        due_run.refresh_from_db()
+        self.assertEqual(DataEntryRun.Status.TIMED_OUT, active_run.status)
+        self.assertEqual(DataEntryRun.Status.COLLECTING, due_run.status)
+        self.assertGreaterEqual(mocked_notify.await_count, 2)
+        self.assertIn(
+            "Timed out 'special teas'.",
+            mocked_notify.await_args_list[0].args[1],
+        )
+        rendered = "\n".join(mocked_notify.await_args_list[-1].args[1])
+        self.assertIn("Started 'morning walk' (Boolean).", rendered)
 
     def test_all_entry_types_can_be_captured(self):
         cases = [

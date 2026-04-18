@@ -11,7 +11,11 @@
             <p class="gia-kicker">Gather</p>
             <h1 class="title is-4 mb-2">{{ current_group.name }}</h1>
             <p class="subtitle is-6 mb-2">
-              Create gentle recurring prompts, keep one active gather focused in XMPP, and manage future prompts without losing your place inside this group.
+              {% if current_group_is_garmin %}
+                This Gather group is fed directly by {{ current_group_source_label }}. Review synced entities here and use Graphs to inspect the imported series.
+              {% else %}
+                Create gentle recurring prompts, keep one active gather focused in XMPP, and manage future prompts without losing your place inside this group.
+              {% endif %}
             </p>
             <p class="help mb-0">
               Related controls:
@@ -75,6 +79,7 @@
         </article>
       {% endif %}
 
+      {% if not current_group_is_garmin %}
       <details class="box gia-gather-create-shell" id="gia-gather-create-shell">
         <summary class="button is-link is-light gia-gather-create-toggle">
           <span class="icon is-small"><i class="fa-solid fa-plus"></i></span>
@@ -231,6 +236,13 @@
           </form>
         </div>
       </details>
+      {% else %}
+      <article class="message is-info is-light">
+        <div class="message-body">
+          {{ current_group_source_label }} is the source of truth for this group. Add, start, pause, and delete controls are intentionally disabled here.
+        </div>
+      </article>
+      {% endif %}
 
       <section class="box gia-gather-card">
         <div class="gia-section-header">
@@ -259,12 +271,19 @@
                     {% if row.default_ai_enabled %}
                       <span class="tag is-success is-light">AI</span>
                     {% endif %}
+                    {% for capsule in row.display_capsules %}
+                      <span class="tag is-warning is-light">{{ capsule }}</span>
+                    {% endfor %}
+                    {% if not current_group_is_garmin %}
                     <button
                       class="button is-small is-light gia-action-button"
                       type="button"
                       data-gather-edit-toggle="gather-editor-{{ row.id }}">
                       Edit
                     </button>
+                    {% else %}
+                      <span class="tag is-info is-light">Source of truth</span>
+                    {% endif %}
                   </div>
                   <p class="help mb-0">{{ row.get_entry_type_display }}</p>
                 </div>
@@ -320,6 +339,7 @@
                     </div>
                   {% endif %}
                 </div>
+                {% if not current_group_is_garmin %}
                 <div class="gia-gather-actions gia-gather-actions--compact">
                   <form
                     method="post"
@@ -428,7 +448,9 @@
                     <button class="button is-small is-light gia-action-button gia-action-button-danger" type="submit">Delete</button>
                   </form>
                 </div>
+                {% endif %}
               </div>
+              {% if not current_group_is_garmin %}
               <details class="gia-gather-editor" id="gather-editor-{{ row.id }}">
                 <summary class="gia-gather-editor-summary gia-sr-only">
                   <span>Edit</span>
@@ -710,6 +732,7 @@
                   </form>
                 {% endif %}
               </details>
+              {% endif %}
             </article>
           {% empty %}
             <article class="box">

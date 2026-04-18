@@ -28,9 +28,61 @@
         </div>
       </div>
     </div>
+    <div class="field mb-0">
+      <label class="label is-size-7" for="gather-chart-range-{{ selected_definition_id|default:'none' }}">Range</label>
+      <div class="control">
+        <div class="select is-small is-fullwidth">
+          <select id="gather-chart-range-{{ selected_definition_id|default:'none' }}" data-gather-chart-range>
+            {% for value, label in range_options %}
+              <option value="{{ value }}"{% if chart_payload.range_key == value %} selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+    </div>
+    {% if graph_fields %}
+    <div class="field mb-0">
+      <label class="label is-size-7" for="gather-chart-field-{{ selected_definition_id|default:'none' }}">Field</label>
+      <div class="control">
+        <div class="select is-small is-fullwidth">
+          <select id="gather-chart-field-{{ selected_definition_id|default:'none' }}" data-gather-chart-field>
+            {% for row in graph_fields %}
+              <option value="{{ row.key }}"{% if selected_field_key == row.key %} selected{% endif %}>{{ row.label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+    </div>
+    {% endif %}
   </div>
+  {% if chart_payload.is_garmin %}
+    <div class="is-flex is-justify-content-space-between is-align-items-center mb-2" style="gap: 0.75rem; flex-wrap: wrap;">
+      <p class="help mb-0">
+        Loaded history: <strong>{{ chart_payload.loaded_history_days }} days</strong>
+        · Garmin expands in <strong>{{ chart_payload.incremental_history_days }}-day</strong> stages.
+      </p>
+      <button
+        type="button"
+        class="button is-small is-link is-light"
+        data-gather-chart-load-more
+        data-load-more-url="{{ chart_payload.load_more_url }}">
+        Load {{ chart_payload.incremental_history_days }} more days
+      </button>
+    </div>
+  {% endif %}
   <div class="gia-gather-chart-shell">
+    <div class="gia-gather-chart-loading" data-gather-chart-loading aria-hidden="true">
+      <span class="icon is-small"><i class="fa-solid fa-spinner fa-spin"></i></span>
+      <span>Loading graph...</span>
+      <progress class="progress is-link is-small" max="100"></progress>
+    </div>
     <canvas data-gather-chart-canvas></canvas>
   </div>
   <p class="help mb-0" data-gather-chart-summary></p>
+  {% if chart_payload.range_notice %}
+    <p class="help mb-0">{{ chart_payload.range_notice }}</p>
+  {% endif %}
+  {% if chart_payload.sample_notice %}
+    <p class="help mb-0">{{ chart_payload.sample_notice }}</p>
+  {% endif %}
 </div>

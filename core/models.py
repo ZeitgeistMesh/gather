@@ -75,6 +75,10 @@ def get_default_workspace_user_pk():
     return user_pk or 1
 
 
+def generate_uuid4_hex():
+    return uuid.uuid4().hex
+
+
 class User(AbstractUser):
     stripe_id = models.CharField(max_length=255, null=True, blank=True)
     customer_id = models.UUIDField(default=uuid.uuid4, null=True, blank=True)
@@ -2288,6 +2292,64 @@ class DataEntryGroup(models.Model):
         ]
 
 
+class GarminIntegration(models.Model):
+    class Status(models.TextChoices):
+        DISCONNECTED = "disconnected", "Disconnected"
+        CONNECTING = "connecting", "Connecting"
+        CONNECTED = "connected", "Connected"
+        REAUTH_REQUIRED = "reauth_required", "Reauth Required"
+        SYNC_FAILED = "sync_failed", "Sync Failed"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name="garmin_integrations",
+    )
+    group = models.OneToOneField(
+        DataEntryGroup,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="garmin_integration",
+    )
+    display_name = models.CharField(max_length=255)
+    normalized_name = models.CharField(max_length=255)
+    source_namespace = models.CharField(max_length=64, default=generate_uuid4_hex)
+    loaded_history_days = models.PositiveIntegerField(default=35)
+    account_email = models.CharField(max_length=255, blank=True, default="")
+    enabled = models.BooleanField(default=True)
+    status = models.CharField(
+        max_length=32,
+        choices=Status.choices,
+        default=Status.DISCONNECTED,
+    )
+    bridge_mode = models.CharField(max_length=32, default="mobile_sso")
+    session_payload = models.JSONField(default=dict, blank=True)
+    session_acquired_at = models.DateTimeField(null=True, blank=True)
+    session_validated_at = models.DateTimeField(null=True, blank=True)
+    session_expires_at = models.DateTimeField(null=True, blank=True)
+    last_sync_started_at = models.DateTimeField(null=True, blank=True)
+    last_sync_succeeded_at = models.DateTimeField(null=True, blank=True)
+    last_sync_cursor = models.CharField(max_length=255, blank=True, default="")
+    last_sync_error = models.TextField(blank=True, default="")
+    metric_settings = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "normalized_name"],
+                name="unique_garmin_integration_name_per_user",
+            )
+        ]
+        indexes = [
+            models.Index(fields=["user", "status", "updated_at"]),
+            models.Index(fields=["user", "enabled", "updated_at"]),
+        ]
+
+
 class GatewayFeedback(models.Model):
     class Status(models.TextChoices):
         DRAFT = "draft", "Draft"
@@ -2562,6 +2624,47 @@ class DataEntryEntry(models.Model):
         indexes = [
             models.Index(fields=["user", "created_at"]),
             models.Index(fields=["user", "definition", "created_at"]),
+        ]
+
+
+class GarminSyncRecord(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    integration = models.ForeignKey(
+        GarminIntegration,
+        on_delete=models.CASCADE,
+        related_name="sync_records",
+    )
+    definition = models.ForeignKey(
+        DataEntryDefinition,
+        on_delete=models.CASCADE,
+        related_name="garmin_sync_records",
+    )
+    entry = models.OneToOneField(
+        DataEntryEntry,
+        on_delete=models.CASCADE,
+        related_name="garmin_sync_record",
+        null=True,
+        blank=True,
+    )
+    entity_key = models.CharField(max_length=64)
+    external_key = models.CharField(max_length=255)
+    measured_at = models.DateTimeField(null=True, blank=True)
+    source_date = models.DateField(null=True, blank=True)
+    source_meta = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["integration", "definition", "external_key"],
+                name="unique_garmin_sync_record_per_definition",
+            )
+        ]
+        indexes = [
+            models.Index(fields=["integration", "entity_key", "updated_at"]),
+            models.Index(fields=["definition", "measured_at"]),
+            models.Index(fields=["external_key"]),
         ]
 
 

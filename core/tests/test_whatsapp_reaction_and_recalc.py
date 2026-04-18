@@ -622,3 +622,30 @@ class WhatsAppReplayDedupTests(TransactionTestCase):
         self.assertEqual(before_count, after_count)
         self.assertEqual(0, self.ur.xmpp.client.send_from_external.call_count)
         self.assertEqual(0, self.ur.message_received.call_count)
+
+    def test_handle_message_event_skips_empty_text_without_media(self):
+        event = {
+            "Info": {
+                "ID": "wa-empty-1",
+                "Timestamp": int(now_ms() / 1000),
+                "MessageSource": {
+                    "IsFromMe": False,
+                    "Sender": "15551234567@s.whatsapp.net",
+                    "Chat": "15551234567@s.whatsapp.net",
+                },
+            },
+            "Message": {},
+        }
+
+        async_to_sync(self.client._handle_message_event)(event)
+
+        self.assertFalse(
+            Message.objects.filter(
+                user=self.user,
+                session=self.session,
+                source_service="whatsapp",
+                source_message_id="wa-empty-1",
+            ).exists()
+        )
+        self.assertEqual(0, self.ur.xmpp.client.send_from_external.call_count)
+        self.assertEqual(0, self.ur.message_received.call_count)

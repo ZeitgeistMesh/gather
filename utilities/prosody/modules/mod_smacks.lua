@@ -483,6 +483,23 @@ module:hook("delivery/failure", function(event)
 					local ok = module:fire_event("message/offline/handle", { origin = session, username = session.username, stanza = stanza });
 					session.log("debug", "mod_smacks delivery/failuere returning %s for offline-handled stanza", tostring(ok));
 					return ok;			-- if stanza was handled, don't send an error
+				elseif sessions then
+					local other_resources = {};
+					for resource_name, _ in pairs(sessions) do
+						if resource_name ~= session.resource then
+							other_resources[#other_resources+1] = tostring(resource_name);
+						end
+					end
+					session.log(
+						"info",
+						"mod_smacks delivery/failure not storing offline username=%s resource=%s message_id=%s to=%s mam_requested=%s other_resources=%s",
+						tostring(session.username or "?"),
+						tostring(session.resource or "?"),
+						tostring((stanza.attr and stanza.attr.id) or "-"),
+						tostring((stanza.attr and stanza.attr.to) or "-"),
+						tostring(session.mam_requested == true),
+						#other_resources > 0 and table.concat(other_resources, ",") or "-"
+					);
 			end
 		end
 	end
@@ -502,6 +519,16 @@ module:hook("pre-resource-unbind", function (event)
 			local hibernate_time = os_time(); -- Track the time we went into hibernation
 			session.hibernating = hibernate_time;
 			local resumption_token = session.resumption_token;
+			session.log(
+				"info",
+				"mod_smacks hibernation-start username=%s resource=%s queue=%d handled=%s last_ack=%s mam_requested=%s",
+				tostring(session.username or "?"),
+				tostring(session.resource or "?"),
+				session.outgoing_stanza_queue and #session.outgoing_stanza_queue or 0,
+				tostring(session.handled_stanza_count or 0),
+				tostring(session.last_acknowledged_stanza or 0),
+				tostring(session.mam_requested == true)
+			);
 			module:fire_event("smacks-hibernation-start", {origin = session, queue = session.outgoing_stanza_queue});
 			timer.add_task(resume_timeout, function ()
 				session.log("debug", "mod_smacks hibernation timeout reached...");
@@ -529,6 +556,14 @@ module:hook("pre-resource-unbind", function (event)
 						session.log("debug", "A push happened since hibernation started, hibernating session for up to %d extra seconds", resume_timeout-(current_time-timeout_start));
 						return resume_timeout-(current_time-timeout_start);		-- time left to wait
 					end
+					session.log(
+						"info",
+						"mod_smacks hibernation-expired username=%s resource=%s queue=%d mam_requested=%s",
+						tostring(session.username or "?"),
+						tostring(session.resource or "?"),
+						session.outgoing_stanza_queue and #session.outgoing_stanza_queue or 0,
+						tostring(session.mam_requested == true)
+					);
 					session.log("debug", "Destroying session for hibernating too long");
 					session_registry.set(session.username, session.resumption_token, nil);
 					-- save only actual h value and username/host (for security)
@@ -638,6 +673,16 @@ function handle_resume(session, stanza, xmlns_sm)
 		-- We have to use the send of "session" because we don't want to add our resent stanzas
 		-- to the outgoing queue again
 		local queue = original_session.outgoing_stanza_queue;
+		session.log(
+			"info",
+			"mod_smacks resume username=%s resource=%s queue=%d handled=%s client_h=%s mam_requested=%s",
+			tostring(original_session.username or "?"),
+			tostring(original_session.resource or "?"),
+			queue and #queue or 0,
+			tostring(original_session.handled_stanza_count or 0),
+			tostring(stanza.attr.h or 0),
+			tostring(original_session.mam_requested == true)
+		);
 		session.log("debug", "resending all unacked stanzas that are still queued after resume, #queue = %d", #queue);
 		for i=1,#queue do
 			session.send(queue[i]);

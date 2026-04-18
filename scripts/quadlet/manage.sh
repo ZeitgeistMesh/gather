@@ -39,7 +39,7 @@ PROSODY_DATA_DIR="${QUADLET_PROSODY_DATA_DIR:-$ROOT_DIR/.podman/gia_prosody_data
 PROSODY_LOGS_DIR="${QUADLET_PROSODY_LOGS_DIR:-$ROOT_DIR/.podman/gia_prosody_logs}"
 PROSODY_IMAGE="${PROSODY_IMAGE:-docker.io/prosody/prosody:latest}"
 SIGNAL_IMAGE="${SIGNAL_IMAGE:-docker.io/bbernhard/signal-cli-rest-api:0.98}"
-SIGNAL_MODE="${SIGNAL_MODE:-native}"
+SIGNAL_MODE="${SIGNAL_MODE:-json-rpc}"
 if id code >/dev/null 2>&1; then
   PROSODY_RUN_USER_DEFAULT="$(id -u code):$(id -g code)"
 else
@@ -258,24 +258,11 @@ start_stack() {
     --name "$MANTICORE_CONTAINER" \
     --pod "$POD_NAME" \
     --cpus "0.3" \
-    --user "$(id -u):$(id -g)" \
+    --user "0:0" \
     -v "$MANTICORE_DATA_DIR:/var/lib/manticore" \
     -v "$MANTICORE_RUN_DIR:/run/manticore" \
     -v "$MANTICORE_RUN_DIR:/var/run/mysqld" \
     docker.io/manticoresearch/manticore:latest >/dev/null
-
-  podman run -d \
-    --replace \
-    --name "$SIGNAL_CONTAINER" \
-    --pod "$POD_NAME" \
-    --cpus "0.2" \
-    --user "0:0" \
-    -e "MODE=$SIGNAL_MODE" \
-    -e SIGNAL_CLI_UID="$(id -u)" \
-    -e SIGNAL_CLI_GID="$(id -g)" \
-    -e SIGNAL_CLI_CHOWN_ON_STARTUP=false \
-    -v "$ROOT_DIR/signal-cli-config:/home/.local/share/signal-cli" \
-    "$SIGNAL_IMAGE" >/dev/null
 
   if [[ "$PROSODY_ENABLED" == "true" ]]; then
     podman run -d \
@@ -304,6 +291,19 @@ start_stack() {
   run_worker_container "$APP_CONTAINER" "rm -f /var/run/asgi-gather.sock && umask 007 && . /venv/bin/activate && exec python -m hypercorn app.asgi:application --bind unix:/var/run/asgi-gather.sock --workers 1" 1 0.5
   run_worker_container "$UR_CONTAINER" ". /venv/bin/activate && python manage.py ur" 1 0.5
   run_worker_container "$SCHED_CONTAINER" ". /venv/bin/activate && python manage.py scheduling" 0 0.3
+  podman run -d \
+    --replace \
+    --name "$SIGNAL_CONTAINER" \
+    --pod "$POD_NAME" \
+    --cpus "0.2" \
+    --user "0:0" \
+    -e "MODE=$SIGNAL_MODE" \
+    -e "RECEIVE_WEBHOOK_URL=$SIGNAL_RECEIVE_WEBHOOK_URL" \
+    -e SIGNAL_CLI_UID="$(id -u)" \
+    -e SIGNAL_CLI_GID="$(id -g)" \
+    -e SIGNAL_CLI_CHOWN_ON_STARTUP=false \
+    -v "$ROOT_DIR/signal-cli-config:/home/.local/share/signal-cli" \
+    "$SIGNAL_IMAGE" >/dev/null
   wait_for_socket "$VRUN_DIR/asgi-gather.sock"
 }
 

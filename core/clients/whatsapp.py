@@ -113,6 +113,10 @@ class WhatsAppClient(ClientBase):
         if isinstance(accounts, list):
             self._accounts = accounts
 
+    def _should_trace_reply_debug_text(self, text_value: str) -> bool:
+        text = str(text_value or "").strip().lower()
+        return text.startswith("codex-") or text.startswith("matrix-")
+
     def start(self):
         if not self.enabled:
             self.log.info("whatsapp client disabled by settings")
@@ -2855,6 +2859,14 @@ class WhatsAppClient(ClientBase):
             for att in attachments
         ]
         compose_media_urls = [url for url in compose_media_urls if url]
+        if (not str(text or "").strip()) and (not attachments) and (not compose_media_urls):
+            self.log.info(
+                "whatsapp skip empty payload msg_id=%s chat=%s sender=%s",
+                str(msg_id or "") or "-",
+                str(chat or "") or "-",
+                str(sender or "") or "-",
+            )
+            return
 
         payload = {
             "sender": str(sender or ""),
@@ -3073,6 +3085,44 @@ class WhatsAppClient(ClientBase):
                     "wa-reply-debug chat=%s msg_id=%s reply_ref=%s debug=%s",
                     str(chat or ""),
                     str(msg_id or ""),
+                    json.dumps(reply_ref, ensure_ascii=True),
+                    json.dumps(reply_debug, ensure_ascii=True),
+                )
+            elif self._should_trace_reply_debug_text(display_text or text):
+                reply_debug = reply_sync.extract_whatsapp_reply_debug(
+                    {
+                        "contextInfo": self._pluck(msg_obj, "contextInfo") or {},
+                        "messageContextInfo": self._pluck(msg_obj, "messageContextInfo")
+                        or {},
+                        "message": {
+                            "extendedTextMessage": self._pluck(
+                                msg_obj, "extendedTextMessage"
+                            )
+                            or {},
+                            "imageMessage": self._pluck(msg_obj, "imageMessage") or {},
+                            "videoMessage": self._pluck(msg_obj, "videoMessage") or {},
+                            "documentMessage": self._pluck(msg_obj, "documentMessage")
+                            or {},
+                            "ephemeralMessage": self._pluck(msg_obj, "ephemeralMessage")
+                            or {},
+                            "viewOnceMessage": self._pluck(msg_obj, "viewOnceMessage")
+                            or {},
+                            "viewOnceMessageV2": self._pluck(
+                                msg_obj, "viewOnceMessageV2"
+                            )
+                            or {},
+                            "viewOnceMessageV2Extension": self._pluck(
+                                msg_obj, "viewOnceMessageV2Extension"
+                            )
+                            or {},
+                        },
+                    }
+                )
+                self.log.warning(
+                    "wa-reply-trace chat=%s msg_id=%s text=%s reply_ref=%s debug=%s",
+                    str(chat or ""),
+                    str(msg_id or ""),
+                    str(display_text or text or "")[:160],
                     json.dumps(reply_ref, ensure_ascii=True),
                     json.dumps(reply_debug, ensure_ascii=True),
                 )

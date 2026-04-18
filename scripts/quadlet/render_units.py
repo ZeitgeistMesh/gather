@@ -74,7 +74,14 @@ def main() -> int:
     signal_image = str(
         env.get("SIGNAL_IMAGE") or "docker.io/bbernhard/signal-cli-rest-api:0.98"
     ).strip()
-    signal_mode = str(env.get("SIGNAL_MODE") or "native").strip() or "native"
+    signal_mode = (
+        str(env.get("SIGNAL_MODE") or "json-rpc").strip()
+        or "json-rpc"
+    )
+    signal_receive_webhook_url = str(
+        env.get("SIGNAL_RECEIVE_WEBHOOK_URL")
+        or "http://127.0.0.1:8766/signal/webhook"
+    ).strip()
 
     repo_dir = abs_from(repo_root, env.get("REPO_DIR", "."), ".")
     host_uid = int(os.getuid())
@@ -200,7 +207,7 @@ WantedBy={target_ref}
 [Unit]
 Description=Gather Signal API
 PartOf={target_ref}
-After=network-online.target
+After=network-online.target {unit_prefix}-ur.service
 Wants=network-online.target
 
 [Container]
@@ -210,6 +217,7 @@ Pod={pod_ref}
 User=0:0
 Volume={signal_cli_dir}:/home/.local/share/signal-cli
 Environment=MODE={signal_mode}
+Environment=RECEIVE_WEBHOOK_URL={signal_receive_webhook_url}
 Environment=SIGNAL_CLI_UID={host_uid}
 Environment=SIGNAL_CLI_GID={host_gid}
 Environment=SIGNAL_CLI_CHOWN_ON_STARTUP=false
@@ -325,8 +333,8 @@ WantedBy={target_ref}
         with_stack("asgi-gather"),
         "sh -c 'rm -f /var/run/asgi-gather.sock && . /venv/bin/activate && exec python -m hypercorn app.asgi:application --bind unix:/var/run/asgi-gather.sock --workers 1'",
         include_whatsapp=True,
-        after=f"{unit_prefix}-collectstatic.service {unit_prefix}-redis.service {unit_prefix}-signal.service",
-        requires=f"{unit_prefix}-collectstatic.service {unit_prefix}-redis.service {unit_prefix}-signal.service",
+        after=f"{unit_prefix}-collectstatic.service {unit_prefix}-redis.service",
+        requires=f"{unit_prefix}-collectstatic.service {unit_prefix}-redis.service",
     )
 
     ur_unit = gather_container(
@@ -334,8 +342,8 @@ WantedBy={target_ref}
         with_stack("ur-gather"),
         "sh -c '. /venv/bin/activate && python manage.py ur'",
         include_whatsapp=True,
-        after=f"{unit_prefix}-collectstatic.service {unit_prefix}-redis.service {unit_prefix}-signal.service",
-        requires=f"{unit_prefix}-collectstatic.service {unit_prefix}-redis.service {unit_prefix}-signal.service",
+        after=f"{unit_prefix}-collectstatic.service {unit_prefix}-redis.service",
+        requires=f"{unit_prefix}-collectstatic.service {unit_prefix}-redis.service",
     )
 
     scheduling_unit = gather_container(
@@ -343,8 +351,8 @@ WantedBy={target_ref}
         with_stack("scheduling-gather"),
         "sh -c '. /venv/bin/activate && python manage.py scheduling'",
         include_whatsapp=False,
-        after=f"{unit_prefix}-collectstatic.service {unit_prefix}-redis.service {unit_prefix}-signal.service",
-        requires=f"{unit_prefix}-collectstatic.service {unit_prefix}-redis.service {unit_prefix}-signal.service",
+        after=f"{unit_prefix}-collectstatic.service {unit_prefix}-redis.service",
+        requires=f"{unit_prefix}-collectstatic.service {unit_prefix}-redis.service",
     )
 
     write_unit(out_dir / f"{unit_prefix}.pod", pod_unit)
