@@ -155,7 +155,7 @@ Services in compose stack:
 - `ur` (runtime router)
 - `scheduling`
 - `redis`
-- `signal-cli-rest-api`
+- `signal-cli-rest-api` when `SIGNAL_ENABLED=true`
 - one-shot startup services (`migration`, `collectstatic`)
 
 Deployment note:
@@ -186,6 +186,7 @@ Recommended functional smoke test:
 
 - After runtime code changes, restart runtime services before validation.
 - Full environment recycle convention: `make stop && make run`.
+- Set `SIGNAL_ENABLED=false` in `stack.env` to keep the Signal REST runtime and router client from starting.
 - If single-service restart fails due to dependency state, use full recycle.
 - Local repository checks are available via `make pre-commit`; use `make pre-commit-glibc` when you want libc-based `env`/`genv` selection.
 

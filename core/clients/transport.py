@@ -33,6 +33,7 @@ _RUNTIME_COMMANDS_TTL = 60 * 15
 _RUNTIME_COMMAND_RESULT_TTL = 60
 _BRIDGE_MAP_TTL = 60 * 60 * 24 * 14
 _RUNTIME_CLIENTS: dict[str, Any] = {}
+_TRUE_VALUES = {"1", "true", "yes", "on"}
 
 
 def _service_key(service: str) -> str:
@@ -41,6 +42,26 @@ def _service_key(service: str) -> str:
 
 def _capability_checks_enabled() -> bool:
     return bool(getattr(settings, "CAPABILITY_ENFORCEMENT_ENABLED", True))
+
+
+def signal_runtime_enabled() -> bool:
+    return (
+        str(getattr(settings, "SIGNAL_ENABLED", "true") or "").strip().lower()
+        in _TRUE_VALUES
+    )
+
+
+def mark_signal_disabled_state() -> dict[str, Any]:
+    return update_runtime_state(
+        "signal",
+        accounts=[],
+        connected=False,
+        pair_status="",
+        pair_qr="",
+        warning="Signal runtime is disabled by settings.",
+        last_event="disabled",
+        last_error="",
+    )
 
 
 def _runtime_key(service: str) -> str:
@@ -573,6 +594,9 @@ def list_accounts(service: str):
     """
     service_key = _service_key(service)
     if service_key == "signal":
+        if not signal_runtime_enabled():
+            mark_signal_disabled_state()
+            return []
         return probe_signal_accounts(refresh_runtime=True, fallback_to_runtime=True)
     state = get_runtime_state(service_key)
     accounts = state.get("accounts") or []
@@ -627,6 +651,11 @@ def probe_signal_accounts(
 ) -> list[str]:
     import requests
 
+    if not signal_runtime_enabled():
+        if refresh_runtime:
+            mark_signal_disabled_state()
+        return []
+
     state = get_runtime_state("signal")
     runtime_accounts = _runtime_accounts("signal")
     pair_status = str(state.get("pair_status") or "").strip().lower()
@@ -641,7 +670,9 @@ def probe_signal_accounts(
             update_runtime_state(
                 "signal",
                 connected=bool(runtime_accounts),
-                pair_status=("connected" if runtime_accounts else ("pending" if pending else "")),
+                pair_status=(
+                    "connected" if runtime_accounts else ("pending" if pending else "")
+                ),
                 warning=(
                     str(state.get("warning") or "").strip()
                     or (
@@ -671,13 +702,28 @@ def probe_signal_accounts(
             connected=bool(accounts),
             pair_status=("connected" if accounts else ("pending" if pending else "")),
             warning=warning,
-            last_event=("accounts_probe_connected" if accounts else "accounts_probe_empty"),
+            last_event=(
+                "accounts_probe_connected" if accounts else "accounts_probe_empty"
+            ),
             last_error="",
         )
     return accounts
 
 
 def get_signal_link_state() -> dict[str, Any]:
+    if not signal_runtime_enabled():
+        mark_signal_disabled_state()
+        return {
+            "linked": False,
+            "accounts": [],
+            "device": "",
+            "poll": False,
+            "status_class": "warning",
+            "title": "Signal Disabled",
+            "message": "Signal runtime is disabled by settings.",
+            "probe_error": "",
+        }
+
     state = get_runtime_state("signal")
     try:
         accounts = probe_signal_accounts(
@@ -854,7 +900,11 @@ def unlink_account(service: str, account: str) -> bool:
         unlinked = False
         request_specs = (
             ("DELETE", f"/v1/devices/{target}/local-data", {"ignore_registered": True}),
-            ("POST", f"/v1/unregister/{target}", {"delete_account": False, "delete_local_data": True}),
+            (
+                "POST",
+                f"/v1/unregister/{target}",
+                {"delete_account": False, "delete_local_data": True},
+            ),
             ("DELETE", f"/v1/accounts/{target}", None),
             ("DELETE", f"/v1/account/{target}", None),
         )
@@ -944,7 +994,9 @@ def unlink_account(service: str, account: str) -> bool:
             connected=bool(accounts),
             pair_status=("connected" if accounts else ""),
             pair_qr="",
-            history_anchors=({} if service_key == "whatsapp" else state.get("history_anchors") or {}),
+            history_anchors=(
+                {} if service_key == "whatsapp" else state.get("history_anchors") or {}
+            ),
             groups=([] if service_key == "whatsapp" else state.get("groups") or []),
             warning=(
                 "" if accounts else "Account unlinked. Add account to link again."
@@ -960,6 +1012,9 @@ def unlink_account(service: str, account: str) -> bool:
 def get_service_warning(service: str) -> str:
     service_key = _service_key(service)
     if service_key == "signal":
+        if not signal_runtime_enabled():
+            mark_signal_disabled_state()
+            return "Signal runtime is disabled by settings."
         link_state = get_signal_link_state()
         return "" if link_state.get("linked") else str(link_state.get("message") or "")
 
@@ -1003,8 +1058,14 @@ def request_pairing(service: str, device_name: str = ""):
         update_runtime_state(
             service_key,
             warning="Account already linked. Unlink the current device to relink.",
-            connected=(True if is_connected or pair_status == "connected" else is_connected),
-            pair_status=("connected" if is_connected or pair_status == "connected" else pair_status),
+            connected=(
+                True if is_connected or pair_status == "connected" else is_connected
+            ),
+            pair_status=(
+                "connected"
+                if is_connected or pair_status == "connected"
+                else pair_status
+            ),
             pair_qr="",
             last_event="pair_request_rejected_already_linked",
             last_error="",
@@ -1172,6 +1233,9 @@ async def send_message_raw(
         )
         return False
     if service_key == "signal":
+        if not signal_runtime_enabled():
+            log.warning("signal send skipped: runtime disabled by settings")
+            return False
         prepared_attachments = await prepare_outbound_attachments(
             service_key, attachments or []
         )
@@ -1214,12 +1278,16 @@ async def send_message_raw(
             identifier_row = None
             if (
                 local_message_row is not None
-                and getattr(getattr(local_message_row, "session", None), "identifier", None)
+                and getattr(
+                    getattr(local_message_row, "session", None), "identifier", None
+                )
                 is not None
             ):
                 session_identifier = local_message_row.session.identifier
                 if (
-                    str(getattr(session_identifier, "service", "") or "").strip().lower()
+                    str(getattr(session_identifier, "service", "") or "")
+                    .strip()
+                    .lower()
                     == "signal"
                     and str(getattr(session_identifier, "identifier", "") or "").strip()
                     == str(recipient or "").strip()
@@ -1403,6 +1471,9 @@ async def send_reaction(
         return False
 
     if service_key == "signal":
+        if not signal_runtime_enabled():
+            log.warning("signal reaction skipped: runtime disabled by settings")
+            return False
         log.debug(
             "reaction-bridge send service=signal recipient=%s target_ts=%s target_author=%s remove=%s",
             recipient,
@@ -1479,6 +1550,8 @@ async def start_typing(service: str, recipient: str):
         )
         return False
     if service_key == "signal":
+        if not signal_runtime_enabled():
+            return False
         await signalapi.start_typing(recipient)
         return True
 
@@ -1516,6 +1589,8 @@ async def stop_typing(service: str, recipient: str):
         )
         return False
     if service_key == "signal":
+        if not signal_runtime_enabled():
+            return False
         await signalapi.stop_typing(recipient)
         return True
 
@@ -1549,6 +1624,8 @@ async def fetch_attachment(service: str, attachment_ref: dict):
     """
     service_key = _service_key(service)
     if service_key == "signal":
+        if not signal_runtime_enabled():
+            return None
         attachment_id = attachment_ref.get("id") or attachment_ref.get("attachment_id")
         if attachment_id:
             return await signalapi.fetch_signal_attachment(attachment_id)
@@ -1620,6 +1697,11 @@ def get_link_qr(service: str, device_name: str):
     device = (device_name or "Gather Device").strip()
 
     if service_key == "signal":
+        if not signal_runtime_enabled():
+            mark_signal_disabled_state()
+            raise RuntimeError(
+                "Signal runtime is disabled by settings. Set SIGNAL_ENABLED=true to link an account."
+            )
         import requests
 
         linked_accounts = probe_signal_accounts(

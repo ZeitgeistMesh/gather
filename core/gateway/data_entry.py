@@ -55,6 +55,7 @@ def _timezone_for_user(user):
             )
     return timezone.get_current_timezone()
 
+
 _OPENCODE_RELAY_TASK = None
 _OPENCODE_RELAY_STATE: dict[str, dict] = {}
 
@@ -842,9 +843,9 @@ async def _send_run_xmpp_message(
         fallback_recipient = await sync_to_async(
             lambda: xmpp_jid_for_user(User.objects.get(id=user_id))
         )()
-    recipient = str(
-        getattr(run, "channel_identifier", "") or ""
-    ).strip() or fallback_recipient
+    recipient = (
+        str(getattr(run, "channel_identifier", "") or "").strip() or fallback_recipient
+    )
     if not recipient:
         return ""
     normalized = str(text or "").strip()
@@ -2901,14 +2902,30 @@ def _latest_run_for_definition(definition: DataEntryDefinition):
     ).first()
 
 
-def next_due_at_for_definition(definition: DataEntryDefinition):
+def _latest_run_anchor_for_definition(definition: DataEntryDefinition):
+    annotated_field_names = (
+        "latest_run_scheduled_for",
+        "latest_run_started_at",
+        "latest_run_created_at",
+    )
+    if any(hasattr(definition, field_name) for field_name in annotated_field_names):
+        return (
+            getattr(definition, "latest_run_scheduled_for", None)
+            or getattr(definition, "latest_run_started_at", None)
+            or getattr(definition, "latest_run_created_at", None)
+            or definition.created_at
+        )
     latest_run = _latest_run_for_definition(definition)
-    anchor = (
+    return (
         getattr(latest_run, "scheduled_for", None)
         or getattr(latest_run, "started_at", None)
         or getattr(latest_run, "created_at", None)
         or definition.created_at
     )
+
+
+def next_due_at_for_definition(definition: DataEntryDefinition):
+    anchor = _latest_run_anchor_for_definition(definition)
     user_timezone = _timezone_for_user(getattr(definition, "user", None))
     daily_time = parse_daily_time_expression(definition.schedule_expression)
     if daily_time is not None:

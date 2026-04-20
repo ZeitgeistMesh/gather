@@ -11,7 +11,7 @@ from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.core import signing
 from django.core.paginator import Paginator
-from django.db.models import Q
+from django.db.models import Count, OuterRef, Q, Subquery
 from django.shortcuts import get_object_or_404, redirect, render
 from django.templatetags.static import static
 from django.urls import reverse
@@ -23,7 +23,8 @@ from core.health.manticore import get_health_store_backend
 from core.integrations.garmin import (
     GARMIN_INCREMENTAL_HISTORY_DAYS,
     ensure_default_garmin_definitions,
-    expand_garmin_integration_history,
+    expand_garmin_definition_history,
+    loaded_history_days_for_definition,
 )
 from core.models import (
     DataEntryDefinition,
@@ -99,18 +100,22 @@ def _ensure_default_gather_group(user):
 
 def _normalize_legacy_gather_state(user):
     default_group = _ensure_default_gather_group(user)
-    DataEntryDefinition.objects.filter(user=user, group__isnull=True).update(
-        group=default_group,
-        updated_at=timezone.now(),
-    )
+    legacy_queryset = DataEntryDefinition.objects.filter(user=user, group__isnull=True)
+    if legacy_queryset.exists():
+        legacy_queryset.update(
+            group=default_group,
+            updated_at=timezone.now(),
+        )
     return default_group
 
 
-def _all_gather_groups_for_user(user):
-    _normalize_legacy_gather_state(user)
+def _all_gather_groups_for_user(user, *, normalize_legacy: bool = True):
+    if normalize_legacy:
+        _normalize_legacy_gather_state(user)
     return list(
         DataEntryGroup.objects.filter(user=user)
         .select_related("opencode_session", "opencode_session__server")
+        .annotate(definition_count=Count("definitions", distinct=True))
         .order_by("name", "id")
     )
 
@@ -1371,7 +1376,15 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
             group=current_group
         ).first()
         if garmin_integration is not None:
-            ensure_default_garmin_definitions(garmin_integration)
+            from core.integrations.garmin import _garmin_definitions_cache
+
+            cache_key = f"garmin_defs_done_{garmin_integration.pk}"
+            if cache_key not in _garmin_definitions_cache:
+                ensure_default_garmin_definitions(garmin_integration)
+                _garmin_definitions_cache.add(cache_key)
+        latest_run_queryset = DataEntryRun.objects.filter(
+            definition_id=OuterRef("pk")
+        ).order_by("-scheduled_for", "-started_at", "-created_at")
         definitions = list(
             DataEntryDefinition.objects.filter(user=user, group=current_group)
             .select_related(
@@ -1381,9 +1394,27 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
                 "opencode_session",
                 "opencode_session__server",
             )
+            .annotate(
+                entry_count=Count("entries", distinct=True),
+                run_count=Count("runs", distinct=True),
+                queued_count=Count(
+                    "runs",
+                    filter=Q(runs__status=DataEntryRun.Status.SCHEDULED),
+                    distinct=True,
+                ),
+                latest_run_scheduled_for=Subquery(
+                    latest_run_queryset.values("scheduled_for")[:1]
+                ),
+                latest_run_started_at=Subquery(
+                    latest_run_queryset.values("started_at")[:1]
+                ),
+                latest_run_created_at=Subquery(
+                    latest_run_queryset.values("created_at")[:1]
+                ),
+            )
             .order_by("schedule_expression", "sort_order", "name")
         )
-        gather_groups = _all_gather_groups_for_user(user)
+        gather_groups = _all_gather_groups_for_user(user, normalize_legacy=False)
         opencode_sessions = list(
             OpenCodeSessionLink.objects.filter(user=user, active=True)
             .select_related("server")
@@ -1392,16 +1423,16 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
         opencode_server_count = OpenCodeServer.objects.filter(
             user=user, active=True
         ).count()
+        queued_counts_by_definition_id = {}
         for row in definitions:
             row.schedule_display = data_entry_gateway.describe_schedule_expression(
                 row.schedule_expression
             )
             row.next_due_at = data_entry_gateway.next_due_at_for_definition(row)
-            row.entry_count = row.entries.count()
-            row.run_count = row.runs.count()
-            row.queued_count = row.runs.filter(
-                status=DataEntryRun.Status.SCHEDULED,
-            ).count()
+            row.entry_count = int(getattr(row, "entry_count", 0) or 0)
+            row.run_count = int(getattr(row, "run_count", 0) or 0)
+            row.queued_count = int(getattr(row, "queued_count", 0) or 0)
+            queued_counts_by_definition_id[row.id] = row.queued_count
             (
                 row.schedule_mode,
                 row.schedule_interval_value,
@@ -1471,9 +1502,10 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
             .first()
         )
         if active_run is not None:
-            active_run.definition.queued_count = active_run.definition.runs.filter(
-                status=DataEntryRun.Status.SCHEDULED,
-            ).count()
+            active_run.definition.queued_count = queued_counts_by_definition_id.get(
+                active_run.definition_id,
+                0,
+            )
         from core.models import UserGatewayProfile
 
         gateway_profile, _ = UserGatewayProfile.objects.get_or_create(user=user)
@@ -1529,7 +1561,15 @@ class DataEntrySettingsPage(LoginRequiredMixin, View):
 
     def _root_get(self, request):
         groups = _all_gather_groups_for_user(request.user)
-        default_group = _ensure_default_gather_group(request.user)
+        default_group = next(
+            (
+                row
+                for row in groups
+                if str(row.normalized_name or "").strip().lower()
+                == DEFAULT_GATHER_GROUP_SLUG
+            ),
+            None,
+        ) or _ensure_default_gather_group(request.user)
         if len(groups) == 1 and int(groups[0].id) == int(default_group.id):
             return redirect("data_entry_group_settings", group_id=default_group.id)
         return render(
@@ -2509,6 +2549,7 @@ class GatherGraphsChartWidget(LoginRequiredMixin, View):
             "earliest_label": "",
             "latest_label": "",
             "sample_notice": "",
+            "history_notice": str(getattr(request, "_garmin_history_notice", "") or ""),
         }
         graph_fields = []
         selected_graph_field = {}
@@ -2586,12 +2627,19 @@ class GatherGraphsChartWidget(LoginRequiredMixin, View):
                 }
             )
         if garmin_integration is not None:
+            loaded_history_days = (
+                loaded_history_days_for_definition(selected_definition)
+                if selected_definition is not None
+                else 0
+            )
+            if loaded_history_days <= 0:
+                loaded_history_days = int(
+                    getattr(garmin_integration, "loaded_history_days", 0) or 0
+                )
             chart_payload.update(
                 {
                     "is_garmin": True,
-                    "loaded_history_days": int(
-                        getattr(garmin_integration, "loaded_history_days", 0) or 0
-                    ),
+                    "loaded_history_days": loaded_history_days,
                     "incremental_history_days": GARMIN_INCREMENTAL_HISTORY_DAYS,
                     "load_more_url": reverse("gather_graphs_chart_widget_load_more"),
                 }
@@ -2652,7 +2700,19 @@ class GatherGraphsChartWidgetLoadMore(LoginRequiredMixin, View):
                 request, "Only Garmin-backed graphs support staged history loading."
             )
             return GatherGraphsChartWidget().get(request)
-        next_target_days, result = expand_garmin_integration_history(integration)
+        current_loaded_days = loaded_history_days_for_definition(definition)
+        next_target_days, result = expand_garmin_definition_history(
+            integration,
+            definition,
+        )
+        if (
+            int(next_target_days or 0) <= int(current_loaded_days or 0)
+            and int(result.get("created") or 0) == 0
+            and int(result.get("updated") or 0) == 0
+        ):
+            request._garmin_history_notice = (
+                "No older Garmin data was returned for this series."
+            )
         messages.success(
             request,
             (
@@ -2660,4 +2720,5 @@ class GatherGraphsChartWidgetLoadMore(LoginRequiredMixin, View):
                 f"Stored {result['created']} new rows and updated {result['updated']}."
             ),
         )
-        return GatherGraphsChartWidget().get(request)
+        ctx = GatherGraphsChartWidget()._build_context(request)
+        return render(request, "partials/gather-graphs-chart-widget.html", ctx)

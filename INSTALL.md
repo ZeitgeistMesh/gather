@@ -33,6 +33,7 @@ At minimum, set:
 
 Enable transport services as needed:
 
+- `SIGNAL_ENABLED` (`false` keeps the Signal container and UR client offline)
 - `SIGNAL_NUMBER`
 - `SIGNAL_HTTP_URL`
 - `WHATSAPP_ENABLED`

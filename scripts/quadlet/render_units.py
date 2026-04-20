@@ -36,6 +36,13 @@ def write_unit(path: Path, content: str) -> None:
     path.write_text(content.strip() + "\n")
 
 
+def env_truthy(value: str | None, default: bool = False) -> bool:
+    raw = str(value or "").strip().lower()
+    if not raw:
+        return default
+    return raw in {"1", "true", "yes", "on"}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--stack-env", default="stack.env")
@@ -71,16 +78,13 @@ def main() -> int:
     signal_public_port = int(
         env.get("SIGNAL_PUBLIC_PORT") or (8080 + stack_port_offset)
     )
+    signal_enabled = env_truthy(env.get("SIGNAL_ENABLED"), default=True)
     signal_image = str(
         env.get("SIGNAL_IMAGE") or "docker.io/bbernhard/signal-cli-rest-api:0.98"
     ).strip()
-    signal_mode = (
-        str(env.get("SIGNAL_MODE") or "json-rpc").strip()
-        or "json-rpc"
-    )
+    signal_mode = str(env.get("SIGNAL_MODE") or "json-rpc").strip() or "json-rpc"
     signal_receive_webhook_url = str(
-        env.get("SIGNAL_RECEIVE_WEBHOOK_URL")
-        or "http://127.0.0.1:8766/signal/webhook"
+        env.get("SIGNAL_RECEIVE_WEBHOOK_URL") or "http://127.0.0.1:8766/signal/webhook"
     ).strip()
 
     repo_dir = abs_from(repo_root, env.get("REPO_DIR", "."), ".")
@@ -156,24 +160,41 @@ def main() -> int:
 
     env_file = stack_env_path
 
-    pod_unit = f"""
-[Unit]
-Description=Gather Pod
+    pod_lines = [
+        "[Unit]",
+        "Description=Gather Pod",
+        "",
+        "[Pod]",
+        f"PodName={with_stack('gather')}",
+        "UserNS=keep-id",
+    ]
+    if signal_enabled:
+        pod_lines.append(f"PublishPort={signal_public_port}:8080")
+    pod_lines.extend(["", "[Install]", "WantedBy=default.target"])
+    pod_unit = "\n".join(pod_lines)
 
-[Pod]
-PodName={with_stack("gather")}
-UserNS=keep-id
-PublishPort={signal_public_port}:8080
-
-[Install]
-WantedBy=default.target
-"""
+    target_wants = [
+        f"{unit_prefix}-redis.service",
+        f"{unit_prefix}-migration.service",
+        f"{unit_prefix}-collectstatic.service",
+        f"{unit_prefix}-app.service",
+        f"{unit_prefix}-ur.service",
+        f"{unit_prefix}-scheduling.service",
+    ]
+    target_after = [
+        f"{unit_prefix}-redis.service",
+        f"{unit_prefix}-migration.service",
+        f"{unit_prefix}-collectstatic.service",
+    ]
+    if signal_enabled:
+        target_wants.insert(1, f"{unit_prefix}-signal.service")
+        target_after.insert(1, f"{unit_prefix}-signal.service")
 
     target_unit = f"""
 [Unit]
 Description=Gather Stack Target
-Wants={unit_prefix}-redis.service {unit_prefix}-signal.service {unit_prefix}-migration.service {unit_prefix}-collectstatic.service {unit_prefix}-app.service {unit_prefix}-ur.service {unit_prefix}-scheduling.service
-After={unit_prefix}-redis.service {unit_prefix}-signal.service {unit_prefix}-migration.service {unit_prefix}-collectstatic.service
+Wants={" ".join(target_wants)}
+After={" ".join(target_after)}
 
 [Install]
 WantedBy=default.target
@@ -308,13 +329,17 @@ WantedBy={target_ref}
         lines[-1] = f"WantedBy={target_ref}"
         return "\n".join(lines)
 
+    migration_dependencies = [f"{unit_prefix}-redis.service"]
+    if signal_enabled:
+        migration_dependencies.append(f"{unit_prefix}-signal.service")
+
     migration_unit = gather_container(
         "Gather Migration",
         with_stack("migration-gather"),
         "sh -c '. /venv/bin/activate && python manage.py migrate --noinput'",
         include_whatsapp=False,
-        after=f"{unit_prefix}-redis.service {unit_prefix}-signal.service",
-        requires=f"{unit_prefix}-redis.service {unit_prefix}-signal.service",
+        after=" ".join(migration_dependencies),
+        requires=" ".join(migration_dependencies),
         one_shot=True,
     )
 
@@ -359,7 +384,11 @@ WantedBy={target_ref}
     write_unit(out_dir / f"{unit_prefix}.target", target_unit)
     write_unit(out_dir / f"{unit_prefix}-redis.container", redis_unit)
     write_unit(out_dir / f"{unit_prefix}-manticore.container", manticore_unit)
-    write_unit(out_dir / f"{unit_prefix}-signal.container", signal_unit)
+    signal_unit_path = out_dir / f"{unit_prefix}-signal.container"
+    if signal_enabled:
+        write_unit(signal_unit_path, signal_unit)
+    elif signal_unit_path.exists():
+        signal_unit_path.unlink()
     write_unit(out_dir / f"{unit_prefix}-migration.container", migration_unit)
     write_unit(out_dir / f"{unit_prefix}-collectstatic.container", collectstatic_unit)
     write_unit(out_dir / f"{unit_prefix}-app.container", app_unit)

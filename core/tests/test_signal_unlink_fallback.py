@@ -3,11 +3,13 @@ import tempfile
 from unittest.mock import MagicMock
 from unittest.mock import Mock, patch
 
-from django.test import TestCase
+from asgiref.sync import async_to_sync
+from django.test import TestCase, override_settings
 
 from core.clients import transport
 
 
+@override_settings(SIGNAL_ENABLED=True)
 class SignalUnlinkFallbackTests(TestCase):
     def test_signal_wipe_uses_project_signal_cli_config_dir(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -69,7 +71,9 @@ class SignalUnlinkFallbackTests(TestCase):
         self.assertTrue(result)
         mock_request.assert_called_once()
         self.assertEqual("DELETE", mock_request.call_args.args[0])
-        self.assertIn("/v1/devices/%2B447700900000/local-data", mock_request.call_args.args[1])
+        self.assertIn(
+            "/v1/devices/%2B447700900000/local-data", mock_request.call_args.args[1]
+        )
 
     @patch("core.clients.transport.probe_signal_accounts")
     @patch("core.clients.transport._wipe_signal_cli_local_state")
@@ -131,3 +135,31 @@ class SignalUnlinkFallbackTests(TestCase):
         result = transport.get_service_warning("signal")
 
         self.assertEqual("Waiting for Signal to finish linking this runtime.", result)
+
+    @patch("requests.get")
+    def test_signal_list_accounts_returns_empty_without_probe_when_disabled(
+        self, mock_get
+    ):
+        with self.settings(SIGNAL_ENABLED=False):
+            result = transport.list_accounts("signal")
+
+        self.assertEqual([], result)
+        mock_get.assert_not_called()
+
+    @patch("core.clients.transport.signalapi.send_message_raw")
+    def test_signal_send_returns_false_when_runtime_disabled(self, mock_send):
+        with self.settings(SIGNAL_ENABLED=False):
+            result = async_to_sync(transport.send_message_raw)(
+                "signal",
+                "+447700900000",
+                "hello",
+            )
+
+        self.assertFalse(result)
+        mock_send.assert_not_called()
+
+    def test_signal_service_warning_reports_disabled_runtime(self):
+        with self.settings(SIGNAL_ENABLED=False):
+            result = transport.get_service_warning("signal")
+
+        self.assertEqual("Signal runtime is disabled by settings.", result)

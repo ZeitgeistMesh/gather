@@ -39,6 +39,7 @@ PROSODY_DATA_DIR="${QUADLET_PROSODY_DATA_DIR:-$ROOT_DIR/.podman/gia_prosody_data
 PROSODY_LOGS_DIR="${QUADLET_PROSODY_LOGS_DIR:-$ROOT_DIR/.podman/gia_prosody_logs}"
 PROSODY_IMAGE="${PROSODY_IMAGE:-docker.io/prosody/prosody:latest}"
 SIGNAL_IMAGE="${SIGNAL_IMAGE:-docker.io/bbernhard/signal-cli-rest-api:0.98}"
+SIGNAL_ENABLED="${SIGNAL_ENABLED:-true}"
 SIGNAL_MODE="${SIGNAL_MODE:-json-rpc}"
 if id code >/dev/null 2>&1; then
   PROSODY_RUN_USER_DEFAULT="$(id -u code):$(id -g code)"
@@ -60,10 +61,23 @@ if [[ -n "${STACK_ID}" ]]; then
 else
   VRUN_DIR="/code/run"
 fi
+
+is_true() {
+  case "${1:-}" in
+    1|[Tt][Rr][Uu][Ee]|[Yy][Ee][Ss]|[Oo][Nn])
+      return 0
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+}
+
 load_env() {
   set -a
   . "$STACK_ENV"
   set +a
+  SIGNAL_ENABLED="${SIGNAL_ENABLED:-true}"
   PROSODY_ENABLED="${PROSODY_ENABLED:-false}"
   if [[ -x "$ENSURE_XMPP_SECRET_SCRIPT" ]]; then
     XMPP_SECRET="$("$ENSURE_XMPP_SECRET_SCRIPT" "$STACK_ENV")"
@@ -224,7 +238,10 @@ start_stack() {
   local prosody_component_port="${PROSODY_PUBLIC_COMPONENT_PORT:-8888}"
   local prosody_http_port="${PROSODY_PUBLIC_HTTP_PORT:-5280}"
 
-  local pod_args=(--name "$POD_NAME" -p "${signal_port}:8080")
+  local pod_args=(--name "$POD_NAME")
+  if is_true "$SIGNAL_ENABLED"; then
+    pod_args+=( -p "${signal_port}:8080" )
+  fi
   for dns_server in "${GLOBAL_DNS_SERVERS[@]}"; do
     pod_args+=( --dns "$dns_server" )
   done
@@ -291,19 +308,21 @@ start_stack() {
   run_worker_container "$APP_CONTAINER" "rm -f /var/run/asgi-gather.sock && umask 007 && . /venv/bin/activate && exec python -m hypercorn app.asgi:application --bind unix:/var/run/asgi-gather.sock --workers 1" 1 0.5
   run_worker_container "$UR_CONTAINER" ". /venv/bin/activate && python manage.py ur" 1 0.5
   run_worker_container "$SCHED_CONTAINER" ". /venv/bin/activate && python manage.py scheduling" 0 0.3
-  podman run -d \
-    --replace \
-    --name "$SIGNAL_CONTAINER" \
-    --pod "$POD_NAME" \
-    --cpus "0.2" \
-    --user "0:0" \
-    -e "MODE=$SIGNAL_MODE" \
-    -e "RECEIVE_WEBHOOK_URL=$SIGNAL_RECEIVE_WEBHOOK_URL" \
-    -e SIGNAL_CLI_UID="$(id -u)" \
-    -e SIGNAL_CLI_GID="$(id -g)" \
-    -e SIGNAL_CLI_CHOWN_ON_STARTUP=false \
-    -v "$ROOT_DIR/signal-cli-config:/home/.local/share/signal-cli" \
-    "$SIGNAL_IMAGE" >/dev/null
+  if is_true "$SIGNAL_ENABLED"; then
+    podman run -d \
+      --replace \
+      --name "$SIGNAL_CONTAINER" \
+      --pod "$POD_NAME" \
+      --cpus "0.2" \
+      --user "0:0" \
+      -e "MODE=$SIGNAL_MODE" \
+      -e "RECEIVE_WEBHOOK_URL=$SIGNAL_RECEIVE_WEBHOOK_URL" \
+      -e SIGNAL_CLI_UID="$(id -u)" \
+      -e SIGNAL_CLI_GID="$(id -g)" \
+      -e SIGNAL_CLI_CHOWN_ON_STARTUP=false \
+      -v "$ROOT_DIR/signal-cli-config:/home/.local/share/signal-cli" \
+      "$SIGNAL_IMAGE" >/dev/null
+  fi
   wait_for_socket "$VRUN_DIR/asgi-gather.sock"
 }
 
@@ -357,7 +376,10 @@ case "${1:-}" in
     if is_remote; then
       podman logs -f "$APP_CONTAINER"
     else
-      log_targets=("$APP_CONTAINER" "$UR_CONTAINER" "$SCHED_CONTAINER" "$REDIS_CONTAINER" "$SIGNAL_CONTAINER" "$MANTICORE_CONTAINER")
+      log_targets=("$APP_CONTAINER" "$UR_CONTAINER" "$SCHED_CONTAINER" "$REDIS_CONTAINER" "$MANTICORE_CONTAINER")
+      if is_true "$SIGNAL_ENABLED"; then
+        log_targets+=("$SIGNAL_CONTAINER")
+      fi
       if [[ "$PROSODY_ENABLED" == "true" ]]; then
         log_targets+=("$PROSODY_CONTAINER")
       fi

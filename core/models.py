@@ -2317,6 +2317,8 @@ class GarminIntegration(models.Model):
     normalized_name = models.CharField(max_length=255)
     source_namespace = models.CharField(max_length=64, default=generate_uuid4_hex)
     loaded_history_days = models.PositiveIntegerField(default=35)
+    loaded_history_start_date = models.DateField(null=True, blank=True)
+    loaded_history_end_date = models.DateField(null=True, blank=True)
     account_email = models.CharField(max_length=255, blank=True, default="")
     enabled = models.BooleanField(default=True)
     status = models.CharField(

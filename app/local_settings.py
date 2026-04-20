@@ -197,6 +197,7 @@ AUTHELIA_REMOTE_EMAIL_HEADER = getenv(
     "AUTHELIA_REMOTE_EMAIL_HEADER", "HTTP_REMOTE_EMAIL"
 )
 
+SIGNAL_ENABLED = getenv("SIGNAL_ENABLED", "true").lower() in trues
 SIGNAL_NUMBER = getenv("SIGNAL_NUMBER")
 SIGNAL_MODE = getenv("SIGNAL_MODE", "json-rpc")
 SIGNAL_HTTP_URL = getenv("SIGNAL_HTTP_URL", "http://signal:8080")

@@ -426,7 +426,7 @@ class GarminSettingsPageTests(TestCase):
         self.assertNotContains(response, ">Start<", html=True)
         self.assertNotContains(response, ">Delete<", html=True)
 
-    @patch("core.views.data_entry.expand_garmin_integration_history")
+    @patch("core.views.data_entry.expand_garmin_definition_history")
     def test_chart_load_more_endpoint_expands_history_window(self, expand_mock):
         integration = provision_garmin_integration(
             self.user,
@@ -434,7 +434,7 @@ class GarminSettingsPageTests(TestCase):
             account_email="primary@example.com",
         )
         definition = DataEntryDefinition.objects.filter(group=integration.group).first()
-        expand_mock.return_value = (70, {"created": 4, "updated": 2, "unchanged": 1})
+        expand_mock.return_value = (42, {"created": 4, "updated": 2, "unchanged": 1})
 
         response = self.client.post(
             reverse("gather_graphs_chart_widget_load_more"),
@@ -448,4 +448,4 @@ class GarminSettingsPageTests(TestCase):
         self.assertEqual(200, response.status_code)
         expand_mock.assert_called_once()
         self.assertContains(response, "Loaded history")
-        self.assertContains(response, "Load 35 more days")
+        self.assertContains(response, "Load 7 more days")

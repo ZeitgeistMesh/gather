@@ -102,7 +102,9 @@ def _collect_reply_shape(payload, *, limit: int = 24):
                     {
                         "path": path,
                         "keys": keys,
-                        "excerpt": json.dumps(node, ensure_ascii=True, default=str)[:600],
+                        "excerpt": json.dumps(node, ensure_ascii=True, default=str)[
+                            :600
+                        ],
                     }
                 )
             for key, value in node.items():
@@ -1177,19 +1179,24 @@ class SignalClient(ClientBase):
     def __init__(self, ur, *args, **kwargs):
         super().__init__(ur, *args, **kwargs)
         self._stopping = False
+        self.enabled = transport.signal_runtime_enabled()
         self._live_signal_accounts_cache = []
         self._live_signal_accounts_cache_ts = 0.0
-        signal_number = str(getattr(settings, "SIGNAL_NUMBER", "")).strip()
-        self.client = NewSignalBot(
-            ur,
-            self.service,
-            {
-                "signal_service": SIGNAL_URL,
-                "phone_number": signal_number,
-            },
-        )
+        self.client = None
+        if self.enabled:
+            signal_number = str(getattr(settings, "SIGNAL_NUMBER", "")).strip()
+            self.client = NewSignalBot(
+                ur,
+                self.service,
+                {
+                    "signal_service": SIGNAL_URL,
+                    "phone_number": signal_number,
+                },
+            )
 
-        self.client.register(HandleMessage(self.ur, self.service))
+            self.client.register(HandleMessage(self.ur, self.service))
+        else:
+            transport.mark_signal_disabled_state()
         self._command_task = None
         self._raw_receive_task = None
         self._catalog_refresh_task = None
@@ -1244,7 +1251,9 @@ class SignalClient(ClientBase):
                 rows.append(json.dumps(item))
         return rows
 
-    async def _handle_signal_receive_webhook(self, request: web.Request) -> web.Response:
+    async def _handle_signal_receive_webhook(
+        self, request: web.Request
+    ) -> web.Response:
         try:
             payload = await request.json(content_type=None)
         except Exception:
@@ -1308,7 +1317,9 @@ class SignalClient(ClientBase):
         self._live_signal_accounts_cache = list(accounts or [])
         self._live_signal_accounts_cache_ts = time.monotonic()
 
-    async def _get_live_signal_accounts(self, *, force_refresh: bool = False) -> list[str]:
+    async def _get_live_signal_accounts(
+        self, *, force_refresh: bool = False
+    ) -> list[str]:
         cache = list(getattr(self, "_live_signal_accounts_cache", []) or [])
         cache_ts = float(getattr(self, "_live_signal_accounts_cache_ts", 0.0) or 0.0)
         if (
@@ -2343,7 +2354,9 @@ class SignalClient(ClientBase):
         if not preferred_group_id and group_candidates:
             preferred_group_id = str(group_candidates[0] or "").strip()
         envelope_keys = sorted(list(envelope.keys()))
-        source_uuid = str(envelope.get("sourceUuid") or envelope.get("source") or "").strip()
+        source_uuid = str(
+            envelope.get("sourceUuid") or envelope.get("source") or ""
+        ).strip()
         source_number = str(envelope.get("sourceNumber") or "").strip()
         bot_uuid = str(getattr(self.client, "bot_uuid", "") or "").strip()
         bot_phone = str(getattr(self.client, "phone_number", "") or "").strip()
@@ -2408,7 +2421,11 @@ class SignalClient(ClientBase):
         )
         if bool(sync_sent_message) or self_source_uuid or self_source_number:
             try:
-                sync_keys = sorted(list(sync_sent_message.keys())) if isinstance(sync_sent_message, dict) else []
+                sync_keys = (
+                    sorted(list(sync_sent_message.keys()))
+                    if isinstance(sync_sent_message, dict)
+                    else []
+                )
             except Exception:
                 sync_keys = []
             self.log.info(
@@ -3011,7 +3028,9 @@ class SignalClient(ClientBase):
     async def _raw_receive_loop(self):
         if self._signal_receive_webhook_enabled():
             return
-        configured_signal_number = str(getattr(settings, "SIGNAL_NUMBER", "") or "").strip()
+        configured_signal_number = str(
+            getattr(settings, "SIGNAL_NUMBER", "") or ""
+        ).strip()
         if not configured_signal_number:
             return
         use_http_polling = False
@@ -3075,6 +3094,10 @@ class SignalClient(ClientBase):
             transport.update_runtime_state(self.service, accounts=[])
 
     def start(self):
+        if not self.enabled:
+            transport.mark_signal_disabled_state()
+            self.log.info("Signal client disabled by settings")
+            return
         self.log.info("Signal client starting...")
         self.client._event_loop = self.loop
         # Start background command processing loop

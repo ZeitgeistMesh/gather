@@ -51,6 +51,18 @@
     control.addEventListener("htmx:timeout", clear, { once: true });
   }
 
+  function finalizeRequest(requestResult, root) {
+    if (requestResult && typeof requestResult.finally === "function") {
+      requestResult.finally(function () {
+        setChartLoading(root, false);
+      });
+      return;
+    }
+    window.setTimeout(function () {
+      setChartLoading(root, false);
+    }, 15000);
+  }
+
   function getCsrfToken() {
     var input = document.querySelector('[name=csrfmiddlewaretoken]');
     if (input && input.value) {
@@ -353,7 +365,10 @@
       }
       setChartLoading(root, true);
       bindLoadingReset(control, root);
-      window.htmx.ajax("GET", url + "&fragment=1", { target: control, swap: "innerHTML" });
+      finalizeRequest(
+        window.htmx.ajax("GET", url + "&fragment=1", { target: control, swap: "innerHTML" }),
+        root
+      );
     }
 
     if (definitionSelect) {
@@ -386,14 +401,17 @@
         setChartLoading(root, true);
         bindLoadingReset(control, root);
         var body = chartRequestBody(root, chartData, typeSelect ? typeSelect.value : chartData.graph_type || "line");
-        window.htmx.ajax("POST", url, {
-          target: control,
-          swap: "innerHTML",
-          values: Object.fromEntries(body.entries()),
-          headers: {
-            "X-CSRFToken": getCsrfToken(),
-          },
-        });
+        finalizeRequest(
+          window.htmx.ajax("POST", url, {
+            target: control,
+            swap: "innerHTML",
+            values: Object.fromEntries(body.entries()),
+            headers: {
+              "X-CSRFToken": getCsrfToken(),
+            },
+          }),
+          root
+        );
       });
     }
 

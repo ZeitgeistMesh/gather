@@ -3,9 +3,12 @@ from __future__ import annotations
 import json
 from unittest.mock import AsyncMock, patch
 
+from django.db import connection
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
+from core.gateway import data_entry as data_entry_gateway
 from core.models import (
     AI,
     BusinessPlanDocument,
@@ -20,8 +23,10 @@ from core.models import (
     OpenCodeServer,
     OpenCodeSessionLink,
     SystemAgentSettings,
+    UserGatewayProfile,
     User,
 )
+from core.views.data_entry import DataEntrySettingsPage
 
 
 class DataEntrySettingsPageTests(TestCase):
@@ -2350,7 +2355,7 @@ class OpenCodeSettingsPageTests(TestCase):
         self.assertEqual(200, response.status_code)
         self.assertContains(response, "Loaded history")
         self.assertContains(response, "70 days")
-        self.assertContains(response, "Load 35 more days")
+        self.assertContains(response, "Load 7 more days")
 
     def test_dismiss_scheduled_clears_definition_backlog(self):
         definition = DataEntryDefinition.objects.create(
@@ -2622,6 +2627,72 @@ class OpenCodeSettingsPageTests(TestCase):
             response,
             '<span class="tag is-warning is-light">Raw</span>',
             html=True,
+        )
+
+    def test_build_context_for_user_avoids_definition_query_fanout(self):
+        group = self._default_group()
+        UserGatewayProfile.objects.create(user=self.user)
+
+        for index in range(3):
+            definition = DataEntryDefinition.objects.create(
+                user=self.user,
+                group=group,
+                name=f"journal {index}",
+                normalized_name=f"journal {index}",
+                entry_type=DataEntryDefinition.EntryType.MANUAL_TEXT,
+                schedule_expression=data_entry_gateway.format_interval_expression(
+                    "1",
+                    "hours",
+                ),
+            )
+            completed_run = DataEntryRun.objects.create(
+                user=self.user,
+                definition=definition,
+                status=DataEntryRun.Status.SUBMITTED,
+                service="xmpp",
+            )
+            DataEntryEntry.objects.create(
+                user=self.user,
+                definition=definition,
+                run=completed_run,
+                original_text=f"entry {index}",
+            )
+            DataEntryRun.objects.create(
+                user=self.user,
+                definition=definition,
+                status=DataEntryRun.Status.SCHEDULED,
+                service="xmpp",
+            )
+
+        with self.assertNumQueries(10):
+            context = DataEntrySettingsPage.build_context_for_user(
+                self.user,
+                group=group,
+            )
+
+        definitions = {row.name: row for row in context["definitions"]}
+        self.assertEqual(3, len(definitions))
+        self.assertEqual(1, definitions["journal 0"].entry_count)
+        self.assertEqual(2, definitions["journal 0"].run_count)
+        self.assertEqual(1, definitions["journal 0"].queued_count)
+        self.assertIsNotNone(definitions["journal 0"].next_due_at)
+
+    def test_build_context_for_user_does_not_write_when_groups_are_normalized(self):
+        group = self._default_group()
+        UserGatewayProfile.objects.create(user=self.user)
+
+        with CaptureQueriesContext(connection) as captured:
+            DataEntrySettingsPage.build_context_for_user(
+                self.user,
+                group=group,
+            )
+
+        self.assertFalse(
+            any(
+                "UPDATE" in str(query.get("sql") or "").upper()
+                and "CORE_DATAENTRYDEFINITION" in str(query.get("sql") or "").upper()
+                for query in captured.captured_queries
+            )
         )
 
     def test_definition_defaults_accept_repeat_preset(self):

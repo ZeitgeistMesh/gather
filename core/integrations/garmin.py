@@ -14,9 +14,12 @@ from garminconnect import (
     GarminConnectTooManyRequestsError,
 )
 from django.db import transaction
+from django.db.models import Max, Min
 from django.utils import timezone
 
 from core.health.manticore import get_health_store_backend
+
+_garmin_definitions_cache: set[str] = set()
 from core.models import (
     DataEntryDefinition,
     DataEntryEntry,
@@ -29,7 +32,7 @@ from core.models import (
 logger = logging.getLogger(__name__)
 
 GARMIN_BOOTSTRAP_MIN_HISTORY_DAYS = 35
-GARMIN_INCREMENTAL_HISTORY_DAYS = 35
+GARMIN_INCREMENTAL_HISTORY_DAYS = 7
 GARMIN_ACTIVITY_PAGE_SIZE = 100
 GARMIN_SYNC_SERVICE = "xmpp"
 GARMIN_WEIGHT_HISTORY_DAYS = 730
@@ -357,6 +360,15 @@ def _default_metric_settings() -> dict[str, bool]:
     return {str(spec["entity_key"]): True for spec in GARMIN_ENTITY_SPECS}
 
 
+def _loaded_history_days_from_window(
+    start_date: date | None,
+    end_date: date | None,
+) -> int:
+    if start_date is None or end_date is None:
+        return 0
+    return max((end_date - start_date).days + 1, 0)
+
+
 def _tokenstore_from_integration(integration: GarminIntegration) -> str:
     payload = dict(getattr(integration, "session_payload", {}) or {})
     return str(payload.get("tokenstore") or "").strip()
@@ -516,25 +528,40 @@ def ensure_default_garmin_definitions(
             defaults=defaults,
         )
         if not created:
-            row.group = group
-            row.name = definition_name
-            row.description = str(spec["description"])
-            row.entry_type = str(spec["entry_type"])
-            row.active = True
-            settings = dict(getattr(row, "settings", {}) or {})
-            settings.update(defaults["settings"])
-            row.settings = settings
-            row.save(
-                update_fields=[
-                    "group",
-                    "name",
-                    "description",
-                    "entry_type",
-                    "active",
-                    "settings",
-                    "updated_at",
-                ]
-            )
+            needs_save = False
+            if row.group_id != group.id:
+                row.group = group
+                needs_save = True
+            if row.name != definition_name:
+                row.name = definition_name
+                needs_save = True
+            if row.description != str(spec["description"]):
+                row.description = str(spec["description"])
+                needs_save = True
+            if row.entry_type != str(spec["entry_type"]):
+                row.entry_type = str(spec["entry_type"])
+                needs_save = True
+            if not row.active:
+                row.active = True
+                needs_save = True
+            new_settings = defaults["settings"]
+            current_settings = dict(getattr(row, "settings", {}) or {})
+            if current_settings.get("entity_key") != new_settings.get("entity_key"):
+                current_settings.update(new_settings)
+                row.settings = current_settings
+                needs_save = True
+            if needs_save:
+                row.save(
+                    update_fields=[
+                        "group",
+                        "name",
+                        "description",
+                        "entry_type",
+                        "active",
+                        "settings",
+                        "updated_at",
+                    ]
+                )
         definition_rows.append(row)
     return definition_rows
 
@@ -654,6 +681,43 @@ def cleanup_garmin_definitions(
     return {"deleted_definition_names": deleted_definition_names}
 
 
+def refresh_garmin_loaded_history_window(
+    integration: GarminIntegration,
+) -> GarminIntegration:
+    bounds = GarminSyncRecord.objects.filter(integration=integration).aggregate(
+        min_source_date=Min("source_date"),
+        max_source_date=Max("source_date"),
+    )
+    start_date = bounds.get("min_source_date")
+    end_date = bounds.get("max_source_date")
+    integration.loaded_history_start_date = start_date
+    integration.loaded_history_end_date = end_date
+    integration.loaded_history_days = max(
+        _loaded_history_days_from_window(start_date, end_date),
+        GARMIN_INCREMENTAL_HISTORY_DAYS if start_date is not None else 0,
+    )
+    integration.save(
+        update_fields=[
+            "loaded_history_start_date",
+            "loaded_history_end_date",
+            "loaded_history_days",
+            "updated_at",
+        ]
+    )
+    return integration
+
+
+def loaded_history_days_for_definition(definition: DataEntryDefinition) -> int:
+    bounds = GarminSyncRecord.objects.filter(definition=definition).aggregate(
+        min_source_date=Min("source_date"),
+        max_source_date=Max("source_date"),
+    )
+    return _loaded_history_days_from_window(
+        bounds.get("min_source_date"),
+        bounds.get("max_source_date"),
+    )
+
+
 @transaction.atomic
 def provision_garmin_integration(
     user,
@@ -694,6 +758,9 @@ def disconnect_garmin_integration(
     integration.session_validated_at = None
     integration.session_expires_at = None
     integration.last_sync_error = ""
+    integration.loaded_history_days = GARMIN_INCREMENTAL_HISTORY_DAYS
+    integration.loaded_history_start_date = None
+    integration.loaded_history_end_date = None
     integration.save(
         update_fields=[
             "enabled",
@@ -703,6 +770,9 @@ def disconnect_garmin_integration(
             "session_validated_at",
             "session_expires_at",
             "last_sync_error",
+            "loaded_history_days",
+            "loaded_history_start_date",
+            "loaded_history_end_date",
             "updated_at",
         ]
     )
@@ -1464,6 +1534,204 @@ def _upsert_raw_sample(
     return "created" if created else "updated"
 
 
+def _apply_sync_status(
+    result_bucket: dict[str, Any], entity_key: str, status: str
+) -> None:
+    result_bucket[status] += 1
+    result_bucket["by_entity"][entity_key][status] += 1
+
+
+def _sync_garmin_daily_window(
+    *,
+    client: Garmin,
+    integration: GarminIntegration,
+    definition_map: dict[str, DataEntryDefinition],
+    spec_map: dict[str, dict[str, Any]],
+    start_date: date,
+    end_date: date,
+    results: dict[str, Any],
+    available_entity_keys: set[str],
+) -> None:
+    for current_date in _daterange(start_date, end_date):
+        cdate = current_date.isoformat()
+        day_payloads = {
+            "daily_summary": _safe_call(client, "get_stats", cdate),
+            "steps": _safe_call(client, "get_steps_data", cdate),
+            "stress": _safe_call(client, "get_stress_data", cdate),
+            "body_battery": _safe_call(client, "get_body_battery", cdate),
+            "heart_rate": _safe_call(client, "get_heart_rates", cdate),
+            "respiration": _safe_call(client, "get_respiration_data", cdate),
+            "hrv": _safe_call(client, "get_hrv_data", cdate),
+            "sleep_sessions": _safe_call(client, "get_sleep_data", cdate),
+            "hydration_daily": _safe_call(client, "get_hydration_data", cdate),
+        }
+        sample_sets = {
+            "daily_summary": _iter_daily_summary_samples(
+                current_date, day_payloads["daily_summary"]
+            ),
+            "steps": _iter_step_samples(current_date, day_payloads["steps"]),
+            "stress": _iter_indexed_value_samples(
+                cdate=current_date,
+                rows=(day_payloads["stress"] or {}).get("stressValuesArray"),
+                value_label="stress",
+            ),
+            "body_battery": _iter_body_battery_samples(
+                current_date, day_payloads["body_battery"]
+            ),
+            "heart_rate": _iter_indexed_value_samples(
+                cdate=current_date,
+                rows=(day_payloads["heart_rate"] or {}).get("heartRateValues"),
+                value_label="heart_rate",
+            ),
+            "respiration": _iter_indexed_value_samples(
+                cdate=current_date,
+                rows=(day_payloads["respiration"] or {}).get("respirationValuesArray"),
+                value_label="respiration",
+            ),
+            "hrv_night_summary": _iter_hrv_summary_samples(
+                current_date, day_payloads["hrv"]
+            ),
+            "hrv_night_readings": _iter_hrv_reading_samples(
+                current_date, day_payloads["hrv"]
+            ),
+            "sleep_sessions": _iter_sleep_session_samples(
+                current_date, day_payloads["sleep_sessions"]
+            ),
+            "hydration_daily": _iter_hydration_daily_samples(
+                current_date, day_payloads["hydration_daily"]
+            ),
+        }
+        for entity_key, samples in sample_sets.items():
+            definition = definition_map[entity_key]
+            spec = spec_map[entity_key]
+            for sample in samples:
+                status = _upsert_raw_sample(integration, definition, spec, sample)
+                available_entity_keys.add(entity_key)
+                _apply_sync_status(results, entity_key, status)
+
+
+def _sync_garmin_weight_window(
+    *,
+    client: Garmin,
+    integration: GarminIntegration,
+    definition_map: dict[str, DataEntryDefinition],
+    spec_map: dict[str, dict[str, Any]],
+    start_date: date,
+    end_date: date,
+    results: dict[str, Any],
+    available_entity_keys: set[str],
+) -> None:
+    weight_payload = _safe_call(
+        client,
+        "get_weigh_ins",
+        start_date.isoformat(),
+        end_date.isoformat(),
+    )
+    for sample in _iter_weight_measurement_range_samples(weight_payload):
+        status = _upsert_raw_sample(
+            integration,
+            definition_map["weight_measurements"],
+            spec_map["weight_measurements"],
+            sample,
+        )
+        available_entity_keys.add("weight_measurements")
+        _apply_sync_status(results, "weight_measurements", status)
+
+
+def _sync_garmin_entity_window(
+    *,
+    client: Garmin,
+    integration: GarminIntegration,
+    definition_map: dict[str, DataEntryDefinition],
+    spec_map: dict[str, dict[str, Any]],
+    entity_key: str,
+    start_date: date,
+    end_date: date,
+    results: dict[str, Any],
+) -> None:
+    if entity_key == "weight_measurements":
+        _sync_garmin_weight_window(
+            client=client,
+            integration=integration,
+            definition_map=definition_map,
+            spec_map=spec_map,
+            start_date=start_date,
+            end_date=end_date,
+            results=results,
+            available_entity_keys={entity_key},
+        )
+        return
+    if entity_key == "activities":
+        activities = _is_activity_list(
+            client.get_activities(0, GARMIN_ACTIVITY_PAGE_SIZE)
+        )
+        spec = spec_map[entity_key]
+        definition = definition_map[entity_key]
+        for sample in _iter_activity_samples(activities):
+            source_date = sample.get("source_date")
+            if (
+                source_date is None
+                or source_date < start_date
+                or source_date > end_date
+            ):
+                continue
+            status = _upsert_raw_sample(integration, definition, spec, sample)
+            _apply_sync_status(results, entity_key, status)
+        return
+
+    definition = definition_map[entity_key]
+    spec = spec_map[entity_key]
+    for current_date in _daterange(start_date, end_date):
+        cdate = current_date.isoformat()
+        if entity_key == "daily_summary":
+            payload = _safe_call(client, "get_stats", cdate)
+            samples = _iter_daily_summary_samples(current_date, payload)
+        elif entity_key == "steps":
+            payload = _safe_call(client, "get_steps_data", cdate)
+            samples = _iter_step_samples(current_date, payload)
+        elif entity_key == "stress":
+            payload = _safe_call(client, "get_stress_data", cdate)
+            samples = _iter_indexed_value_samples(
+                cdate=current_date,
+                rows=(payload or {}).get("stressValuesArray"),
+                value_label="stress",
+            )
+        elif entity_key == "body_battery":
+            payload = _safe_call(client, "get_body_battery", cdate)
+            samples = _iter_body_battery_samples(current_date, payload)
+        elif entity_key == "heart_rate":
+            payload = _safe_call(client, "get_heart_rates", cdate)
+            samples = _iter_indexed_value_samples(
+                cdate=current_date,
+                rows=(payload or {}).get("heartRateValues"),
+                value_label="heart_rate",
+            )
+        elif entity_key == "respiration":
+            payload = _safe_call(client, "get_respiration_data", cdate)
+            samples = _iter_indexed_value_samples(
+                cdate=current_date,
+                rows=(payload or {}).get("respirationValuesArray"),
+                value_label="respiration",
+            )
+        elif entity_key == "hrv_night_summary":
+            payload = _safe_call(client, "get_hrv_data", cdate)
+            samples = _iter_hrv_summary_samples(current_date, payload)
+        elif entity_key == "hrv_night_readings":
+            payload = _safe_call(client, "get_hrv_data", cdate)
+            samples = _iter_hrv_reading_samples(current_date, payload)
+        elif entity_key == "sleep_sessions":
+            payload = _safe_call(client, "get_sleep_data", cdate)
+            samples = _iter_sleep_session_samples(current_date, payload)
+        elif entity_key == "hydration_daily":
+            payload = _safe_call(client, "get_hydration_data", cdate)
+            samples = _iter_hydration_daily_samples(current_date, payload)
+        else:
+            samples = []
+        for sample in samples:
+            status = _upsert_raw_sample(integration, definition, spec, sample)
+            _apply_sync_status(results, entity_key, status)
+
+
 def sync_garmin_integration_raw(integration: GarminIntegration) -> dict[str, Any]:
     return sync_garmin_integration_raw_with_target(
         integration,
@@ -1493,7 +1761,6 @@ def sync_garmin_integration_raw_with_target(
         activities,
         history_days_target=target_days,
     )
-    weight_start_date = end_date - timedelta(days=GARMIN_WEIGHT_HISTORY_DAYS)
     results = {
         "created": 0,
         "updated": 0,
@@ -1526,85 +1793,29 @@ def sync_garmin_integration_raw_with_target(
                 sample,
             )
             available_entity_keys.add("activities")
-            results[status] += 1
-            results["by_entity"]["activities"][status] += 1
+            _apply_sync_status(results, "activities", status)
 
-        for current_date in _daterange(start_date, end_date):
-            cdate = current_date.isoformat()
-            day_payloads = {
-                "daily_summary": _safe_call(client, "get_stats", cdate),
-                "steps": _safe_call(client, "get_steps_data", cdate),
-                "stress": _safe_call(client, "get_stress_data", cdate),
-                "body_battery": _safe_call(client, "get_body_battery", cdate),
-                "heart_rate": _safe_call(client, "get_heart_rates", cdate),
-                "respiration": _safe_call(client, "get_respiration_data", cdate),
-                "hrv": _safe_call(client, "get_hrv_data", cdate),
-                "sleep_sessions": _safe_call(client, "get_sleep_data", cdate),
-                "hydration_daily": _safe_call(client, "get_hydration_data", cdate),
-            }
-            sample_sets = {
-                "daily_summary": _iter_daily_summary_samples(
-                    current_date, day_payloads["daily_summary"]
-                ),
-                "steps": _iter_step_samples(current_date, day_payloads["steps"]),
-                "stress": _iter_indexed_value_samples(
-                    cdate=current_date,
-                    rows=(day_payloads["stress"] or {}).get("stressValuesArray"),
-                    value_label="stress",
-                ),
-                "body_battery": _iter_body_battery_samples(
-                    current_date, day_payloads["body_battery"]
-                ),
-                "heart_rate": _iter_indexed_value_samples(
-                    cdate=current_date,
-                    rows=(day_payloads["heart_rate"] or {}).get("heartRateValues"),
-                    value_label="heart_rate",
-                ),
-                "respiration": _iter_indexed_value_samples(
-                    cdate=current_date,
-                    rows=(day_payloads["respiration"] or {}).get(
-                        "respirationValuesArray"
-                    ),
-                    value_label="respiration",
-                ),
-                "hrv_night_summary": _iter_hrv_summary_samples(
-                    current_date, day_payloads["hrv"]
-                ),
-                "hrv_night_readings": _iter_hrv_reading_samples(
-                    current_date, day_payloads["hrv"]
-                ),
-                "sleep_sessions": _iter_sleep_session_samples(
-                    current_date, day_payloads["sleep_sessions"]
-                ),
-                "hydration_daily": _iter_hydration_daily_samples(
-                    current_date, day_payloads["hydration_daily"]
-                ),
-            }
-            for entity_key, samples in sample_sets.items():
-                definition = definition_map[entity_key]
-                spec = spec_map[entity_key]
-                for sample in samples:
-                    status = _upsert_raw_sample(integration, definition, spec, sample)
-                    available_entity_keys.add(entity_key)
-                    results[status] += 1
-                    results["by_entity"][entity_key][status] += 1
-
-        weight_payload = _safe_call(
-            client,
-            "get_weigh_ins",
-            weight_start_date.isoformat(),
-            end_date.isoformat(),
+        _sync_garmin_daily_window(
+            client=client,
+            integration=integration,
+            definition_map=definition_map,
+            spec_map=spec_map,
+            start_date=start_date,
+            end_date=end_date,
+            results=results,
+            available_entity_keys=available_entity_keys,
         )
-        for sample in _iter_weight_measurement_range_samples(weight_payload):
-            status = _upsert_raw_sample(
-                integration,
-                definition_map["weight_measurements"],
-                spec_map["weight_measurements"],
-                sample,
-            )
-            available_entity_keys.add("weight_measurements")
-            results[status] += 1
-            results["by_entity"]["weight_measurements"][status] += 1
+
+        _sync_garmin_weight_window(
+            client=client,
+            integration=integration,
+            definition_map=definition_map,
+            spec_map=spec_map,
+            start_date=end_date - timedelta(days=GARMIN_WEIGHT_HISTORY_DAYS),
+            end_date=end_date,
+            results=results,
+            available_entity_keys=available_entity_keys,
+        )
 
         cleanup_result = cleanup_garmin_definitions(
             integration,
@@ -1622,37 +1833,212 @@ def sync_garmin_integration_raw_with_target(
 
     integration.last_sync_succeeded_at = timezone.now()
     integration.last_sync_cursor = end_date.isoformat()
-    integration.loaded_history_days = max(
-        int(getattr(integration, "loaded_history_days", 0) or 0),
-        target_days,
-    )
     integration.status = GarminIntegration.Status.CONNECTED
     integration.last_sync_error = ""
     integration.save(
         update_fields=[
             "last_sync_succeeded_at",
             "last_sync_cursor",
-            "loaded_history_days",
             "status",
             "last_sync_error",
             "updated_at",
         ]
     )
+    refresh_garmin_loaded_history_window(integration)
     return results
 
 
 def expand_garmin_integration_history(
     integration: GarminIntegration,
 ) -> tuple[int, dict[str, Any]]:
-    next_target_days = (
-        max(
-            int(getattr(integration, "loaded_history_days", 0) or 0),
-            GARMIN_INCREMENTAL_HISTORY_DAYS,
+    current_days = max(
+        int(getattr(integration, "loaded_history_days", 0) or 0),
+        GARMIN_INCREMENTAL_HISTORY_DAYS,
+    )
+    oldest_loaded = getattr(integration, "loaded_history_start_date", None)
+    newest_loaded = (
+        getattr(integration, "loaded_history_end_date", None) or date.today()
+    )
+    if oldest_loaded is None:
+        refresh_garmin_loaded_history_window(integration)
+        oldest_loaded = getattr(integration, "loaded_history_start_date", None)
+        newest_loaded = (
+            getattr(integration, "loaded_history_end_date", None) or date.today()
         )
-        + GARMIN_INCREMENTAL_HISTORY_DAYS
+    if oldest_loaded is None:
+        next_target_days = current_days + GARMIN_INCREMENTAL_HISTORY_DAYS
+        result = sync_garmin_integration_raw_with_target(
+            integration,
+            history_days_target=next_target_days,
+        )
+        integration.refresh_from_db(fields=["loaded_history_days"])
+        return int(integration.loaded_history_days or next_target_days), result
+
+    next_start_date = oldest_loaded - timedelta(days=GARMIN_INCREMENTAL_HISTORY_DAYS)
+    next_end_date = oldest_loaded - timedelta(days=1)
+    client = _load_client_for_integration(integration)
+    definition_map = _definition_map_for_integration(integration)
+    spec_map = _entity_spec_map()
+    results = {
+        "created": 0,
+        "updated": 0,
+        "unchanged": 0,
+        "by_entity": {
+            key: {"created": 0, "updated": 0, "unchanged": 0} for key in spec_map
+        },
+        "date_range": [next_start_date.isoformat(), next_end_date.isoformat()],
+        "deleted_definitions": [],
+    }
+    available_entity_keys = set(
+        DataEntryDefinition.objects.filter(
+            group=integration.group, settings__source="garmin"
+        ).values_list("settings__entity_key", flat=True)
     )
-    result = sync_garmin_integration_raw_with_target(
-        integration,
-        history_days_target=next_target_days,
+
+    integration.last_sync_started_at = timezone.now()
+    integration.status = GarminIntegration.Status.CONNECTING
+    integration.last_sync_error = ""
+    integration.save(
+        update_fields=[
+            "last_sync_started_at",
+            "status",
+            "last_sync_error",
+            "updated_at",
+        ]
     )
-    return next_target_days, result
+
+    try:
+        _sync_garmin_daily_window(
+            client=client,
+            integration=integration,
+            definition_map=definition_map,
+            spec_map=spec_map,
+            start_date=next_start_date,
+            end_date=next_end_date,
+            results=results,
+            available_entity_keys=available_entity_keys,
+        )
+        _sync_garmin_weight_window(
+            client=client,
+            integration=integration,
+            definition_map=definition_map,
+            spec_map=spec_map,
+            start_date=next_start_date,
+            end_date=next_end_date,
+            results=results,
+            available_entity_keys=available_entity_keys,
+        )
+    except ValueError:
+        raise
+    except Exception as exc:
+        integration.status = GarminIntegration.Status.SYNC_FAILED
+        integration.last_sync_error = (
+            str(exc).strip() or "Garmin staged history sync failed."
+        )
+        integration.save(update_fields=["status", "last_sync_error", "updated_at"])
+        raise ValueError(integration.last_sync_error) from exc
+
+    integration.last_sync_succeeded_at = timezone.now()
+    integration.last_sync_cursor = next_end_date.isoformat()
+    integration.status = GarminIntegration.Status.CONNECTED
+    integration.last_sync_error = ""
+    integration.save(
+        update_fields=[
+            "last_sync_succeeded_at",
+            "last_sync_cursor",
+            "status",
+            "last_sync_error",
+            "updated_at",
+        ]
+    )
+    refresh_garmin_loaded_history_window(integration)
+    integration.refresh_from_db(fields=["loaded_history_days"])
+    return int(
+        integration.loaded_history_days
+        or (current_days + GARMIN_INCREMENTAL_HISTORY_DAYS)
+    ), results
+
+
+def expand_garmin_definition_history(
+    integration: GarminIntegration,
+    definition: DataEntryDefinition,
+) -> tuple[int, dict[str, Any]]:
+    entity_key = str((definition.settings or {}).get("entity_key") or "").strip()
+    if not entity_key:
+        raise ValueError("Garmin definition is missing an entity key.")
+    bounds = GarminSyncRecord.objects.filter(definition=definition).aggregate(
+        min_source_date=Min("source_date"),
+        max_source_date=Max("source_date"),
+    )
+    oldest_loaded = bounds.get("min_source_date")
+    newest_loaded = bounds.get("max_source_date") or date.today()
+    if oldest_loaded is None:
+        result = sync_garmin_integration_raw_with_target(
+            integration,
+            history_days_target=GARMIN_INCREMENTAL_HISTORY_DAYS,
+        )
+        return loaded_history_days_for_definition(definition), result
+
+    next_start_date = oldest_loaded - timedelta(days=GARMIN_INCREMENTAL_HISTORY_DAYS)
+    next_end_date = oldest_loaded - timedelta(days=1)
+    client = _load_client_for_integration(integration)
+    definition_map = _definition_map_for_integration(integration)
+    spec_map = _entity_spec_map()
+    results = {
+        "created": 0,
+        "updated": 0,
+        "unchanged": 0,
+        "by_entity": {
+            key: {"created": 0, "updated": 0, "unchanged": 0} for key in spec_map
+        },
+        "date_range": [next_start_date.isoformat(), next_end_date.isoformat()],
+        "deleted_definitions": [],
+    }
+
+    integration.last_sync_started_at = timezone.now()
+    integration.status = GarminIntegration.Status.CONNECTING
+    integration.last_sync_error = ""
+    integration.save(
+        update_fields=[
+            "last_sync_started_at",
+            "status",
+            "last_sync_error",
+            "updated_at",
+        ]
+    )
+    try:
+        _sync_garmin_entity_window(
+            client=client,
+            integration=integration,
+            definition_map=definition_map,
+            spec_map=spec_map,
+            entity_key=entity_key,
+            start_date=next_start_date,
+            end_date=next_end_date,
+            results=results,
+        )
+    except ValueError:
+        raise
+    except Exception as exc:
+        integration.status = GarminIntegration.Status.SYNC_FAILED
+        integration.last_sync_error = (
+            str(exc).strip() or "Garmin staged graph load failed."
+        )
+        integration.save(update_fields=["status", "last_sync_error", "updated_at"])
+        raise ValueError(integration.last_sync_error) from exc
+
+    integration.last_sync_succeeded_at = timezone.now()
+    integration.last_sync_cursor = newest_loaded.isoformat()
+    integration.status = GarminIntegration.Status.CONNECTED
+    integration.last_sync_error = ""
+    integration.save(
+        update_fields=[
+            "last_sync_succeeded_at",
+            "last_sync_cursor",
+            "status",
+            "last_sync_error",
+            "updated_at",
+        ]
+    )
+    refresh_garmin_loaded_history_window(integration)
+    return loaded_history_days_for_definition(definition), results
